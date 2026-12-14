@@ -1,0 +1,432 @@
+import React from 'react';
+import {
+  AlarmClock,
+  BarChart3,
+  Car,
+  ChevronRight,
+  Cloud,
+  CloudOff,
+  DatabaseBackup,
+  Keyboard,
+  ListMusic,
+  LogIn,
+  LogOut,
+  Moon,
+  PlusCircle,
+  SlidersHorizontal,
+  Trash2,
+} from 'lucide-react';
+import type { User } from 'firebase/auth';
+import type { AlarmConfig, EqPreset, SortMode, ThemeMode } from '../types/radio';
+import type { CloudSyncState } from '../hooks/useCloudSync';
+import { PWAInstallButton } from './PWAInstallButton';
+
+interface SettingsViewProps {
+  themeMode: ThemeMode;
+  onThemeChange: (mode: ThemeMode) => void;
+  sortMode: SortMode;
+  onSortChange: (mode: SortMode) => void;
+  selectedCity: string;
+  onCityChange: (city: string) => void;
+  cityCounts: { name: string; count: number }[];
+  alarm: AlarmConfig | null;
+  eqPreset: EqPreset;
+  customCount: number;
+  songHistoryCount: number;
+  user: User | null;
+  authReady: boolean;
+  syncState: CloudSyncState;
+  onSignIn: () => void;
+  onSignOut: () => void;
+  onOpenAlarm: () => void;
+  onOpenSleep: () => void;
+  onOpenEq: () => void;
+  onOpenCarMode: () => void;
+  onOpenSongHistory: () => void;
+  onOpenAddRadio: () => void;
+  onOpenStats: () => void;
+  onOpenBackup: () => void;
+  onClearCache: () => void;
+}
+
+const EQ_LABELS: Record<EqPreset, string> = {
+  normal: 'Normal',
+  bass: 'Bas Güçlü',
+  vocal: 'Haber / Vokal',
+  night: 'Gece Modu',
+};
+
+export const SettingsView: React.FC<SettingsViewProps> = ({
+  themeMode,
+  onThemeChange,
+  sortMode,
+  onSortChange,
+  selectedCity,
+  onCityChange,
+  cityCounts,
+  alarm,
+  eqPreset,
+  customCount,
+  songHistoryCount,
+  user,
+  authReady,
+  syncState,
+  onSignIn,
+  onSignOut,
+  onOpenAlarm,
+  onOpenSleep,
+  onOpenEq,
+  onOpenCarMode,
+  onOpenSongHistory,
+  onOpenAddRadio,
+  onOpenStats,
+  onOpenBackup,
+  onClearCache,
+}) => {
+  const syncLabel =
+    syncState === 'synced'
+      ? 'Eşitlendi'
+      : syncState === 'syncing'
+      ? 'Eşitleniyor…'
+      : syncState === 'connecting'
+      ? 'Bağlanıyor…'
+      : syncState === 'error'
+      ? 'Eşitleme hatası'
+      : 'Kapalı';
+
+  return (
+    <div className="max-w-2xl space-y-6">
+      <div>
+        <h2 className="text-2xl font-extrabold tracking-tight">Ayarlar</h2>
+        <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+          Türkiye Radyoları · Bulut eşitleme, ses, görünüm ve veri yönetimi
+        </p>
+      </div>
+
+      {/* Bulut Eşitleme */}
+      <section>
+        <h3 className="text-xs font-bold tracking-wider uppercase text-slate-500 dark:text-slate-400 px-1 mb-2">
+          Cihazlar Arası Eşitleme
+        </h3>
+        <div className="rounded-2xl bg-white dark:bg-white/[0.04] border border-slate-200 dark:border-white/10 p-4 space-y-3">
+          {user ? (
+            <>
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                    <Cloud className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold truncate">
+                      {user.displayName || 'Google Hesabı'}
+                    </div>
+                    <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                      {user.email} · {syncLabel}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={onSignOut}
+                  className="min-h-[40px] px-3.5 rounded-xl border border-slate-200 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-white/10 text-xs font-semibold flex items-center gap-1.5 cursor-pointer shrink-0"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Çıkış yap</span>
+                </button>
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Favorilerin, özel radyoların, son dinlenenlerin, alarmın ve ses tercihlerin tüm cihazlarında otomatik güncellenir.
+              </p>
+            </>
+          ) : (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-white/10 text-slate-500 dark:text-slate-300 flex items-center justify-center shrink-0">
+                  <CloudOff className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="text-sm font-bold">Google ile otomatik eşitle</div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Favorilerini ve eklediğin radyoları telefon ve bilgisayar arasında senkronize tut.
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={!authReady}
+                onClick={onSignIn}
+                className="min-h-[44px] px-4 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer shrink-0"
+              >
+                <LogIn className="w-4 h-4" />
+                <span>Google ile giriş yap</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Görünüm */}
+      <section>
+        <h3 className="text-xs font-bold tracking-wider uppercase text-slate-500 dark:text-slate-400 px-1 mb-2">
+          Görünüm
+        </h3>
+        <div className="rounded-2xl bg-white dark:bg-white/[0.04] border border-slate-200 dark:border-white/10 p-4">
+          <div className="text-sm font-semibold mb-3">Tema</div>
+          <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-white/5">
+            {(
+              [
+                ['auto', 'Otomatik'],
+                ['light', 'Açık'],
+                ['dark', 'Koyu'],
+              ] as [ThemeMode, string][]
+            ).map(([mode, label]) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => onThemeChange(mode)}
+                className={`min-h-[40px] rounded-lg text-sm font-semibold transition cursor-pointer ${
+                  themeMode === mode
+                    ? 'bg-rose-600 text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* Dinleme ve Ses */}
+      <section>
+        <h3 className="text-xs font-bold tracking-wider uppercase text-slate-500 dark:text-slate-400 px-1 mb-2">
+          Dinleme ve Ses
+        </h3>
+        <div className="rounded-2xl bg-white dark:bg-white/[0.04] border border-slate-200 dark:border-white/10 divide-y divide-slate-100 dark:divide-white/5 overflow-hidden">
+          <button
+            type="button"
+            onClick={onOpenEq}
+            className="w-full flex items-center justify-between px-4 py-3.5 min-h-[52px] hover:bg-slate-50 dark:hover:bg-white/5 transition cursor-pointer text-left"
+          >
+            <span className="flex items-center gap-3 text-[15px] font-medium">
+              <SlidersHorizontal className="w-4 h-4 text-rose-500" />
+              <span>Ses ve Ekolayzer</span>
+            </span>
+            <span className="flex items-center gap-1 text-sm text-slate-500 dark:text-slate-400">
+              {EQ_LABELS[eqPreset]}
+              <ChevronRight className="w-4 h-4" />
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenCarMode}
+            className="w-full flex items-center justify-between px-4 py-3.5 min-h-[52px] hover:bg-slate-50 dark:hover:bg-white/5 transition cursor-pointer text-left"
+          >
+            <span className="flex items-center gap-3 text-[15px] font-medium">
+              <Car className="w-4 h-4 text-rose-500" />
+              <span>Sürüş modu</span>
+            </span>
+            <ChevronRight className="w-4 h-4 text-slate-400" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenSongHistory}
+            className="w-full flex items-center justify-between px-4 py-3.5 min-h-[52px] hover:bg-slate-50 dark:hover:bg-white/5 transition cursor-pointer text-left"
+          >
+            <span className="flex items-center gap-3 text-[15px] font-medium">
+              <ListMusic className="w-4 h-4 text-rose-500" />
+              <span>Çalan şarkı geçmişi</span>
+            </span>
+            <span className="flex items-center gap-1 text-sm text-slate-500 dark:text-slate-400 tabular-nums">
+              {songHistoryCount > 0 ? `${songHistoryCount} şarkı` : ''}
+              <ChevronRight className="w-4 h-4" />
+            </span>
+          </button>
+
+          <div className="flex items-center justify-between gap-4 px-4 py-3.5 min-h-[52px]">
+            <span className="text-[15px] font-medium">Sıralama</span>
+            <select
+              aria-label="Sıralama"
+              value={sortMode}
+              onChange={(e) => onSortChange(e.target.value as SortMode)}
+              className="min-h-[38px] rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#1e242f] px-3 text-sm font-medium outline-none"
+            >
+              <option value="az">A → Z</option>
+              <option value="pop">En popüler</option>
+              <option value="q">En kaliteli</option>
+            </select>
+          </div>
+
+          <div className="flex items-center justify-between gap-4 px-4 py-3.5 min-h-[52px]">
+            <span className="text-[15px] font-medium">Şehir filtresi</span>
+            <select
+              aria-label="Şehir filtresi"
+              value={selectedCity}
+              onChange={(e) => onCityChange(e.target.value)}
+              className="max-w-[190px] min-h-[38px] rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#1e242f] px-3 text-sm font-medium outline-none"
+            >
+              <option value="">Tüm şehirler</option>
+              {cityCounts.map((c) => (
+                <option key={c.name} value={c.name}>
+                  {c.name} ({c.count})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <button
+            type="button"
+            onClick={onOpenAlarm}
+            className="w-full flex items-center justify-between px-4 py-3.5 min-h-[52px] hover:bg-slate-50 dark:hover:bg-white/5 transition cursor-pointer text-left"
+          >
+            <span className="flex items-center gap-3 text-[15px] font-medium">
+              <AlarmClock className="w-4 h-4 text-rose-500" />
+              <span>Alarm</span>
+            </span>
+            <span className="flex items-center gap-1 text-sm text-slate-500 dark:text-slate-400 tabular-nums">
+              {alarm ? alarm.time : 'Kapalı'}
+              <ChevronRight className="w-4 h-4" />
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenSleep}
+            className="w-full flex items-center justify-between px-4 py-3.5 min-h-[52px] hover:bg-slate-50 dark:hover:bg-white/5 transition cursor-pointer text-left"
+          >
+            <span className="flex items-center gap-3 text-[15px] font-medium">
+              <Moon className="w-4 h-4 text-rose-500" />
+              <span>Uyku zamanlayıcısı</span>
+            </span>
+            <ChevronRight className="w-4 h-4 text-slate-400" />
+          </button>
+        </div>
+      </section>
+
+      {/* Radyolarım */}
+      <section>
+        <h3 className="text-xs font-bold tracking-wider uppercase text-slate-500 dark:text-slate-400 px-1 mb-2">
+          Radyolarım
+        </h3>
+        <div className="rounded-2xl bg-white dark:bg-white/[0.04] border border-slate-200 dark:border-white/10 divide-y divide-slate-100 dark:divide-white/5 overflow-hidden">
+          <button
+            type="button"
+            onClick={onOpenAddRadio}
+            className="w-full flex items-center justify-between px-4 py-3.5 min-h-[52px] hover:bg-slate-50 dark:hover:bg-white/5 transition cursor-pointer text-left"
+          >
+            <span className="flex items-center gap-3 text-[15px] font-medium">
+              <PlusCircle className="w-4 h-4 text-rose-500" />
+              <span>Radyo ekle</span>
+            </span>
+            <span className="flex items-center gap-1 text-sm text-slate-500 dark:text-slate-400 tabular-nums">
+              {customCount > 0 ? `${customCount} radyo` : ''}
+              <ChevronRight className="w-4 h-4" />
+            </span>
+          </button>
+        </div>
+      </section>
+
+      {/* Masaüstü Klavye Kısayolları */}
+      <section className="hidden lg:block">
+        <h3 className="text-xs font-bold tracking-wider uppercase text-slate-500 dark:text-slate-400 px-1 mb-2">
+          Klavye Kısayolları
+        </h3>
+        <div className="rounded-2xl bg-white dark:bg-white/[0.04] border border-slate-200 dark:border-white/10 p-4 space-y-2.5 text-sm">
+          <div className="flex items-center gap-2 font-semibold text-slate-700 dark:text-slate-200">
+            <Keyboard className="w-4 h-4 text-rose-500" />
+            <span>Hızlı Kontrol Tuşları</span>
+          </div>
+          <div className="grid grid-cols-2 gap-x-6 gap-y-2 text-xs text-slate-600 dark:text-slate-300 pt-1">
+            <div className="flex items-center justify-between">
+              <span>Oynat / Duraklat</span>
+              <kbd className="px-2 py-0.5 rounded bg-slate-100 dark:bg-white/10 font-mono font-semibold">Boşluk</kbd>
+            </div>
+            <div className="flex items-center justify-between">
+              <span>Önceki / Sonraki</span>
+              <kbd className="px-2 py-0.5 rounded bg-slate-100 dark:bg-white/10 font-mono font-semibold">← / →</kbd>
+            </div>
+            <div className="flex items-center justify-between">
+              <span>Ses aç / kıs</span>
+              <kbd className="px-2 py-0.5 rounded bg-slate-100 dark:bg-white/10 font-mono font-semibold">↑ / ↓</kbd>
+            </div>
+            <div className="flex items-center justify-between">
+              <span>Sessize al</span>
+              <kbd className="px-2 py-0.5 rounded bg-slate-100 dark:bg-white/10 font-mono font-semibold">M</kbd>
+            </div>
+            <div className="flex items-center justify-between">
+              <span>Favorilere ekle</span>
+              <kbd className="px-2 py-0.5 rounded bg-slate-100 dark:bg-white/10 font-mono font-semibold">F</kbd>
+            </div>
+            <div className="flex items-center justify-between">
+              <span>Sürüş modu</span>
+              <kbd className="px-2 py-0.5 rounded bg-slate-100 dark:bg-white/10 font-mono font-semibold">D</kbd>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Uygulama & Veri */}
+      <section>
+        <h3 className="text-xs font-bold tracking-wider uppercase text-slate-500 dark:text-slate-400 px-1 mb-2">
+          Veri ve Uygulama
+        </h3>
+        <div className="rounded-2xl bg-white dark:bg-white/[0.04] border border-slate-200 dark:border-white/10 divide-y divide-slate-100 dark:divide-white/5 overflow-hidden">
+          <PWAInstallButton variant="settings" />
+
+          <button
+            type="button"
+            onClick={onOpenStats}
+            className="w-full flex items-center justify-between px-4 py-3.5 min-h-[52px] hover:bg-slate-50 dark:hover:bg-white/5 transition cursor-pointer text-left"
+          >
+            <span className="flex items-center gap-3 text-[15px] font-medium">
+              <BarChart3 className="w-4 h-4 text-slate-400" />
+              <span>Dinleme istatistikleri</span>
+            </span>
+            <ChevronRight className="w-4 h-4 text-slate-400" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenBackup}
+            className="w-full flex items-center justify-between px-4 py-3.5 min-h-[52px] hover:bg-slate-50 dark:hover:bg-white/5 transition cursor-pointer text-left"
+          >
+            <span className="flex items-center gap-3 text-[15px] font-medium">
+              <DatabaseBackup className="w-4 h-4 text-slate-400" />
+              <span>Yedekle / Geri yükle</span>
+            </span>
+            <ChevronRight className="w-4 h-4 text-slate-400" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onClearCache}
+            className="w-full flex items-center justify-between px-4 py-3.5 min-h-[52px] hover:bg-slate-50 dark:hover:bg-white/5 transition cursor-pointer text-left"
+          >
+            <span className="flex items-center gap-3 text-[15px] font-medium">
+              <Trash2 className="w-4 h-4 text-slate-400" />
+              <span>Liste önbelleğini temizle</span>
+            </span>
+            <ChevronRight className="w-4 h-4 text-slate-400" />
+          </button>
+        </div>
+      </section>
+
+      <section className="pb-4">
+        <div className="rounded-2xl bg-white dark:bg-white/[0.04] border border-slate-200 dark:border-white/10 divide-y divide-slate-100 dark:divide-white/5 overflow-hidden text-sm">
+          <div className="flex items-center justify-between px-4 py-3">
+            <span className="text-slate-600 dark:text-slate-300">Radyo kaynağı</span>
+            <span className="text-slate-500 dark:text-slate-400">Radio Browser</span>
+          </div>
+          <div className="flex items-center justify-between px-4 py-3">
+            <span className="text-slate-600 dark:text-slate-300">Kayıtlı depolama</span>
+            <span className="text-slate-500 dark:text-slate-400">
+              {user ? 'Bulut + Cihaz içi' : 'Cihaz içi'}
+            </span>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+};

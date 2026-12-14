@@ -1,0 +1,6 @@
+{
+  "name": "Türkiye Radyoları",
+  "description": "Türkiye'deki canlı radyo istasyonlarını dinle, favorilerini kaydet, uyku zamanlayıcısı ve alarm kur.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

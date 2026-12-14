@@ -1,0 +1,2059 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlarmClock,
+  ArrowDown,
+  ArrowUp,
+  Car,
+  Clock,
+  Heart,
+  Home,
+  ListMusic,
+  Moon,
+  Pause,
+  Play,
+  Plus,
+  Radio,
+  Search,
+  Settings,
+  Shuffle,
+  SlidersHorizontal,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import { CarMode } from './components/CarMode';
+import { FullScreenPlayer } from './components/FullScreenPlayer';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import {
+  AddRadioSheet,
+  AlarmSheet,
+  BackupSheet,
+  EqualizerSheet,
+  SleepTimerSheet,
+  SongHistorySheet,
+  StationInfoSheet,
+  StatsSheet,
+} from './components/Sheets';
+import { SettingsView } from './components/SettingsView';
+import { StationLogo } from './components/StationLogo';
+import { useCloudSync, type SyncablePreferences } from './hooks/useCloudSync';
+import type {
+  AlarmConfig,
+  CustomStationRecord,
+  EqPreset,
+  ListeningStats,
+  RadioStation,
+  SongHistoryEntry,
+  SortMode,
+  TabId,
+  ThemeMode,
+} from './types/radio';
+import {
+  GENRES,
+  getPlayableUrl,
+  normalizeStations,
+  PROVINCES,
+} from './utils/turkish';
+
+const FALLBACK_HOSTS = ['de1', 'de2', 'nl1', 'at1', 'fi1'];
+
+const EQ_GAINS: Record<EqPreset, [number, number, number]> = {
+  normal: [0, 0, 0],
+  bass: [7, -1, 2],
+  vocal: [-4, 6, 2],
+  night: [-2, 1, -6],
+};
+
+function readJsonStorage<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJsonStorage(key: string, value: unknown): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function getDayKey(date = new Date()): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
+    date.getDate()
+  ).padStart(2, '0')}`;
+}
+
+export default function App() {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  // Station data & loading state
+  const [rawStations, setRawStations] = useState<Partial<RadioStation>[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [fromCache, setFromCache] = useState(false);
+
+  // User persisted state
+  const [favorites, setFavorites] = useState<string[]>(() =>
+    readJsonStorage<string[]>('radyoFavoriler', [])
+  );
+  const [recents, setRecents] = useState<string[]>(() =>
+    readJsonStorage<string[]>('radyo_recents', [])
+  );
+  const [customStations, setCustomStations] = useState<CustomStationRecord[]>(() =>
+    readJsonStorage<CustomStationRecord[]>('radyo_custom', [])
+  );
+  const [alarm, setAlarm] = useState<AlarmConfig | null>(() =>
+    readJsonStorage<AlarmConfig | null>('radyo_alarm', null)
+  );
+  const [stats, setStats] = useState<ListeningStats>(() => {
+    const stored = readJsonStorage<Partial<ListeningStats>>('radyo_stats', {});
+    return {
+      total: Number(stored.total) || 0,
+      st: stored.st || {},
+      days: stored.days || {},
+    };
+  });
+  const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
+    try {
+      const m = localStorage.getItem('radyo_theme_mode');
+      if (m === 'auto' || m === 'light' || m === 'dark') return m;
+      const legacy = localStorage.getItem('radyo_theme');
+      if (legacy === 'light' || legacy === 'dark') return legacy;
+    } catch {
+      // ignore
+    }
+    return 'auto';
+  });
+  const [volume, setVolume] = useState<number>(() => {
+    const v = readJsonStorage<number>('radyo_volume', 1);
+    return Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 1;
+  });
+  const [isMuted, setIsMuted] = useState<boolean>(() =>
+    readJsonStorage<boolean>('radyo_muted', false)
+  );
+  const [eqPreset, setEqPreset] = useState<EqPreset>(() => {
+    const stored = readJsonStorage<string>('radyo_eq', 'normal');
+    return stored === 'bass' || stored === 'vocal' || stored === 'night' ? stored : 'normal';
+  });
+  const [songHistory, setSongHistory] = useState<SongHistoryEntry[]>(() =>
+    readJsonStorage<SongHistoryEntry[]>('radyo_song_history', [])
+  );
+
+  // Navigation & filters
+  const [activeTab, setActiveTab] = useState<TabId>('all');
+  const [activeGenre, setActiveGenre] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sortMode, setSortMode] = useState<SortMode>('az');
+  const [selectedCity, setSelectedCity] = useState('');
+
+  // Player state
+  const [currentUuid, setCurrentUuid] = useState<string | null>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isReconnecting, setIsReconnecting] = useState(false);
+  const [playerStatusLabel, setPlayerStatusLabel] = useState('Şimdi çalıyor');
+  const [nowPlayingSongs, setNowPlayingSongs] = useState<Record<string, string>>({});
+  const [fullPlayerOpen, setFullPlayerOpen] = useState(false);
+  const [carModeOpen, setCarModeOpen] = useState(false);
+
+  // Sleep timer
+  const [sleepEnd, setSleepEnd] = useState<number>(0);
+  const [sleepText, setSleepText] = useState<string>('');
+
+  // Sheets & toast
+  const [sleepSheetOpen, setSleepSheetOpen] = useState(false);
+  const [alarmSheetOpen, setAlarmSheetOpen] = useState(false);
+  const [addRadioOpen, setAddRadioOpen] = useState(false);
+  const [statsSheetOpen, setStatsSheetOpen] = useState(false);
+  const [backupSheetOpen, setBackupSheetOpen] = useState(false);
+  const [infoSheetOpen, setInfoSheetOpen] = useState(false);
+  const [eqSheetOpen, setEqSheetOpen] = useState(false);
+  const [songHistoryOpen, setSongHistoryOpen] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const toastTimerRef = useRef<number | null>(null);
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToastMessage(null), 2400);
+  }, []);
+
+  // Web Audio Equalizer refs
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const sourceNodeRef = useRef<MediaElementAudioSourceNode | null>(null);
+  const filtersRef = useRef<[BiquadFilterNode, BiquadFilterNode, BiquadFilterNode] | null>(null);
+  const eqPresetRef = useRef<EqPreset>(eqPreset);
+  eqPresetRef.current = eqPreset;
+
+  const shouldForceProxy = useCallback(
+    () => eqPresetRef.current !== 'normal' || Boolean(sourceNodeRef.current),
+    []
+  );
+
+  const ensureAudioEqGraph = useCallback(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (!audioCtxRef.current) {
+      const Ctx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!Ctx) return;
+      const ctx = new Ctx();
+      const source = ctx.createMediaElementSource(audio);
+      const low = ctx.createBiquadFilter();
+      low.type = 'lowshelf';
+      low.frequency.value = 120;
+
+      const mid = ctx.createBiquadFilter();
+      mid.type = 'peaking';
+      mid.frequency.value = 1400;
+      mid.Q.value = 1.0;
+
+      const high = ctx.createBiquadFilter();
+      high.type = 'highshelf';
+      high.frequency.value = 6000;
+
+      source.connect(low);
+      low.connect(mid);
+      mid.connect(high);
+      high.connect(ctx.destination);
+
+      audioCtxRef.current = ctx;
+      sourceNodeRef.current = source;
+      filtersRef.current = [low, mid, high];
+    }
+    if (audioCtxRef.current.state === 'suspended') {
+      void audioCtxRef.current.resume().catch(() => {});
+    }
+    if (filtersRef.current) {
+      const [gLow, gMid, gHigh] = EQ_GAINS[eqPresetRef.current];
+      filtersRef.current[0].gain.value = gLow;
+      filtersRef.current[1].gain.value = gMid;
+      filtersRef.current[2].gain.value = gHigh;
+    }
+  }, []);
+
+  // Apply volume & mute to audio element
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (audio) {
+      audio.volume = volume;
+      audio.muted = isMuted;
+    }
+    writeJsonStorage('radyo_volume', volume);
+    writeJsonStorage('radyo_muted', isMuted);
+  }, [volume, isMuted]);
+
+  // Apply EQ preset and switch active stream to same-origin proxy if needed for CORS-safe Web Audio
+  useEffect(() => {
+    writeJsonStorage('radyo_eq', eqPreset);
+    if (eqPreset !== 'normal' || audioCtxRef.current) {
+      ensureAudioEqGraph();
+      const audio = audioRef.current;
+      const st = currentStationRef.current;
+      if (audio && st && !audio.paused) {
+        const expected = getPlayableUrl(st.url_resolved, true);
+        if (!audio.src.includes('/api/stream')) {
+          activeUrlRef.current = expected;
+          audio.src = expected;
+          audio.play().catch(() => {});
+        }
+      }
+    }
+  }, [eqPreset, ensureAudioEqGraph]);
+
+  // Cloud Sync (Google Auth + Firestore)
+  const syncablePrefs = useMemo<SyncablePreferences>(
+    () => ({
+      favorites,
+      recents,
+      themeMode,
+      eqPreset,
+      volume,
+      muted: isMuted,
+      alarm,
+    }),
+    [favorites, recents, themeMode, eqPreset, volume, isMuted, alarm]
+  );
+
+  const handleApplyRemotePrefs = useCallback((remote: SyncablePreferences) => {
+    setFavorites(remote.favorites);
+    writeJsonStorage('radyoFavoriler', remote.favorites);
+    setRecents(remote.recents);
+    writeJsonStorage('radyo_recents', remote.recents);
+    setThemeMode(remote.themeMode);
+    setEqPreset(remote.eqPreset);
+    setVolume(remote.volume);
+    setIsMuted(remote.muted);
+    setAlarm(remote.alarm);
+    writeJsonStorage('radyo_alarm', remote.alarm);
+  }, []);
+
+  const handleApplyRemoteCustomStations = useCallback((remoteStations: CustomStationRecord[]) => {
+    setCustomStations(remoteStations);
+    writeJsonStorage('radyo_custom', remoteStations);
+  }, []);
+
+  const {
+    authReady,
+    user,
+    syncState,
+    handleSignIn,
+    handleSignOut,
+    syncAddCustomStation,
+    syncDeleteCustomStation,
+  } = useCloudSync({
+    localPrefs: syncablePrefs,
+    localCustomStations: customStations,
+    onApplyRemotePrefs: handleApplyRemotePrefs,
+    onApplyRemoteCustomStations: handleApplyRemoteCustomStations,
+    onToast: showToast,
+  });
+
+  // Theme application
+  useEffect(() => {
+    const mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
+    const apply = () => {
+      const isLight = themeMode === 'light' || (themeMode === 'auto' && Boolean(mq?.matches));
+      document.documentElement.classList.toggle('dark', !isLight);
+      document.documentElement.style.colorScheme = isLight ? 'light' : 'dark';
+      const meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) meta.setAttribute('content', isLight ? '#f8fafc' : '#090b10');
+    };
+    apply();
+    try {
+      localStorage.setItem('radyo_theme_mode', themeMode);
+    } catch {
+      // ignore
+    }
+    if (mq?.addEventListener) {
+      mq.addEventListener('change', apply);
+      return () => mq.removeEventListener('change', apply);
+    }
+  }, [themeMode]);
+
+  // Normalized station list
+  const stations = useMemo(
+    () => normalizeStations(rawStations, customStations),
+    [rawStations, customStations]
+  );
+
+  const currentStation = useMemo(
+    () => stations.find((s) => s.stationuuid === currentUuid) || null,
+    [stations, currentUuid]
+  );
+
+  const favoritesSet = useMemo(() => new Set(favorites), [favorites]);
+
+  // Fetch stations on mount
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadStations() {
+      setLoading(true);
+      setLoadError(null);
+
+      // 1. Try server proxy first
+      try {
+        const res = await fetch('/api/stations');
+        if (res.ok) {
+          const json = (await res.json()) as { stations?: Partial<RadioStation>[] };
+          if (Array.isArray(json.stations) && json.stations.length > 0) {
+            if (!cancelled) {
+              setRawStations(json.stations);
+              setFromCache(false);
+              setLoading(false);
+              writeJsonStorage('radyo_cache', { t: Date.now(), d: json.stations });
+            }
+            return;
+          }
+        }
+      } catch {
+        // fallback to direct mirrors
+      }
+
+      // 2. Fallback to Radio Browser mirrors directly
+      for (const host of FALLBACK_HOSTS) {
+        const ctrl = new AbortController();
+        const timeout = window.setTimeout(() => ctrl.abort(), 12000);
+        try {
+          const url = `https://${host}.api.radio-browser.info/json/stations/bycountrycodeexact/TR?hidebroken=true&order=clickcount&reverse=true&limit=1500`;
+          const res = await fetch(url, { signal: ctrl.signal });
+          window.clearTimeout(timeout);
+          if (!res.ok) continue;
+          const data = (await res.json()) as Partial<RadioStation>[];
+          if (Array.isArray(data) && data.length > 0) {
+            const slim = data.map((s) => ({
+              stationuuid: s.stationuuid,
+              name: s.name,
+              url_resolved: s.url_resolved,
+              favicon: s.favicon,
+              homepage: s.homepage,
+              tags: s.tags,
+              bitrate: s.bitrate,
+              codec: s.codec,
+              state: s.state,
+              clickcount: s.clickcount,
+              votes: s.votes,
+            }));
+            if (!cancelled) {
+              setRawStations(slim);
+              setFromCache(false);
+              setLoading(false);
+              writeJsonStorage('radyo_cache', { t: Date.now(), d: slim });
+            }
+            return;
+          }
+        } catch {
+          window.clearTimeout(timeout);
+        }
+      }
+
+      // 3. Fallback to offline cache
+      const cached = readJsonStorage<{ t: number; d: Partial<RadioStation>[] } | null>(
+        'radyo_cache',
+        null
+      );
+      if (cached && Array.isArray(cached.d) && cached.d.length > 0) {
+        if (!cancelled) {
+          setRawStations(cached.d);
+          setFromCache(true);
+          setLoading(false);
+        }
+        return;
+      }
+
+      if (!cancelled) {
+        setLoadError('İstasyonlar yüklenemedi. İnternet bağlantını kontrol et.');
+        setLoading(false);
+      }
+    }
+
+    loadStations();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Restore last played station once stations are loaded
+  const restoredLastRef = useRef(false);
+  useEffect(() => {
+    if (restoredLastRef.current || stations.length === 0) return;
+    restoredLastRef.current = true;
+    try {
+      const lastUuid = localStorage.getItem('radyo_last');
+      if (lastUuid) {
+        const found = stations.find((s) => s.stationuuid === lastUuid);
+        if (found) {
+          setCurrentUuid(found.stationuuid);
+          if (audioRef.current) {
+            audioRef.current.src = getPlayableUrl(found.url_resolved, shouldForceProxy());
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }, [stations, shouldForceProxy]);
+
+  // City counts
+  const cityCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const s of stations) {
+      const c = s.state.trim();
+      if (c) counts[c] = (counts[c] || 0) + 1;
+    }
+    return [...PROVINCES]
+      .sort((a, b) => a.localeCompare(b, 'tr'))
+      .map((name) => ({ name, count: counts[name] || 0 }));
+  }, [stations]);
+
+  // Filtered station list
+  const filteredStations = useMemo(() => {
+    const q = searchQuery.trim().toLocaleLowerCase('tr-TR');
+    let items: RadioStation[];
+
+    if (activeTab === 'recent') {
+      const map = new Map(stations.map((s) => [s.stationuuid, s]));
+      items = recents.map((id) => map.get(id)).filter((s): s is RadioStation => Boolean(s));
+    } else if (activeTab === 'favorites') {
+      const map = new Map(stations.map((s) => [s.stationuuid, s]));
+      items = favorites.map((id) => map.get(id)).filter((s): s is RadioStation => Boolean(s));
+    } else {
+      items = stations.slice();
+    }
+
+    if (activeTab === 'all' && activeGenre !== 'all') {
+      items = items.filter((s) =>
+        s.tags.toLocaleLowerCase('tr-TR').includes(activeGenre)
+      );
+    }
+
+    if (selectedCity && activeTab !== 'settings') {
+      items = items.filter((s) => s.state.trim() === selectedCity);
+    }
+
+    if (q) {
+      items = items.filter(
+        (s) =>
+          s.name.toLocaleLowerCase('tr-TR').includes(q) ||
+          s.state.toLocaleLowerCase('tr-TR').includes(q) ||
+          s.tags.toLocaleLowerCase('tr-TR').includes(q)
+      );
+    }
+
+    if (activeTab === 'all' && sortMode !== 'az') {
+      items = items.slice();
+      if (sortMode === 'pop') {
+        items.sort((a, b) => b.clickcount - a.clickcount);
+      } else {
+        items.sort((a, b) => b.bitrate - a.bitrate || b.clickcount - a.clickcount);
+      }
+    }
+
+    return items;
+  }, [stations, activeTab, activeGenre, selectedCity, searchQuery, sortMode, favorites, recents]);
+
+  // Grouped stations for A-Z view
+  const groupedStations = useMemo(() => {
+    const showLetters =
+      activeTab === 'all' && sortMode === 'az' && !searchQuery.trim() && !selectedCity;
+    if (!showLetters) {
+      return [{ letter: '', items: filteredStations }];
+    }
+    const groups: { letter: string; items: RadioStation[] }[] = [];
+    let lastLetter = '';
+    for (const s of filteredStations) {
+      const letter = s._letter || '#';
+      if (letter !== lastLetter) {
+        groups.push({ letter, items: [s] });
+        lastLetter = letter;
+      } else {
+        groups[groups.length - 1].items.push(s);
+      }
+    }
+    return groups;
+  }, [filteredStations, activeTab, sortMode, searchQuery, selectedCity]);
+
+  // Persist favorites
+  const toggleFavorite = useCallback(
+    (station: RadioStation | null) => {
+      if (!station) return;
+      setFavorites((prev) => {
+        const exists = prev.includes(station.stationuuid);
+        const next = exists
+          ? prev.filter((id) => id !== station.stationuuid)
+          : [...prev, station.stationuuid];
+        writeJsonStorage('radyoFavoriler', next);
+        showToast(exists ? 'Favorilerden çıkarıldı' : 'Favorilere eklendi');
+        return next;
+      });
+    },
+    [showToast]
+  );
+
+  const moveFavorite = useCallback((uuid: string, dir: -1 | 1) => {
+    setFavorites((prev) => {
+      const idx = prev.indexOf(uuid);
+      const to = idx + dir;
+      if (idx < 0 || to < 0 || to >= prev.length) return prev;
+      const next = prev.slice();
+      [next[idx], next[to]] = [next[to], next[idx]];
+      writeJsonStorage('radyoFavoriler', next);
+      return next;
+    });
+  }, []);
+
+  // Refs for reconnect & MediaSession
+  const currentStationRef = useRef<RadioStation | null>(null);
+  currentStationRef.current = currentStation;
+  const retriesRef = useRef(0);
+  const reconnectingRef = useRef(false);
+  const activeUrlRef = useRef<string>('');
+
+  const updateMediaSession = useCallback(
+    (station: RadioStation, song?: string) => {
+      if (!('mediaSession' in navigator)) return;
+      const artSrc = station.favicon?.trim().replace(/^http:\/\//i, 'https://') || '';
+      const artwork = artSrc ? [{ src: artSrc, sizes: '192x192' }] : [];
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: station.name || 'Radyo',
+        artist: song || 'Canlı yayın',
+        album: 'Türkiye Radyoları',
+        artwork,
+      });
+    },
+    []
+  );
+
+  const playStation = useCallback(
+    (station: RadioStation) => {
+      const audio = audioRef.current;
+      if (!audio) return;
+
+      if (eqPresetRef.current !== 'normal' || audioCtxRef.current) {
+        ensureAudioEqGraph();
+      }
+
+      if (currentStationRef.current?.stationuuid === station.stationuuid) {
+        if (audio.paused) {
+          audio.play().catch(() => showToast('Yayın başlatılamadı'));
+        } else {
+          audio.pause();
+        }
+        return;
+      }
+
+      retriesRef.current = 0;
+      reconnectingRef.current = false;
+      setIsReconnecting(false);
+      setPlayerStatusLabel('Bağlanıyor…');
+      setCurrentUuid(station.stationuuid);
+
+      const playable = getPlayableUrl(station.url_resolved, shouldForceProxy());
+      activeUrlRef.current = playable;
+      audio.src = playable;
+      audio.play().catch(() => {
+        showToast('Bu yayın açılamadı, başka istasyon dene');
+      });
+
+      setRecents((prev) => {
+        const next = [station.stationuuid, ...prev.filter((id) => id !== station.stationuuid)].slice(
+          0,
+          20
+        );
+        writeJsonStorage('radyo_recents', next);
+        return next;
+      });
+      try {
+        localStorage.setItem('radyo_last', station.stationuuid);
+      } catch {
+        // ignore
+      }
+      updateMediaSession(station, nowPlayingSongs[station.stationuuid]);
+    },
+    [nowPlayingSongs, showToast, updateMediaSession, ensureAudioEqGraph, shouldForceProxy]
+  );
+
+  const togglePlay = useCallback(() => {
+    const audio = audioRef.current;
+    if (!audio || !currentStationRef.current) return;
+    if (eqPresetRef.current !== 'normal' || audioCtxRef.current) {
+      ensureAudioEqGraph();
+    }
+    if (audio.paused) {
+      if (!audio.src) {
+        audio.src = getPlayableUrl(currentStationRef.current.url_resolved, shouldForceProxy());
+      }
+      audio.play().catch(() => showToast('Yayın başlatılamadı'));
+    } else {
+      audio.pause();
+    }
+  }, [showToast, ensureAudioEqGraph, shouldForceProxy]);
+
+  const stepStation = useCallback(
+    (dir: -1 | 1) => {
+      const pool = filteredStations.length > 0 ? filteredStations : stations;
+      if (pool.length === 0) return;
+      let idx = currentStationRef.current
+        ? pool.findIndex((s) => s.stationuuid === currentStationRef.current?.stationuuid)
+        : -1;
+      if (idx === -1) idx = dir > 0 ? -1 : 0;
+      const next = pool[(idx + dir + pool.length) % pool.length];
+      if (next) playStation(next);
+    },
+    [filteredStations, stations, playStation]
+  );
+
+  const playRandom = useCallback(() => {
+    const base = filteredStations.length > 0 ? filteredStations : stations;
+    const pool = base.filter((s) => s.stationuuid !== currentUuid);
+    const list = pool.length > 0 ? pool : base;
+    if (list.length === 0) return;
+    const pick = list[Math.floor(Math.random() * list.length)];
+    playStation(pick);
+    showToast(`Rastgele: ${pick.name}`);
+  }, [filteredStations, stations, currentUuid, playStation, showToast]);
+
+  // MediaSession action handlers
+  useEffect(() => {
+    if (!('mediaSession' in navigator)) return;
+    const set = (action: MediaSessionAction, handler: () => void) => {
+      try {
+        navigator.mediaSession.setActionHandler(action, handler);
+      } catch {
+        // ignore unsupported action
+      }
+    };
+    set('play', () => audioRef.current?.play().catch(() => {}));
+    set('pause', () => audioRef.current?.pause());
+    set('stop', () => audioRef.current?.pause());
+    set('previoustrack', () => stepStation(-1));
+    set('nexttrack', () => stepStation(1));
+    set('seekbackward', () => stepStation(-1));
+    set('seekforward', () => stepStation(1));
+  }, [stepStation]);
+
+  // Audio event listeners & auto-reconnect
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+
+    let lastTime = -1;
+    let stillCount = 0;
+
+    const reconnect = () => {
+      const st = currentStationRef.current;
+      if (!st || reconnectingRef.current) return;
+      if (retriesRef.current >= 6) {
+        retriesRef.current = 0;
+        stillCount = 0;
+        audio.pause();
+        setIsReconnecting(false);
+        setPlayerStatusLabel('Şimdi çalıyor');
+        showToast('Yayın koptu, tekrar oynat veya başka radyo seç');
+        return;
+      }
+
+      reconnectingRef.current = true;
+      retriesRef.current += 1;
+      setIsReconnecting(true);
+      setPlayerStatusLabel('Yeniden bağlanıyor…');
+
+      let targetUrl = st.url_resolved;
+      if (retriesRef.current >= 3 && st._alts && st._alts.length > 0) {
+        const alt = st._alts.shift()!;
+        st._alts.push(st.url_resolved);
+        st.url_resolved = alt;
+        targetUrl = alt;
+        retriesRef.current = 1;
+      }
+
+      const playable = getPlayableUrl(targetUrl, shouldForceProxy());
+      activeUrlRef.current = playable;
+
+      window.setTimeout(() => {
+        if (currentStationRef.current?.stationuuid !== st.stationuuid) {
+          reconnectingRef.current = false;
+          return;
+        }
+        audio.src = playable;
+        audio.load();
+        audio
+          .play()
+          .then(() => {
+            reconnectingRef.current = false;
+            stillCount = 0;
+            lastTime = -1;
+          })
+          .catch(() => {
+            reconnectingRef.current = false;
+          });
+      }, 400 + retriesRef.current * 400);
+    };
+
+    const onPlay = () => {
+      setIsPlaying(true);
+      if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
+    };
+    const onPlaying = () => {
+      setIsPlaying(true);
+      reconnectingRef.current = false;
+      stillCount = 0;
+      setIsReconnecting(false);
+      setPlayerStatusLabel('Şimdi çalıyor');
+      window.setTimeout(() => {
+        if (!audio.paused && audio.currentTime > 0) retriesRef.current = 0;
+      }, 15000);
+    };
+    const onPause = () => {
+      setIsPlaying(false);
+      if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
+    };
+    const onWaiting = () => {
+      setPlayerStatusLabel('Yükleniyor…');
+    };
+    const onError = () => {
+      if (!audio.paused || !reconnectingRef.current) reconnect();
+    };
+    const onEnded = () => reconnect();
+
+    audio.addEventListener('play', onPlay);
+    audio.addEventListener('playing', onPlaying);
+    audio.addEventListener('pause', onPause);
+    audio.addEventListener('waiting', onWaiting);
+    audio.addEventListener('error', onError);
+    audio.addEventListener('ended', onEnded);
+
+    const stallInterval = window.setInterval(() => {
+      if (!currentStationRef.current || audio.paused || reconnectingRef.current) {
+        stillCount = 0;
+        lastTime = -1;
+        return;
+      }
+      const t = audio.currentTime;
+      if (t === lastTime) {
+        stillCount += 1;
+      } else {
+        stillCount = 0;
+        setPlayerStatusLabel('Şimdi çalıyor');
+      }
+      lastTime = t;
+      if (stillCount >= 6) reconnect();
+    }, 2000);
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible' && currentStationRef.current && !audio.paused) {
+        const t = audio.currentTime;
+        window.setTimeout(() => {
+          if (!audio.paused && audio.currentTime === t) reconnect();
+        }, 2500);
+      }
+    };
+    const onOnline = () => {
+      if (currentStationRef.current && !audio.paused) reconnect();
+    };
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('online', onOnline);
+
+    return () => {
+      audio.removeEventListener('play', onPlay);
+      audio.removeEventListener('playing', onPlaying);
+      audio.removeEventListener('pause', onPause);
+      audio.removeEventListener('waiting', onWaiting);
+      audio.removeEventListener('error', onError);
+      audio.removeEventListener('ended', onEnded);
+      window.clearInterval(stallInterval);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [showToast]);
+
+  // Live ICY metadata polling via backend /api/icy & song history tracking
+  useEffect(() => {
+    if (!currentStation || !isPlaying) return;
+    let cancelled = false;
+
+    const fetchIcy = async () => {
+      try {
+        const res = await fetch(`/api/icy?url=${encodeURIComponent(currentStation.url_resolved)}`);
+        if (!res.ok) return;
+        const data = (await res.json()) as { song?: string | null };
+        const cleanSong = data.song?.trim();
+        if (!cancelled && cleanSong) {
+          setNowPlayingSongs((prev) => ({
+            ...prev,
+            [currentStation.stationuuid]: cleanSong,
+          }));
+          setSongHistory((prev) => {
+            const latest = prev[0];
+            if (
+              latest &&
+              latest.song === cleanSong &&
+              latest.stationUuid === currentStation.stationuuid
+            ) {
+              return prev;
+            }
+            const entry: SongHistoryEntry = {
+              id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+              song: cleanSong,
+              stationName: currentStation.name,
+              stationUuid: currentStation.stationuuid,
+              timestamp: Date.now(),
+            };
+            const next = [entry, ...prev].slice(0, 100);
+            writeJsonStorage('radyo_song_history', next);
+            return next;
+          });
+          updateMediaSession(currentStation, cleanSong);
+        }
+      } catch {
+        // ignore ICY errors
+      }
+    };
+
+    const initialTimer = window.setTimeout(fetchIcy, 2000);
+    const pollTimer = window.setInterval(fetchIcy, 25000);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(initialTimer);
+      window.clearInterval(pollTimer);
+    };
+  }, [currentStation, isPlaying, updateMediaSession]);
+
+  // Desktop keyboard shortcuts
+  const toggleMute = useCallback(() => {
+    setIsMuted((prev) => {
+      const next = !prev;
+      showToast(next ? 'Ses kapatıldı' : 'Ses açıldı');
+      return next;
+    });
+  }, [showToast]);
+
+  const handleVolumeChange = useCallback((nextVol: number) => {
+    const clamped = Math.min(1, Math.max(0, Math.round(nextVol * 100) / 100));
+    setVolume(clamped);
+    if (clamped > 0) setIsMuted(false);
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (e.code === 'Space') {
+        if (!currentStationRef.current) return;
+        e.preventDefault();
+        togglePlay();
+      } else if (e.code === 'ArrowLeft') {
+        e.preventDefault();
+        stepStation(-1);
+      } else if (e.code === 'ArrowRight') {
+        e.preventDefault();
+        stepStation(1);
+      } else if (e.code === 'ArrowUp') {
+        e.preventDefault();
+        setIsMuted(false);
+        setVolume((prev) => {
+          const next = Math.min(1, Math.round((prev + 0.05) * 100) / 100);
+          showToast(`Ses: %${Math.round(next * 100)}`);
+          return next;
+        });
+      } else if (e.code === 'ArrowDown') {
+        e.preventDefault();
+        setIsMuted(false);
+        setVolume((prev) => {
+          const next = Math.max(0, Math.round((prev - 0.05) * 100) / 100);
+          showToast(`Ses: %${Math.round(next * 100)}`);
+          return next;
+        });
+      } else if (e.code === 'KeyM') {
+        e.preventDefault();
+        toggleMute();
+      } else if (e.code === 'KeyF') {
+        if (!currentStationRef.current) return;
+        e.preventDefault();
+        toggleFavorite(currentStationRef.current);
+      } else if (e.code === 'KeyD') {
+        e.preventDefault();
+        setCarModeOpen((prev) => !prev);
+      } else if (e.key === 'Escape') {
+        if (carModeOpen) setCarModeOpen(false);
+        else if (fullPlayerOpen) setFullPlayerOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [togglePlay, stepStation, toggleMute, toggleFavorite, showToast, carModeOpen, fullPlayerOpen]);
+
+  // Sleep timer logic
+  useEffect(() => {
+    if (!sleepEnd) {
+      setSleepText('');
+      return;
+    }
+    const tick = () => {
+      const remaining = sleepEnd - Date.now();
+      if (remaining <= 0) {
+        audioRef.current?.pause();
+        setSleepEnd(0);
+        setSleepText('');
+        showToast('Uyku zamanlayıcısı yayını durdurdu');
+        return;
+      }
+      const mins = Math.floor(remaining / 60000);
+      const secs = Math.floor((remaining % 60000) / 1000);
+      setSleepText(`${mins}:${String(secs).padStart(2, '0')}`);
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [sleepEnd, showToast]);
+
+  const handleSetSleep = useCallback(
+    (minutes: number) => {
+      if (minutes <= 0) {
+        setSleepEnd(0);
+        showToast('Uyku zamanlayıcısı iptal edildi');
+        return;
+      }
+      setSleepEnd(Date.now() + minutes * 60000);
+      showToast(`${minutes} dakika sonra duracak`);
+    },
+    [showToast]
+  );
+
+  // Listening stats tracker
+  const statsRef = useRef(stats);
+  statsRef.current = stats;
+  useEffect(() => {
+    let dirty = 0;
+    const id = window.setInterval(() => {
+      const audio = audioRef.current;
+      const st = currentStationRef.current;
+      if (!st || !audio || audio.paused || audio.readyState < 3) return;
+      const day = getDayKey();
+      setStats((prev) => {
+        const next: ListeningStats = {
+          total: prev.total + 1,
+          st: {
+            ...prev.st,
+            [st.stationuuid]: {
+              n: st.name,
+              s: (prev.st[st.stationuuid]?.s || 0) + 1,
+            },
+          },
+          days: {
+            ...prev.days,
+            [day]: (prev.days[day] || 0) + 1,
+          },
+        };
+        dirty += 1;
+        if (dirty >= 10) {
+          dirty = 0;
+          writeJsonStorage('radyo_stats', next);
+        }
+        return next;
+      });
+    }, 1000);
+
+    const flush = () => writeJsonStorage('radyo_stats', statsRef.current);
+    window.addEventListener('pagehide', flush);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener('pagehide', flush);
+      flush();
+    };
+  }, []);
+
+  // Alarm clock watcher
+  useEffect(() => {
+    if (!alarm) return;
+    const check = () => {
+      const d = new Date();
+      const now = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(
+        2,
+        '0'
+      )}`;
+      const today = d.toDateString();
+      if (now === alarm.time && alarm.fired !== today) {
+        const updated = { ...alarm, fired: today };
+        setAlarm(updated);
+        writeJsonStorage('radyo_alarm', updated);
+        const st = stations.find((s) => s.stationuuid === alarm.uuid);
+        if (st) {
+          if (currentStationRef.current?.stationuuid === st.stationuuid) {
+            audioRef.current?.play().catch(() => showToast("Alarm! Oynat'a dokun"));
+          } else {
+            playStation(st);
+          }
+          showToast(`Alarm çalıyor: ${st.name}`);
+        }
+      }
+    };
+    const id = window.setInterval(check, 15000);
+    return () => window.clearInterval(id);
+  }, [alarm, stations, playStation, showToast]);
+
+  const handleSaveAlarm = (time: string) => {
+    if (!currentStation) {
+      showToast('Önce bir radyo seç');
+      return;
+    }
+    const next: AlarmConfig = {
+      time: time || '07:00',
+      uuid: currentStation.stationuuid,
+      fired: '',
+    };
+    setAlarm(next);
+    writeJsonStorage('radyo_alarm', next);
+    setAlarmSheetOpen(false);
+    showToast(`Alarm kuruldu: ${next.time}`);
+  };
+
+  const handleClearAlarm = () => {
+    setAlarm(null);
+    try {
+      localStorage.removeItem('radyo_alarm');
+    } catch {
+      // ignore
+    }
+    setAlarmSheetOpen(false);
+    showToast('Alarm kapatıldı');
+  };
+
+  // Custom radio handlers
+  const handleAddCustomRadio = (rec: Omit<CustomStationRecord, 'id'>): string | null => {
+    const name = rec.name.trim();
+    const urlRaw = rec.url.trim();
+    if (!name) return 'Radyo adını yazmalısın.';
+    try {
+      const parsed = new URL(urlRaw);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        return 'Geçerli bir https:// veya http:// adresi yaz.';
+      }
+    } catch {
+      return 'Geçerli bir yayın adresi yaz.';
+    }
+
+    const id = `custom-${Date.now().toString(36)}`;
+    const record: CustomStationRecord = {
+      id,
+      name,
+      url: urlRaw,
+      logo: /^https?:/i.test(rec.logo.trim()) ? rec.logo.trim() : '',
+      city: rec.city,
+      tags: rec.tags.trim(),
+    };
+    const nextCustom = [...customStations, record];
+    setCustomStations(nextCustom);
+    writeJsonStorage('radyo_custom', nextCustom);
+    void syncAddCustomStation(record);
+
+    const createdStation: RadioStation = {
+      stationuuid: id,
+      name: record.name,
+      url_resolved: record.url,
+      favicon: record.logo,
+      homepage: '',
+      tags: record.tags,
+      state: record.city,
+      bitrate: 0,
+      clickcount: 0,
+      votes: 0,
+      codec: '',
+      _custom: true,
+    };
+    playStation(createdStation);
+    showToast(`${record.name} eklendi ve çalıyor`);
+    return null;
+  };
+
+  const handleDeleteCustomRadio = (id: string) => {
+    const next = customStations.filter((c) => c.id !== id);
+    setCustomStations(next);
+    writeJsonStorage('radyo_custom', next);
+    void syncDeleteCustomStation(id);
+    showToast('Radyo silindi');
+  };
+
+  // Backup / restore handlers
+  const handleGenerateBackup = (): string => {
+    const payload = {
+      v: 14,
+      fav: favorites,
+      recents,
+      alarm,
+      stats,
+      theme: themeMode,
+      custom: customStations,
+    };
+    const encoded = btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
+    return `RTR14.${encoded}`;
+  };
+
+  const handleRestoreBackup = (raw: string): boolean => {
+    try {
+      const trimmed = raw.trim();
+      if (!trimmed.startsWith('RTR14.')) throw new Error('invalid');
+      const decoded = JSON.parse(decodeURIComponent(escape(atob(trimmed.slice(6))))) as {
+        fav?: string[];
+        recents?: string[];
+        alarm?: AlarmConfig | null;
+        stats?: ListeningStats;
+        theme?: ThemeMode;
+        custom?: CustomStationRecord[];
+      };
+      if (Array.isArray(decoded.fav)) {
+        setFavorites(decoded.fav);
+        writeJsonStorage('radyoFavoriler', decoded.fav);
+      }
+      if (Array.isArray(decoded.recents)) {
+        setRecents(decoded.recents);
+        writeJsonStorage('radyo_recents', decoded.recents);
+      }
+      if (decoded.alarm !== undefined) {
+        setAlarm(decoded.alarm);
+        writeJsonStorage('radyo_alarm', decoded.alarm);
+      }
+      if (decoded.stats) {
+        setStats(decoded.stats);
+        writeJsonStorage('radyo_stats', decoded.stats);
+      }
+      if (decoded.theme === 'auto' || decoded.theme === 'light' || decoded.theme === 'dark') {
+        setThemeMode(decoded.theme);
+      }
+      if (Array.isArray(decoded.custom)) {
+        setCustomStations(decoded.custom);
+        writeJsonStorage('radyo_custom', decoded.custom);
+      }
+      showToast('Yedek başarıyla geri yüklendi');
+      return true;
+    } catch {
+      showToast('Yedek kodu geçersiz');
+      return false;
+    }
+  };
+
+  const handleShare = async () => {
+    if (!currentStation) return;
+    const shareUrl = currentStation.homepage || currentStation.url_resolved;
+    try {
+      if (navigator.share) {
+        await navigator.share({
+          title: currentStation.name,
+          text: `${currentStation.name} · canlı dinle`,
+          url: shareUrl,
+        });
+      } else {
+        await navigator.clipboard.writeText(shareUrl);
+        showToast('Bağlantı kopyalandı');
+      }
+    } catch {
+      // ignore user-cancelled share
+    }
+  };
+
+  const alarmStationName = useMemo(() => {
+    if (!alarm) return null;
+    return stations.find((s) => s.stationuuid === alarm.uuid)?.name || null;
+  }, [alarm, stations]);
+
+  const currentSongTitle = currentStation
+    ? nowPlayingSongs[currentStation.stationuuid] || ''
+    : '';
+
+  const carPresetStations = useMemo(() => {
+    const map = new Map(stations.map((s) => [s.stationuuid, s]));
+    const picked: RadioStation[] = [];
+    const seen = new Set<string>();
+    for (const id of [...favorites, ...recents]) {
+      const st = map.get(id);
+      if (st && !seen.has(st.stationuuid)) {
+        seen.add(st.stationuuid);
+        picked.push(st);
+      }
+      if (picked.length >= 6) break;
+    }
+    if (picked.length < 6) {
+      const popular = [...stations].sort((a, b) => b.clickcount - a.clickcount);
+      for (const st of popular) {
+        if (!seen.has(st.stationuuid)) {
+          seen.add(st.stationuuid);
+          picked.push(st);
+        }
+        if (picked.length >= 6) break;
+      }
+    }
+    return picked;
+  }, [stations, favorites, recents]);
+
+  return (
+    <div className="min-h-screen bg-slate-50 dark:bg-[#090b10] text-slate-900 dark:text-slate-100 transition-colors">
+      <OfflineIndicator />
+
+      <div className="flex min-h-screen">
+        {/* Desktop Sidebar */}
+        <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen border-r border-slate-200 dark:border-white/10 bg-white/80 dark:bg-[#0d1017] px-4 py-6 justify-between">
+          <div className="space-y-6">
+            <div className="px-2">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-rose-600 text-white flex items-center justify-center shrink-0">
+                  <Radio className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <h1 className="text-lg font-extrabold tracking-tight truncate">
+                    Türkiye Radyoları
+                  </h1>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                    {stations.length > 0
+                      ? `${stations.length} istasyon · ${fromCache ? 'Çevrimdışı' : 'Canlı'}`
+                      : 'Yükleniyor…'}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <nav className="space-y-1" aria-label="Ana menü">
+              {(
+                [
+                  { id: 'all', label: 'Ana sayfa', icon: Home },
+                  { id: 'favorites', label: 'Favoriler', icon: Heart, badge: favorites.length },
+                  { id: 'recent', label: 'Son dinlenenler', icon: Clock },
+                  { id: 'settings', label: 'Ayarlar', icon: Settings },
+                ] as { id: TabId; label: string; icon: React.FC<{ className?: string }>; badge?: number }[]
+              ).map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setActiveTab(item.id)}
+                    className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer min-h-[44px] ${
+                      active
+                        ? 'bg-rose-600 text-white shadow-sm'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/5'
+                    }`}
+                  >
+                    <span className="flex items-center gap-3">
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span>{item.label}</span>
+                    </span>
+                    {item.badge !== undefined && item.badge > 0 && (
+                      <span
+                        className={`text-xs font-bold tabular-nums ${
+                          active ? 'text-white/90' : 'text-rose-600 dark:text-rose-400'
+                        }`}
+                      >
+                        {item.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+
+            <div className="pt-4 border-t border-slate-200 dark:border-white/10 space-y-1">
+              <button
+                type="button"
+                onClick={playRandom}
+                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/5 transition cursor-pointer min-h-[44px]"
+              >
+                <Shuffle className="w-4 h-4 text-rose-500" />
+                <span>Rastgele radyo</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setCarModeOpen(true)}
+                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/5 transition cursor-pointer min-h-[44px]"
+              >
+                <Car className="w-4 h-4 text-rose-500" />
+                <span>Sürüş modu</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setEqSheetOpen(true)}
+                className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/5 transition cursor-pointer min-h-[44px]"
+              >
+                <span className="flex items-center gap-3">
+                  <SlidersHorizontal className="w-4 h-4 text-rose-500" />
+                  <span>Ses & Ekolayzer</span>
+                </span>
+                {eqPreset !== 'normal' && (
+                  <span className="text-xs font-semibold text-rose-600 dark:text-rose-400">
+                    Açık
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setSongHistoryOpen(true)}
+                className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/5 transition cursor-pointer min-h-[44px]"
+              >
+                <span className="flex items-center gap-3">
+                  <ListMusic className="w-4 h-4 text-rose-500" />
+                  <span>Şarkı geçmişi</span>
+                </span>
+                {songHistory.length > 0 && (
+                  <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
+                    {songHistory.length}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setAlarmSheetOpen(true)}
+                className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/5 transition cursor-pointer min-h-[44px]"
+              >
+                <span className="flex items-center gap-3">
+                  <AlarmClock className="w-4 h-4 text-rose-500" />
+                  <span>Alarm</span>
+                </span>
+                {alarm && (
+                  <span className="text-xs font-semibold text-rose-600 dark:text-rose-400 tabular-nums">
+                    {alarm.time}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setSleepSheetOpen(true)}
+                className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/5 transition cursor-pointer min-h-[44px]"
+              >
+                <span className="flex items-center gap-3">
+                  <Moon className="w-4 h-4 text-rose-500" />
+                  <span>Uyku zamanlayıcısı</span>
+                </span>
+                {sleepText && (
+                  <span className="text-xs font-semibold text-rose-600 dark:text-rose-400 tabular-nums">
+                    {sleepText}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setAddRadioOpen(true)}
+                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/5 transition cursor-pointer min-h-[44px]"
+              >
+                <Plus className="w-4 h-4 text-rose-500" />
+                <span>Radyo ekle</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="pt-4">
+            <PWAInstallButton variant="sidebar" />
+          </div>
+        </aside>
+
+        {/* Main Workspace */}
+        <main
+          className={`flex-1 min-w-0 px-4 sm:px-6 lg:px-8 pt-[max(1.25rem,env(safe-area-inset-top))] ${
+            currentStation ? 'pb-44 lg:pb-28' : 'pb-24 lg:pb-10'
+          }`}
+        >
+          {/* Mobile Header */}
+          <header className="lg:hidden flex items-center justify-between gap-3 mb-4">
+            <div className="min-w-0">
+              <h1 className="text-2xl font-extrabold tracking-tight truncate">
+                Türkiye Radyoları
+              </h1>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                {stations.length > 0
+                  ? `${stations.length} istasyon · ${fromCache ? 'Çevrimdışı liste' : 'Canlı yayın'}`
+                  : 'Canlı yayınları dinle'}
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setCarModeOpen(true)}
+                aria-label="Sürüş modu"
+                className="min-w-[44px] min-h-[44px] rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-white/5 flex items-center justify-center text-slate-700 dark:text-slate-200 active:scale-95 transition cursor-pointer"
+              >
+                <Car className="w-5 h-5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={playRandom}
+                aria-label="Rastgele radyo aç"
+                className="min-w-[44px] min-h-[44px] rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-white/5 flex items-center justify-center text-rose-600 dark:text-rose-400 active:scale-95 transition cursor-pointer"
+              >
+                <Shuffle className="w-5 h-5" />
+              </button>
+            </div>
+          </header>
+
+          {activeTab === 'settings' ? (
+            <SettingsView
+              themeMode={themeMode}
+              onThemeChange={setThemeMode}
+              sortMode={sortMode}
+              onSortChange={setSortMode}
+              selectedCity={selectedCity}
+              onCityChange={setSelectedCity}
+              cityCounts={cityCounts}
+              alarm={alarm}
+              eqPreset={eqPreset}
+              customCount={customStations.length}
+              songHistoryCount={songHistory.length}
+              user={user}
+              authReady={authReady}
+              syncState={syncState}
+              onSignIn={handleSignIn}
+              onSignOut={handleSignOut}
+              onOpenAlarm={() => setAlarmSheetOpen(true)}
+              onOpenSleep={() => setSleepSheetOpen(true)}
+              onOpenEq={() => setEqSheetOpen(true)}
+              onOpenCarMode={() => setCarModeOpen(true)}
+              onOpenSongHistory={() => setSongHistoryOpen(true)}
+              onOpenAddRadio={() => setAddRadioOpen(true)}
+              onOpenStats={() => setStatsSheetOpen(true)}
+              onOpenBackup={() => setBackupSheetOpen(true)}
+              onClearCache={() => {
+                try {
+                  localStorage.removeItem('radyo_cache');
+                } catch {
+                  // ignore
+                }
+                showToast('Liste önbelleği temizlendi');
+              }}
+            />
+          ) : (
+            <div className="max-w-6xl mx-auto space-y-4">
+              {/* Search & Filter Toolbar */}
+              <div className="flex flex-col md:flex-row md:items-center gap-3">
+                <div className="relative flex-1">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="İstasyon, şehir veya tür ara…"
+                    aria-label="İstasyon ara"
+                    className="w-full min-h-[46px] pl-10 pr-10 rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-white/[0.06] text-sm outline-none focus:border-rose-500 transition"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      aria-label="Aramayı temizle"
+                      className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-full text-slate-400 hover:text-slate-600 dark:hover:text-white absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  {activeTab === 'all' && (
+                    <select
+                      aria-label="Sıralama"
+                      value={sortMode}
+                      onChange={(e) => setSortMode(e.target.value as SortMode)}
+                      className="min-h-[46px] rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#171c24] px-3.5 text-sm font-medium outline-none cursor-pointer"
+                    >
+                      <option value="az">A → Z</option>
+                      <option value="pop">En popüler</option>
+                      <option value="q">En kaliteli</option>
+                    </select>
+                  )}
+
+                  <select
+                    aria-label="Şehir filtresi"
+                    value={selectedCity}
+                    onChange={(e) => setSelectedCity(e.target.value)}
+                    className="max-w-[175px] min-h-[46px] rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#171c24] px-3.5 text-sm font-medium outline-none cursor-pointer"
+                  >
+                    <option value="">Tüm şehirler</option>
+                    {cityCounts.map((c) => (
+                      <option key={c.name} value={c.name}>
+                        {c.name} ({c.count})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Genre Filter Bar */}
+              {activeTab === 'all' && (
+                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+                  {GENRES.map((g) => {
+                    const active = activeGenre === g.id;
+                    return (
+                      <button
+                        key={g.id}
+                        type="button"
+                        onClick={() => setActiveGenre(g.id)}
+                        className={`shrink-0 min-h-[38px] px-4 rounded-xl text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                          active
+                            ? 'bg-rose-600 text-white shadow-sm'
+                            : 'bg-white dark:bg-white/[0.05] border border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/10'
+                        }`}
+                      >
+                        {g.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Station List / Loading / Error / Empty */}
+              {loading ? (
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 pt-1">
+                  {Array.from({ length: 9 }).map((_, idx) => (
+                    <div
+                      key={idx}
+                      className="h-[78px] rounded-2xl bg-slate-200/70 dark:bg-white/[0.05] animate-pulse"
+                    />
+                  ))}
+                </div>
+              ) : loadError ? (
+                <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-white/[0.04] p-8 text-center">
+                  <p className="font-semibold text-slate-800 dark:text-slate-200">{loadError}</p>
+                  <button
+                    type="button"
+                    onClick={() => window.location.reload()}
+                    className="mt-4 min-h-[44px] px-5 rounded-xl bg-rose-600 text-white text-sm font-semibold cursor-pointer"
+                  >
+                    Tekrar dene
+                  </button>
+                </div>
+              ) : filteredStations.length === 0 ? (
+                <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-white/[0.04] p-10 text-center space-y-2">
+                  <h2 className="text-base font-bold">
+                    {activeTab === 'favorites'
+                      ? 'Henüz favorin yok'
+                      : activeTab === 'recent'
+                      ? 'Henüz dinlediğin istasyon yok'
+                      : 'İstasyon bulunamadı'}
+                  </h2>
+                  <p className="text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+                    {activeTab === 'favorites'
+                      ? 'Bir istasyonun kalp simgesine dokunarak favorilerine ekleyebilirsin.'
+                      : activeTab === 'recent'
+                      ? 'Dinlediğin radyolar hızlı erişim için burada listelenir.'
+                      : 'Arama kelimeni, şehir seçimini veya müzik türünü değiştirmeyi dene.'}
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-5">
+                  {groupedStations.map((group) => (
+                    <div key={group.letter || 'all'}>
+                      {group.letter && (
+                        <div className="flex items-center gap-3 px-1 pb-2 pt-1">
+                          <span className="text-sm font-extrabold text-rose-600 dark:text-rose-400">
+                            {group.letter}
+                          </span>
+                          <div className="h-px flex-1 bg-slate-200 dark:bg-white/10" />
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+                        {group.items.map((station) => {
+                          const isActive = currentStation?.stationuuid === station.stationuuid;
+                          const isFav = favoritesSet.has(station.stationuuid);
+                          const primaryTag = station.tags
+                            ? station.tags.split(',')[0].trim()
+                            : '';
+                          const metaParts = [
+                            primaryTag,
+                            station.bitrate ? `${station.bitrate} kbps` : '',
+                            station.state || '',
+                          ].filter(Boolean);
+                          const metaLine = metaParts.join(' · ') || 'Türkiye';
+
+                          return (
+                            <div
+                              key={station.stationuuid}
+                              className={`group flex items-center gap-2.5 rounded-2xl p-2.5 border transition ${
+                                isActive
+                                  ? 'bg-rose-50 dark:bg-rose-500/10 border-rose-500/60 shadow-sm'
+                                  : 'bg-white dark:bg-white/[0.04] border-slate-200/80 dark:border-white/[0.07] hover:border-slate-300 dark:hover:border-white/15'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => playStation(station)}
+                                className="flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer min-h-[52px]"
+                              >
+                                <div className="w-13 h-13 rounded-xl overflow-hidden bg-white border border-slate-100 dark:border-white/10 shrink-0 flex items-center justify-center">
+                                  <StationLogo
+                                    station={station}
+                                    className="w-full h-full object-contain p-0.5 bg-white"
+                                  />
+                                </div>
+
+                                <div className="flex-1 min-w-0">
+                                  <div className="text-[15px] font-bold truncate">
+                                    {station.name}
+                                  </div>
+                                  <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate tabular-nums">
+                                    {metaLine}
+                                  </div>
+                                </div>
+
+                                <div
+                                  aria-hidden="true"
+                                  className="w-7 flex items-center justify-center shrink-0 text-rose-600 dark:text-rose-400"
+                                >
+                                  {isActive && isPlaying ? (
+                                    <span className="flex items-end gap-0.5 h-4">
+                                      <span className="eq-bar w-1 h-2.5 rounded-full bg-rose-600 dark:bg-rose-400" />
+                                      <span
+                                        className="eq-bar w-1 h-4 rounded-full bg-rose-600 dark:bg-rose-400"
+                                        style={{ animationDelay: '-0.3s' }}
+                                      />
+                                      <span
+                                        className="eq-bar w-1 h-3 rounded-full bg-rose-600 dark:bg-rose-400"
+                                        style={{ animationDelay: '-0.6s' }}
+                                      />
+                                    </span>
+                                  ) : isActive ? (
+                                    <Pause className="w-4 h-4 fill-current" />
+                                  ) : (
+                                    <Play className="w-4 h-4 fill-current opacity-80 group-hover:opacity-100" />
+                                  )}
+                                </div>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => toggleFavorite(station)}
+                                aria-label={
+                                  isFav
+                                    ? `${station.name} favorilerden çıkar`
+                                    : `${station.name} favorilere ekle`
+                                }
+                                className={`min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl transition cursor-pointer shrink-0 ${
+                                  isFav
+                                    ? 'text-rose-600 dark:text-rose-400'
+                                    : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-200'
+                                }`}
+                              >
+                                <Heart className={`w-5 h-5 ${isFav ? 'fill-current' : ''}`} />
+                              </button>
+
+                              {activeTab === 'favorites' && (
+                                <div className="flex flex-col gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => moveFavorite(station.stationuuid, -1)}
+                                    aria-label={`${station.name} yukarı taşı`}
+                                    className="w-8 h-6 rounded-md bg-slate-100 dark:bg-white/10 hover:bg-slate-200 dark:hover:bg-white/20 flex items-center justify-center cursor-pointer"
+                                  >
+                                    <ArrowUp className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => moveFavorite(station.stationuuid, 1)}
+                                    aria-label={`${station.name} aşağı taşı`}
+                                    className="w-8 h-6 rounded-md bg-slate-100 dark:bg-white/10 hover:bg-slate-200 dark:hover:bg-white/20 flex items-center justify-center cursor-pointer"
+                                  >
+                                    <ArrowDown className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </main>
+      </div>
+
+      {/* Floating / Docked Mini Player */}
+      {currentStation && (
+        <div
+          className="fixed z-30 left-3 right-3 lg:left-68 lg:right-6 bottom-[calc(4.35rem+env(safe-area-inset-bottom))] lg:bottom-4 rounded-2xl bg-gradient-to-r from-rose-600 to-rose-700 text-white px-3 py-2.5 shadow-2xl shadow-rose-950/40 border border-white/15 flex items-center gap-2.5"
+        >
+          <button
+            type="button"
+            onClick={() => setFullPlayerOpen(true)}
+            className="flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer"
+          >
+            <div className="w-11 h-11 rounded-xl overflow-hidden bg-white shrink-0">
+              <StationLogo
+                station={currentStation}
+                className="w-full h-full object-contain p-0.5 bg-white"
+              />
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="text-[11px] font-semibold text-rose-100 truncate tabular-nums">
+                {playerStatusLabel}
+                {sleepText ? ` · ${sleepText} sonra durur` : ''}
+              </div>
+              <div className="text-sm font-bold truncate">{currentStation.name}</div>
+              {currentSongTitle && (
+                <div className="text-xs text-rose-100/90 truncate">♪ {currentSongTitle}</div>
+              )}
+            </div>
+          </button>
+
+          {/* Desktop Volume & Quick Actions */}
+          <div className="hidden md:flex items-center gap-2 shrink-0 pr-1">
+            <button
+              type="button"
+              onClick={toggleMute}
+              aria-label={isMuted ? 'Sesi aç' : 'Sessize al'}
+              className="min-w-[40px] min-h-[40px] rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center transition cursor-pointer"
+            >
+              {isMuted || volume === 0 ? (
+                <VolumeX className="w-4 h-4" />
+              ) : (
+                <Volume2 className="w-4 h-4" />
+              )}
+            </button>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={isMuted ? 0 : Math.round(volume * 100)}
+              aria-label="Ses seviyesi"
+              onChange={(e) => handleVolumeChange(Number(e.target.value) / 100)}
+              className="w-20 accent-white cursor-pointer"
+            />
+            <button
+              type="button"
+              onClick={() => setEqSheetOpen(true)}
+              aria-label="Ses ve ekolayzer"
+              className={`min-w-[40px] min-h-[40px] rounded-full flex items-center justify-center transition cursor-pointer ${
+                eqPreset !== 'normal' ? 'bg-white text-rose-600' : 'bg-white/15 hover:bg-white/25'
+              }`}
+            >
+              <SlidersHorizontal className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setCarModeOpen(true)}
+              aria-label="Sürüş modu"
+              className="min-w-[40px] min-h-[40px] rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center transition cursor-pointer"
+            >
+              <Car className="w-4 h-4" />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => toggleFavorite(currentStation)}
+            aria-label="Favorilere ekle"
+            className="min-w-[44px] min-h-[44px] rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center transition cursor-pointer shrink-0"
+          >
+            <Heart
+              className={`w-5 h-5 ${
+                favoritesSet.has(currentStation.stationuuid) ? 'fill-current' : ''
+              }`}
+            />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSleepSheetOpen(true)}
+            aria-label="Uyku zamanlayıcısı"
+            className="min-w-[44px] min-h-[44px] rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center transition cursor-pointer shrink-0"
+          >
+            <Moon className="w-5 h-5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={togglePlay}
+            aria-label={isPlaying ? 'Duraklat' : 'Oynat'}
+            className="min-w-[44px] min-h-[44px] rounded-full bg-white text-rose-600 hover:bg-rose-50 flex items-center justify-center shadow-sm transition cursor-pointer shrink-0"
+          >
+            {isPlaying ? (
+              <Pause className="w-5 h-5 fill-current" />
+            ) : (
+              <Play className="w-5 h-5 fill-current ml-0.5" />
+            )}
+          </button>
+        </div>
+      )}
+
+      {/* Mobile Bottom Navigation */}
+      <nav
+        aria-label="Alt menü"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-20 grid grid-cols-4 border-t border-slate-200 dark:border-white/10 bg-white/95 dark:bg-[#0e1117]/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
+      >
+        {(
+          [
+            { id: 'all', label: 'Ana sayfa', icon: Home },
+            { id: 'favorites', label: 'Favoriler', icon: Heart, badge: favorites.length },
+            { id: 'recent', label: 'Son', icon: Clock },
+            { id: 'settings', label: 'Ayarlar', icon: Settings },
+          ] as { id: TabId; label: string; icon: React.FC<{ className?: string }>; badge?: number }[]
+        ).map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => {
+                setActiveTab(tab.id);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[58px] py-1.5 text-[11px] font-semibold transition cursor-pointer ${
+                active
+                  ? 'text-rose-600 dark:text-rose-400'
+                  : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              <Icon className={`w-5 h-5 ${active && tab.id === 'favorites' ? 'fill-current' : ''}`} />
+              <span>{tab.label}</span>
+              {tab.badge !== undefined && tab.badge > 0 && (
+                <span className="absolute top-1.5 left-[calc(50%+8px)] min-w-[17px] h-[17px] px-1 rounded-full bg-rose-600 text-white text-[10px] leading-[17px] text-center font-bold tabular-nums">
+                  {tab.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Full Screen Player */}
+      <FullScreenPlayer
+        open={fullPlayerOpen}
+        station={currentStation}
+        isPlaying={isPlaying}
+        isReconnecting={isReconnecting}
+        statusLabel={playerStatusLabel}
+        isFavorite={currentStation ? favoritesSet.has(currentStation.stationuuid) : false}
+        sleepText={sleepText}
+        nowPlayingSong={currentSongTitle}
+        onClose={() => setFullPlayerOpen(false)}
+        onTogglePlay={togglePlay}
+        onPrev={() => stepStation(-1)}
+        onNext={() => stepStation(1)}
+        onToggleFavorite={() => toggleFavorite(currentStation)}
+        onOpenInfo={() => setInfoSheetOpen(true)}
+        onShare={handleShare}
+        onOpenSleep={() => setSleepSheetOpen(true)}
+        onOpenEq={() => setEqSheetOpen(true)}
+        onOpenCarMode={() => setCarModeOpen(true)}
+        onOpenSongHistory={() => setSongHistoryOpen(true)}
+      />
+
+      {/* Car / Driving Mode */}
+      <CarMode
+        open={carModeOpen}
+        station={currentStation}
+        presetStations={carPresetStations}
+        isPlaying={isPlaying}
+        isMuted={isMuted}
+        isFavorite={currentStation ? favoritesSet.has(currentStation.stationuuid) : false}
+        nowPlayingSong={currentSongTitle}
+        onClose={() => setCarModeOpen(false)}
+        onSelectStation={playStation}
+        onTogglePlay={togglePlay}
+        onPrev={() => stepStation(-1)}
+        onNext={() => stepStation(1)}
+        onToggleMute={toggleMute}
+        onToggleFavorite={() => toggleFavorite(currentStation)}
+      />
+
+      {/* Sheets */}
+      <SleepTimerSheet
+        open={sleepSheetOpen}
+        onClose={() => setSleepSheetOpen(false)}
+        activeSleepEnd={sleepEnd}
+        onSetSleep={handleSetSleep}
+      />
+
+      <AlarmSheet
+        open={alarmSheetOpen}
+        onClose={() => setAlarmSheetOpen(false)}
+        alarm={alarm}
+        alarmStationName={alarmStationName}
+        currentStation={currentStation}
+        onSaveAlarm={handleSaveAlarm}
+        onClearAlarm={handleClearAlarm}
+      />
+
+      <AddRadioSheet
+        open={addRadioOpen}
+        onClose={() => setAddRadioOpen(false)}
+        customStations={customStations}
+        onAddStation={handleAddCustomRadio}
+        onDeleteStation={handleDeleteCustomRadio}
+      />
+
+      <StatsSheet
+        open={statsSheetOpen}
+        onClose={() => setStatsSheetOpen(false)}
+        stats={stats}
+        onResetStats={() => {
+          const empty: ListeningStats = { total: 0, st: {}, days: {} };
+          setStats(empty);
+          try {
+            localStorage.removeItem('radyo_stats');
+          } catch {
+            // ignore
+          }
+          showToast('İstatistikler sıfırlandı');
+        }}
+      />
+
+      <BackupSheet
+        open={backupSheetOpen}
+        onClose={() => setBackupSheetOpen(false)}
+        onGenerateCode={handleGenerateBackup}
+        onRestoreCode={handleRestoreBackup}
+      />
+
+      <StationInfoSheet
+        open={infoSheetOpen}
+        onClose={() => setInfoSheetOpen(false)}
+        station={currentStation}
+        onCopyUrl={async (url) => {
+          try {
+            await navigator.clipboard.writeText(url);
+            showToast('Yayın adresi kopyalandı');
+          } catch {
+            showToast('Kopyalama başarısız');
+          }
+        }}
+      />
+
+      <EqualizerSheet
+        open={eqSheetOpen}
+        onClose={() => setEqSheetOpen(false)}
+        volume={volume}
+        isMuted={isMuted}
+        eqPreset={eqPreset}
+        onVolumeChange={handleVolumeChange}
+        onToggleMute={toggleMute}
+        onEqPresetChange={(preset) => {
+          setEqPreset(preset);
+          showToast(
+            preset === 'normal'
+              ? 'Ekolayzer: Normal'
+              : preset === 'bass'
+              ? 'Ekolayzer: Bas Güçlü'
+              : preset === 'vocal'
+              ? 'Ekolayzer: Haber / Vokal'
+              : 'Ekolayzer: Gece Modu'
+          );
+        }}
+      />
+
+      <SongHistorySheet
+        open={songHistoryOpen}
+        onClose={() => setSongHistoryOpen(false)}
+        history={songHistory}
+        onCopySong={async (song) => {
+          try {
+            await navigator.clipboard.writeText(song);
+            showToast('Şarkı adı kopyalandı');
+          } catch {
+            showToast('Kopyalama başarısız');
+          }
+        }}
+        onClearHistory={() => {
+          setSongHistory([]);
+          try {
+            localStorage.removeItem('radyo_song_history');
+          } catch {
+            // ignore
+          }
+          showToast('Şarkı geçmişi temizlendi');
+        }}
+      />
+
+      {/* Toast Notification */}
+      {toastMessage && (
+        <div
+          role="status"
+          className="fixed left-1/2 -translate-x-1/2 bottom-[calc(8.5rem+env(safe-area-inset-bottom))] lg:bottom-24 z-[60] max-w-[90vw] truncate rounded-full bg-slate-900 dark:bg-white text-white dark:text-slate-900 px-5 py-2.5 text-sm font-semibold shadow-xl"
+        >
+          {toastMessage}
+        </div>
+      )}
+
+      {/* Hidden Audio Element */}
+      <audio ref={audioRef} preload="none" playsInline />
+    </div>
+  );
+}

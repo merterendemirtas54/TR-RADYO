@@ -1,0 +1,158 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account metadata for cross-device sync ownership and PII isolation.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "email", "displayName", "createdAt", "updatedAt"]
+    },
+    "UserPreferences": {
+      "title": "UserPreferences",
+      "description": "Synced radio favorites, recent stations, audio equalizer, volume, alarm, and theme preferences.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "favorites": {
+          "type": "array",
+          "description": "Ordered list of favorite station UUIDs (max 300)."
+        },
+        "recents": {
+          "type": "array",
+          "description": "Recently played station UUIDs (max 20)."
+        },
+        "themeMode": {
+          "type": "string",
+          "enum": ["auto", "light", "dark"],
+          "maxLength": 16
+        },
+        "eqPreset": {
+          "type": "string",
+          "enum": ["normal", "bass", "vocal", "night"],
+          "maxLength": 16
+        },
+        "volume": {
+          "type": "number"
+        },
+        "muted": {
+          "type": "boolean"
+        },
+        "alarm": {
+          "type": "object",
+          "description": "Nullable alarm configuration { time, uuid, fired }."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "favorites",
+        "recents",
+        "themeMode",
+        "eqPreset",
+        "volume",
+        "muted",
+        "alarm",
+        "updatedAt"
+      ]
+    },
+    "CustomStation": {
+      "title": "CustomStation",
+      "description": "User-added custom radio stream persisted across devices.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "url": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 1000,
+          "pattern": "^https?://.+"
+        },
+        "logo": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "city": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "tags": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "url",
+        "logo",
+        "city",
+        "tags",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account root document required as Master Gate for subcollections."
+    },
+    "/users/{userId}/sync/preferences": {
+      "schema": { "$ref": "#/entities/UserPreferences" },
+      "description": "Synced radio preferences, ordered favorites, recents, EQ preset, volume, and alarm."
+    },
+    "/users/{userId}/customStations/{stationId}": {
+      "schema": { "$ref": "#/entities/CustomStation" },
+      "description": "Custom radio stations added by the user."
+    }
+  }
+}
