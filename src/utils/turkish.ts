@@ -439,7 +439,16 @@ export function getLogoSources(station: RadioStation): string[] {
   };
 
   const known = getKnownStationLogo(station.name);
-  const fav = sanitizeFavicon(station.favicon);
+  let fav = sanitizeFavicon(station.favicon);
+
+  // Filter out generic directory site favicons (e.g. canliradyodinle, radyodinle) that don't match the station
+  if (fav && /(canliradyodinle|radyodinle|radyodinletv|canlikurtceradyodinle)/i.test(fav)) {
+    const nameSlug = foldAscii(station.name).replace(/[^a-z0-9]/g, '');
+    const favSlug = foldAscii(fav);
+    if (!nameSlug || (!favSlug.includes(nameSlug) && !nameSlug.includes(favSlug.slice(0, 5)))) {
+      fav = '';
+    }
+  }
 
   // If the station's favicon is a white-on-transparent PNG or missing, prefer verified known logo first
   if (fav && !isWhiteLogoHint(fav)) {
@@ -451,7 +460,7 @@ export function getLogoSources(station: RadioStation): string[] {
   }
 
   const host = getHomepageLogoHost(station.homepage);
-  if (host) {
+  if (host && !/(canliradyodinle|radyodinle|radyodinletv|canlikurtceradyodinle)/i.test(host)) {
     pushUnique(`https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=128`);
   }
 

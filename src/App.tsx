@@ -51,6 +51,7 @@ import type {
 } from './types/radio';
 import {
   GENRES,
+  getLogoSources,
   getPlayableUrl,
   normalizeStations,
   PROVINCES,
@@ -581,12 +582,22 @@ export default function App() {
   const updateMediaSession = useCallback(
     (station: RadioStation, song?: string) => {
       if (!('mediaSession' in navigator)) return;
-      const artSrc = station.favicon?.trim().replace(/^http:\/\//i, 'https://') || '';
-      const artwork = artSrc ? [{ src: artSrc, sizes: '192x192' }] : [];
+      const sources = getLogoSources(station);
+      const artUrl = sources.find((s: string) => !s.startsWith('data:')) || sources[0] || '';
+      const secureArtUrl = artUrl.startsWith('http://') ? `/api/logo?url=${encodeURIComponent(artUrl)}` : artUrl;
+      const artwork = secureArtUrl
+        ? [
+            { src: secureArtUrl, sizes: '96x96', type: 'image/png' },
+            { src: secureArtUrl, sizes: '128x128', type: 'image/png' },
+            { src: secureArtUrl, sizes: '192x192', type: 'image/png' },
+            { src: secureArtUrl, sizes: '256x256', type: 'image/png' },
+            { src: secureArtUrl, sizes: '512x512', type: 'image/png' },
+          ]
+        : [];
       navigator.mediaSession.metadata = new MediaMetadata({
         title: station.name || 'Radyo',
-        artist: song || 'Canlı yayın',
-        album: 'Türkiye Radyoları',
+        artist: song || 'Canlı yayın · Türkiye Radyoları',
+        album: station.state || 'Türkiye',
         artwork,
       });
     },
