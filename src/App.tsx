@@ -1620,10 +1620,11 @@ export default function App() {
                           }`}
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <div className="w-11 h-11 rounded-xl overflow-hidden bg-white ring-1 ring-black/5 shrink-0 flex items-center justify-center">
+                            <div className="w-11 h-11 rounded-xl overflow-hidden ring-1 ring-black/5 dark:ring-white/10 shrink-0 flex items-center justify-center">
                               <StationLogo
                                 station={preset}
-                                className="w-full h-full object-contain p-0.5 bg-white"
+                                eager
+                                className="p-0.5"
                               />
                             </div>
                             <span
@@ -1744,10 +1745,10 @@ export default function App() {
                                 onClick={() => playStation(station)}
                                 className="flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer min-h-[52px]"
                               >
-                                <div className="w-13 h-13 rounded-xl overflow-hidden bg-white ring-1 ring-black/5 dark:ring-white/10 shrink-0 flex items-center justify-center">
+                                <div className="w-13 h-13 rounded-xl overflow-hidden ring-1 ring-black/5 dark:ring-white/10 shrink-0 flex items-center justify-center">
                                   <StationLogo
                                     station={station}
-                                    className="w-full h-full object-contain p-0.5 bg-white"
+                                    className="p-0.5"
                                   />
                                 </div>
 
@@ -1844,10 +1845,11 @@ export default function App() {
             onClick={() => setFullPlayerOpen(true)}
             className="flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer"
           >
-            <div className="w-11 h-11 rounded-xl overflow-hidden bg-white ring-1 ring-black/5 dark:ring-white/10 shrink-0">
+            <div className="w-11 h-11 rounded-xl overflow-hidden ring-1 ring-black/5 dark:ring-white/10 shrink-0">
               <StationLogo
                 station={currentStation}
-                className="w-full h-full object-contain p-0.5 bg-white"
+                eager
+                className="p-0.5"
               />
             </div>
             <div className="flex-1 min-w-0">

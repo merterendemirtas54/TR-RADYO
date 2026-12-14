@@ -274,9 +274,11 @@ export function normalizeStations(
     if (!prev) {
       byDisplay.set(k, s);
     } else if (s._custom && !prev._custom) {
-      byDisplay.set(k, s);
+      byDisplay.set(k, mergeMetadata(s, prev));
     } else if (!prev._custom && isBetterStream(s, prev)) {
-      byDisplay.set(k, s);
+      byDisplay.set(k, mergeMetadata(s, prev));
+    } else if (!prev._custom) {
+      byDisplay.set(k, mergeMetadata(prev, s));
     }
   }
 
@@ -324,25 +326,49 @@ export function tileDataUrl(name: string): string {
   return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
 }
 
+export function getStationMonogram(name: string): string {
+  const cleaned = String(name || '')
+    .replace(/^\d{2,3}[.,]\d{1,2}\s*/, '')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .trim();
+  const words = cleaned.split(/\s+/).filter(Boolean);
+  if (words.length >= 2) {
+    const first = words[0].charAt(0);
+    const second = words[1].charAt(0);
+    return `${first}${second}`.toLocaleUpperCase('tr-TR');
+  }
+  if (words.length === 1) {
+    return words[0].slice(0, 2).toLocaleUpperCase('tr-TR');
+  }
+  return 'FM';
+}
+
+export function isWhiteLogoHint(url: string): boolean {
+  return /(logowhite|white[-_]?logo|beyaz|inverse|negatif)/i.test(url || '');
+}
+
 const BLOCKED_FAVICON_HOSTS =
-  /(^|\.)(ui-avatars\.com|radyotvonline\.(com|net)|yayindakiler\.com|liderhost\.com\.tr|netyayin\.net|streamtheworld\.com|zeno\.fm|turkhosted\.com|sinirsizhost\.com|radyositesihazir\.com|radyotelekom\.com\.tr|netmedya\.net|ozelip\.com|ercdn\.net|yayin\.com\.tr|instagram\.com|facebook\.com|youtube\.com|youtu\.be|twitter\.com|x\.com|tiktok\.com|t\.me|linktr\.ee|radyodinle\.(com|one)|canliradyodinle\.(com|fm)|canlikurtceradyodinle\.com|radyodinletv\.com|radyo\.in)$/i;
+  /(^|\.)(ui-avatars\.com|i\.karnavalcdn\.com|api\.karnaval\.com|turkuvazradyolar\.com|demo\.radyoviva\.com\.tr|radyotvonline\.(com|net)|yayindakiler\.com|liderhost\.com\.tr|netyayin\.net|streamtheworld\.com|zeno\.fm|turkhosted\.com|sinirsizhost\.com|radyositesihazir\.com|radyotelekom\.com\.tr|netmedya\.net|ozelip\.com|ercdn\.net|yayin\.com\.tr|instagram\.com|facebook\.com|youtube\.com|youtu\.be|twitter\.com|x\.com|tiktok\.com|t\.me|linktr\.ee|radyodinle\.(com|one)|canliradyodinle\.(com|fm)|canlikurtceradyodinle\.com|radyodinletv\.com|radyo\.in)$/i;
 
 const STREAM_URL_RE = /\.(mp3|aac|aacp|m3u8|pls|ogg|wav|flac)(\?|#|$)|\/(stream|chunklist|playlist|listen)(\/|\?|;|$)|;stream/i;
 
 function sanitizeFavicon(raw: unknown): string {
-  let f = String(raw ?? '').trim();
+  let f = String(raw ?? '').trim().split(/["'<>]/)[0].trim();
   if (!f || f === 'null' || f === 'undefined') return '';
   if (f.startsWith('//')) f = 'https:' + f;
-  f = f.replace(/^http:\/\//i, 'https://');
-  if (!/^https:\/\//i.test(f)) return '';
+  if (!/^https?:\/\//i.test(f)) return '';
   if (STREAM_URL_RE.test(f)) return '';
   try {
     const u = new URL(f);
-    if (/ui-avatars\.com$/i.test(u.hostname)) return '';
+    if (BLOCKED_FAVICON_HOSTS.test(u.hostname)) {
+      if (/\/favicon\.ico$/i.test(u.pathname) || /ui-avatars\.com|i\.karnavalcdn\.com|api\.karnaval\.com|turkuvazradyolar\.com|demo\.radyoviva\.com\.tr/i.test(u.hostname)) {
+        return '';
+      }
+    }
     if (/^\d+\.\d+\.\d+\.\d+$/.test(u.hostname)) return '';
     if (u.port && u.port !== '443' && u.port !== '80') return '';
-    if (/\/favicon\.ico$/i.test(u.pathname) && BLOCKED_FAVICON_HOSTS.test(u.hostname)) {
-      return '';
+    if (u.protocol === 'http:') {
+      return `/api/logo?url=${encodeURIComponent(f)}`;
     }
     return f;
   } catch {
@@ -366,17 +392,69 @@ function getHomepageLogoHost(homepage: string): string | null {
   }
 }
 
+const KNOWN_STATION_LOGOS: [RegExp, string][] = [
+  [/\bsuper\s*fm\b/, 'https://mediacdns.karnaval.com/media/station_media/2/logos/android_default_logo.png'],
+  [/\bjoy\s*turk\b/, 'https://mediacdns.karnaval.com/media/station_media/4/logos/android_default_logo.png'],
+  [/\bjoy\s*fm\b/, 'https://mediacdns.karnaval.com/media/station_media/3/logos/android_default_logo.png'],
+  [/\bmetro\s*fm\b/, 'https://mediacdns.karnaval.com/media/station_media/1/logos/android_default_logo.png'],
+  [/\bvirgin\b/, 'https://mediacdns.karnaval.com/media/station_media/5/logos/android_default_logo.png'],
+  [/\bfenomen\b/, 'https://cdn.radyofenomen.com/image/200x200/u/Channels/v2/logo_20.png'],
+  [/\bpower\s*(fm|turk|pop|love|xl|deep|dance|r\s*b|smooth|greek|italia)?\b/, 'https://www.powerapp.com.tr/i/favicov2/apple-icon-120x120.png?v=817'],
+  [/\bkral\s*fm\b/, 'https://cdn1.kralmuzik.com.tr/media/content/19-05/17/kralfm.png'],
+  [/\bkral\s*pop\b/, 'https://www.kralmuzik.com.tr/app/themes/kral/assets/images/kralmuzik_logo.png?v=2'],
+  [/\bslow\s*turk\b/, 'https://www.slowturk.com.tr/images/android-icon-192x192.png'],
+  [/\balem\s*fm\b/, 'https://www.alemfm.com/assets/img/alemfm-apple-touch-icon.png'],
+  [/\bbaba\s*radyo\b/, 'https://www.babaradyo.com/wp-content/uploads/2025/01/cropped-baba-radyo-23-180x180.png'],
+  [/\bradyo\s*7\b/, 'https://cdn.kanal7.com/radyo7//application/assets/home/common/images/apple-touch-icon-114x114.png'],
+  [/\bvoyage\b/, 'https://www.radyovoyage.com/media/rdwlpzdt/voyage_dunya-poz.png'],
+  [/\bakra\b/, 'https://akra.media/apple-touch-icon.png'],
+  [/\bshow\s*radyo\b/, 'https://i.showradyo.com.tr/2/96/96/images/2025/07/28/show-radyo-logo-siyah-kare-1080x1080-3FlYmzPm.jpg'],
+  [/\bbest\s*fm\b/, 'https://www.google.com/s2/favicons?domain=bestfm.com.tr&sz=128'],
+  [/\bradyo\s*d\b/, 'https://www.google.com/s2/favicons?domain=radyod.com&sz=128'],
+  [/\bkafa\s*radyo\b/, 'https://www.google.com/s2/favicons?domain=kafaradyo.com&sz=128'],
+  [/\ba\s*haber\b/, 'https://www.google.com/s2/favicons?domain=ahaber.com.tr&sz=128'],
+  [/\ba\s*spor\b|\baspor\b/, 'https://www.google.com/s2/favicons?domain=aspor.com.tr&sz=128'],
+  [/\ba\s*para\b/, 'https://i.tmgrup.com.tr/apara/site/v1/i/favicon.png'],
+  [/\bnumber\s*(1|one)\b/, 'https://www.google.com/s2/favicons?domain=numberone.com.tr&sz=128'],
+  [/\bradyo\s*viva\b/, 'https://www.google.com/s2/favicons?domain=radyoviva.com.tr&sz=128'],
+  [/\bntv\s*radyo\b/, 'https://www.google.com/s2/favicons?domain=ntvradyo.com.tr&sz=128'],
+  [/\bcnn\s*turk\b/, 'https://www.google.com/s2/favicons?domain=cnnturk.com&sz=128'],
+  [/\bpal\s*(fm|station|nostalji|doga|dance)?\b/, 'https://ik.imagekit.io/eywz9hvpg/pal/media/site_settings/favicon.ico'],
+  [/\btrt\s*(fm|turku|nagme|haber|radyo|spor|kurdi|3|memleketim|tsr|world)?\b/, 'https://www.google.com/s2/favicons?domain=trtdinle.com&sz=128'],
+  [/\bseymen\b/, 'https://www.google.com/s2/favicons?domain=radyoseymen.com.tr&sz=128'],
+];
+
+function getKnownStationLogo(name: string): string | null {
+  const key = foldAscii(name).replace(/[^a-z0-9]+/g, ' ').trim();
+  for (const [re, url] of KNOWN_STATION_LOGOS) {
+    if (re.test(key)) return url;
+  }
+  return null;
+}
+
 export function getLogoSources(station: RadioStation): string[] {
   const out: string[] = [];
+  const pushUnique = (u: string | null | undefined) => {
+    if (u && !out.includes(u)) out.push(u);
+  };
+
+  const known = getKnownStationLogo(station.name);
   const fav = sanitizeFavicon(station.favicon);
-  if (fav) {
-    out.push(fav);
+
+  // If the station's favicon is a white-on-transparent PNG or missing, prefer verified known logo first
+  if (fav && !isWhiteLogoHint(fav)) {
+    pushUnique(fav);
   }
+  pushUnique(known);
+  if (fav && isWhiteLogoHint(fav)) {
+    pushUnique(fav);
+  }
+
   const host = getHomepageLogoHost(station.homepage);
   if (host) {
-    out.push(`https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=128`);
+    pushUnique(`https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=128`);
   }
-  out.push(tileDataUrl(station.name));
+
   return out;
 }
 

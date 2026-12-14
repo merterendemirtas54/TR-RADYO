@@ -85,8 +85,8 @@ export const CarMode: React.FC<CarModeProps> = ({
       <div className="w-full max-w-2xl mx-auto my-auto py-4 flex flex-col items-center text-center">
         {station ? (
           <>
-            <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-3xl bg-white overflow-hidden shadow-2xl border-2 border-white/20">
-              <StationLogo station={station} className="w-full h-full object-contain p-1.5 bg-white" />
+            <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-3xl overflow-hidden shadow-2xl border-2 border-white/20">
+              <StationLogo station={station} eager className="p-1.5" />
             </div>
 
             <h2 className="mt-4 text-3xl sm:text-4xl font-extrabold tracking-tight line-clamp-2 text-balance">
@@ -181,8 +181,8 @@ export const CarMode: React.FC<CarModeProps> = ({
                       : 'bg-white/10 border-white/10 hover:bg-white/15 text-white'
                   }`}
                 >
-                  <div className="w-10 h-10 rounded-xl bg-white overflow-hidden shrink-0">
-                    <StationLogo station={preset} className="w-full h-full object-contain p-0.5 bg-white" />
+                  <div className="w-10 h-10 rounded-xl overflow-hidden shrink-0">
+                    <StationLogo station={preset} eager className="p-0.5" />
                   </div>
                   <span className="text-sm sm:text-base font-bold leading-tight line-clamp-2">
                     {preset.name}

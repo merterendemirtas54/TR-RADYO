@@ -150,11 +150,11 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = ({
       {/* Artwork & Station Identity */}
       <div className="w-full max-w-md flex flex-col items-center my-auto py-3">
         <div
-          className={`w-[min(64vw,270px)] aspect-square rounded-[28px] overflow-hidden bg-white shadow-2xl ring-1 ring-black/10 dark:ring-white/15 transition-transform duration-300 ${
+          className={`w-[min(64vw,270px)] aspect-square rounded-[28px] overflow-hidden shadow-2xl ring-1 ring-black/10 dark:ring-white/15 transition-transform duration-300 ${
             isPlaying ? 'scale-100' : 'scale-92 opacity-90'
           }`}
         >
-          <StationLogo station={station} className="w-full h-full object-contain p-3.5 bg-white" />
+          <StationLogo station={station} eager className="p-3.5" />
         </div>
 
         <h2 className="mt-6 text-2xl sm:text-3xl font-extrabold text-center tracking-tight line-clamp-2 text-balance">

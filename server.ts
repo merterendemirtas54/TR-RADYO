@@ -178,6 +178,44 @@ async function startServer() {
     res.json({ song });
   });
 
+  app.get('/api/logo', async (req, res) => {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url : '';
+    const safeUrl = isSafePublicUrl(rawUrl);
+    if (!safeUrl) {
+      res.status(400).end();
+      return;
+    }
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 3500);
+    try {
+      const upstream = await fetch(safeUrl.toString(), {
+        signal: controller.signal,
+        headers: { 'User-Agent': 'TurkiyeRadyolariPWA/1.0' },
+      });
+      clearTimeout(timeout);
+      if (!upstream.ok) {
+        res.status(404).end();
+        return;
+      }
+      const ct = (upstream.headers.get('content-type') || '').toLowerCase();
+      if (!ct.startsWith('image/')) {
+        res.status(404).end();
+        return;
+      }
+      const arr = await upstream.arrayBuffer();
+      if (arr.byteLength === 0 || arr.byteLength > 1024 * 1024) {
+        res.status(404).end();
+        return;
+      }
+      res.setHeader('Content-Type', ct);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.send(Buffer.from(arr));
+    } catch {
+      clearTimeout(timeout);
+      if (!res.headersSent) res.status(404).end();
+    }
+  });
+
   app.get('/api/stream', async (req, res) => {
     const rawUrl = typeof req.query.url === 'string' ? req.query.url : '';
     const safeUrl = isSafePublicUrl(rawUrl);
