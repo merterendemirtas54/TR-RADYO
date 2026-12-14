@@ -98,17 +98,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     <div className="max-w-2xl space-y-6">
       <div>
         <h2 className="text-2xl font-extrabold tracking-tight">Ayarlar</h2>
-        <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+        <p className="text-sm text-stone-500 dark:text-stone-400 mt-1">
           Türkiye Radyoları · Bulut eşitleme, ses, görünüm ve veri yönetimi
         </p>
       </div>
 
       {/* Bulut Eşitleme */}
       <section>
-        <h3 className="text-xs font-bold tracking-wider uppercase text-slate-500 dark:text-slate-400 px-1 mb-2">
+        <h3 className="text-xs font-bold tracking-wider uppercase text-stone-500 dark:text-stone-400 px-1 mb-2">
           Cihazlar Arası Eşitleme
         </h3>
-        <div className="rounded-2xl bg-white dark:bg-white/[0.04] border border-slate-200 dark:border-white/10 p-4 space-y-3">
+        <div className="rounded-2xl bg-white dark:bg-[#10131b] border border-stone-200/90 dark:border-white/[0.08] p-4 space-y-3">
           {user ? (
             <>
               <div className="flex items-center justify-between gap-3">
@@ -120,7 +120,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <div className="text-sm font-bold truncate">
                       {user.displayName || 'Google Hesabı'}
                     </div>
-                    <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                    <div className="text-xs text-stone-500 dark:text-stone-400 truncate">
                       {user.email} · {syncLabel}
                     </div>
                   </div>
@@ -134,7 +134,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <span>Çıkış yap</span>
                 </button>
               </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-stone-500 dark:text-stone-400">
                 Favorilerin, özel radyoların, son dinlenenlerin, alarmın ve ses tercihlerin tüm cihazlarında otomatik güncellenir.
               </p>
             </>
@@ -146,7 +146,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
                 <div>
                   <div className="text-sm font-bold">Google ile otomatik eşitle</div>
-                  <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  <div className="text-xs text-stone-500 dark:text-stone-400 mt-0.5">
                     Favorilerini ve eklediğin radyoları telefon ve bilgisayar arasında senkronize tut.
                   </div>
                 </div>
@@ -167,10 +167,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {/* Görünüm */}
       <section>
-        <h3 className="text-xs font-bold tracking-wider uppercase text-slate-500 dark:text-slate-400 px-1 mb-2">
+        <h3 className="text-xs font-bold tracking-wider uppercase text-stone-500 dark:text-stone-400 px-1 mb-2">
           Görünüm
         </h3>
-        <div className="rounded-2xl bg-white dark:bg-white/[0.04] border border-slate-200 dark:border-white/10 p-4">
+        <div className="rounded-2xl bg-white dark:bg-[#10131b] border border-stone-200/90 dark:border-white/[0.08] p-4">
           <div className="text-sm font-semibold mb-3">Tema</div>
           <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-white/5">
             {(
@@ -199,10 +199,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {/* Dinleme ve Ses */}
       <section>
-        <h3 className="text-xs font-bold tracking-wider uppercase text-slate-500 dark:text-slate-400 px-1 mb-2">
+        <h3 className="text-xs font-bold tracking-wider uppercase text-stone-500 dark:text-stone-400 px-1 mb-2">
           Dinleme ve Ses
         </h3>
-        <div className="rounded-2xl bg-white dark:bg-white/[0.04] border border-slate-200 dark:border-white/10 divide-y divide-slate-100 dark:divide-white/5 overflow-hidden">
+        <div className="rounded-2xl bg-white dark:bg-[#10131b] border border-stone-200/90 dark:border-white/[0.08] divide-y divide-slate-100 dark:divide-white/5 overflow-hidden">
           <button
             type="button"
             onClick={onOpenEq}
@@ -212,7 +212,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <SlidersHorizontal className="w-4 h-4 text-rose-500" />
               <span>Ses ve Ekolayzer</span>
             </span>
-            <span className="flex items-center gap-1 text-sm text-slate-500 dark:text-slate-400">
+            <span className="flex items-center gap-1 text-sm text-stone-500 dark:text-stone-400">
               {EQ_LABELS[eqPreset]}
               <ChevronRight className="w-4 h-4" />
             </span>
@@ -239,7 +239,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <ListMusic className="w-4 h-4 text-rose-500" />
               <span>Çalan şarkı geçmişi</span>
             </span>
-            <span className="flex items-center gap-1 text-sm text-slate-500 dark:text-slate-400 tabular-nums">
+            <span className="flex items-center gap-1 text-sm text-stone-500 dark:text-stone-400 tabular-nums">
               {songHistoryCount > 0 ? `${songHistoryCount} şarkı` : ''}
               <ChevronRight className="w-4 h-4" />
             </span>
@@ -285,7 +285,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <AlarmClock className="w-4 h-4 text-rose-500" />
               <span>Alarm</span>
             </span>
-            <span className="flex items-center gap-1 text-sm text-slate-500 dark:text-slate-400 tabular-nums">
+            <span className="flex items-center gap-1 text-sm text-stone-500 dark:text-stone-400 tabular-nums">
               {alarm ? alarm.time : 'Kapalı'}
               <ChevronRight className="w-4 h-4" />
             </span>
@@ -307,10 +307,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {/* Radyolarım */}
       <section>
-        <h3 className="text-xs font-bold tracking-wider uppercase text-slate-500 dark:text-slate-400 px-1 mb-2">
+        <h3 className="text-xs font-bold tracking-wider uppercase text-stone-500 dark:text-stone-400 px-1 mb-2">
           Radyolarım
         </h3>
-        <div className="rounded-2xl bg-white dark:bg-white/[0.04] border border-slate-200 dark:border-white/10 divide-y divide-slate-100 dark:divide-white/5 overflow-hidden">
+        <div className="rounded-2xl bg-white dark:bg-[#10131b] border border-stone-200/90 dark:border-white/[0.08] divide-y divide-slate-100 dark:divide-white/5 overflow-hidden">
           <button
             type="button"
             onClick={onOpenAddRadio}
@@ -320,7 +320,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <PlusCircle className="w-4 h-4 text-rose-500" />
               <span>Radyo ekle</span>
             </span>
-            <span className="flex items-center gap-1 text-sm text-slate-500 dark:text-slate-400 tabular-nums">
+            <span className="flex items-center gap-1 text-sm text-stone-500 dark:text-stone-400 tabular-nums">
               {customCount > 0 ? `${customCount} radyo` : ''}
               <ChevronRight className="w-4 h-4" />
             </span>
@@ -330,10 +330,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {/* Masaüstü Klavye Kısayolları */}
       <section className="hidden lg:block">
-        <h3 className="text-xs font-bold tracking-wider uppercase text-slate-500 dark:text-slate-400 px-1 mb-2">
+        <h3 className="text-xs font-bold tracking-wider uppercase text-stone-500 dark:text-stone-400 px-1 mb-2">
           Klavye Kısayolları
         </h3>
-        <div className="rounded-2xl bg-white dark:bg-white/[0.04] border border-slate-200 dark:border-white/10 p-4 space-y-2.5 text-sm">
+        <div className="rounded-2xl bg-white dark:bg-[#10131b] border border-stone-200/90 dark:border-white/[0.08] p-4 space-y-2.5 text-sm">
           <div className="flex items-center gap-2 font-semibold text-slate-700 dark:text-slate-200">
             <Keyboard className="w-4 h-4 text-rose-500" />
             <span>Hızlı Kontrol Tuşları</span>
@@ -369,10 +369,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {/* Uygulama & Veri */}
       <section>
-        <h3 className="text-xs font-bold tracking-wider uppercase text-slate-500 dark:text-slate-400 px-1 mb-2">
+        <h3 className="text-xs font-bold tracking-wider uppercase text-stone-500 dark:text-stone-400 px-1 mb-2">
           Veri ve Uygulama
         </h3>
-        <div className="rounded-2xl bg-white dark:bg-white/[0.04] border border-slate-200 dark:border-white/10 divide-y divide-slate-100 dark:divide-white/5 overflow-hidden">
+        <div className="rounded-2xl bg-white dark:bg-[#10131b] border border-stone-200/90 dark:border-white/[0.08] divide-y divide-slate-100 dark:divide-white/5 overflow-hidden">
           <PWAInstallButton variant="settings" />
 
           <button
@@ -414,14 +414,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </section>
 
       <section className="pb-4">
-        <div className="rounded-2xl bg-white dark:bg-white/[0.04] border border-slate-200 dark:border-white/10 divide-y divide-slate-100 dark:divide-white/5 overflow-hidden text-sm">
+        <div className="rounded-2xl bg-white dark:bg-[#10131b] border border-stone-200/90 dark:border-white/[0.08] divide-y divide-slate-100 dark:divide-white/5 overflow-hidden text-sm">
           <div className="flex items-center justify-between px-4 py-3">
             <span className="text-slate-600 dark:text-slate-300">Radyo kaynağı</span>
-            <span className="text-slate-500 dark:text-slate-400">Radio Browser</span>
+            <span className="text-stone-500 dark:text-stone-400">Radio Browser</span>
           </div>
           <div className="flex items-center justify-between px-4 py-3">
             <span className="text-slate-600 dark:text-slate-300">Kayıtlı depolama</span>
-            <span className="text-slate-500 dark:text-slate-400">
+            <span className="text-stone-500 dark:text-stone-400">
               {user ? 'Bulut + Cihaz içi' : 'Cihaz içi'}
             </span>
           </div>

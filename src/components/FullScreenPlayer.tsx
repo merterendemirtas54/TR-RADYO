@@ -90,11 +90,11 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = ({
   return (
     <div
       aria-hidden={!open}
-      className={`fixed inset-0 z-50 flex flex-col items-center justify-between px-6 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))] transition-transform duration-300 ease-out bg-slate-50 dark:bg-[#0b0d11] text-slate-900 dark:text-white overflow-y-auto ${
+      className={`fixed inset-0 z-50 flex flex-col items-center justify-between px-6 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))] transition-transform duration-300 ease-out bg-[#f4f3ef] dark:bg-[#080a0f] text-stone-900 dark:text-white overflow-y-auto ${
         open ? 'translate-y-0 pointer-events-auto' : 'translate-y-full pointer-events-none'
       }`}
       style={{
-        backgroundImage: `radial-gradient(110% 60% at 50% 0%, hsla(${hue}, 62%, 34%, 0.24) 0%, transparent 65%)`,
+        backgroundImage: `radial-gradient(110% 60% at 50% 0%, hsla(${hue}, 62%, 34%, 0.22) 0%, transparent 65%)`,
       }}
       onTouchStart={(e) => {
         touchStart.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
@@ -150,11 +150,11 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = ({
       {/* Artwork & Station Identity */}
       <div className="w-full max-w-md flex flex-col items-center my-auto py-3">
         <div
-          className={`w-[min(64vw,270px)] aspect-square rounded-3xl overflow-hidden bg-white shadow-2xl border border-slate-200/80 dark:border-white/10 transition-transform duration-300 ${
-            isPlaying ? 'scale-100' : 'scale-90 opacity-90'
+          className={`w-[min(64vw,270px)] aspect-square rounded-[28px] overflow-hidden bg-white shadow-2xl ring-1 ring-black/10 dark:ring-white/15 transition-transform duration-300 ${
+            isPlaying ? 'scale-100' : 'scale-92 opacity-90'
           }`}
         >
-          <StationLogo station={station} className="w-full h-full object-contain p-3 bg-white" />
+          <StationLogo station={station} className="w-full h-full object-contain p-3.5 bg-white" />
         </div>
 
         <h2 className="mt-6 text-2xl sm:text-3xl font-extrabold text-center tracking-tight line-clamp-2 text-balance">
@@ -170,7 +170,7 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = ({
           <span>{isReconnecting ? statusLabel : isPlaying ? 'Canlı yayın' : 'Duraklatıldı'}</span>
         </div>
 
-        <p className="mt-2 min-h-[1.5rem] text-sm font-medium text-slate-600 dark:text-slate-300 text-center px-2 line-clamp-1">
+        <p className="mt-2 min-h-[1.5rem] text-sm font-medium text-stone-600 dark:text-stone-300 text-center px-2 line-clamp-1">
           {nowPlayingSong ? `♪ ${nowPlayingSong}` : station.state || 'Türkiye'}
         </p>
 
@@ -268,8 +268,8 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = ({
             type="button"
             onClick={onToggleFavorite}
             aria-label={isFavorite ? 'Favorilerden çıkar' : 'Favorilere ekle'}
-            className={`min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center bg-slate-200/80 dark:bg-white/10 transition cursor-pointer ${
-              isFavorite ? 'text-rose-600 dark:text-rose-400' : 'text-slate-700 dark:text-white'
+            className={`min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center bg-stone-200/80 dark:bg-white/10 transition cursor-pointer ${
+              isFavorite ? 'text-rose-600 dark:text-rose-400' : 'text-stone-700 dark:text-white'
             }`}
           >
             <Heart className={`w-5 h-5 ${isFavorite ? 'fill-current' : ''}`} />
@@ -279,7 +279,7 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = ({
             type="button"
             onClick={onOpenEq}
             aria-label="Ses ve ekolayzer"
-            className="min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center bg-slate-200/80 dark:bg-white/10 text-slate-700 dark:text-white transition cursor-pointer"
+            className="min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center bg-stone-200/80 dark:bg-white/10 text-stone-700 dark:text-white transition cursor-pointer"
           >
             <SlidersHorizontal className="w-5 h-5" />
           </button>
@@ -288,7 +288,7 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = ({
             type="button"
             onClick={onOpenInfo}
             aria-label="İstasyon detayları"
-            className="min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center bg-slate-200/80 dark:bg-white/10 text-slate-700 dark:text-white transition cursor-pointer"
+            className="min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center bg-stone-200/80 dark:bg-white/10 text-stone-700 dark:text-white transition cursor-pointer"
           >
             <Info className="w-5 h-5" />
           </button>
@@ -297,7 +297,7 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = ({
             type="button"
             onClick={onShare}
             aria-label="Paylaş"
-            className="min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center bg-slate-200/80 dark:bg-white/10 text-slate-700 dark:text-white transition cursor-pointer"
+            className="min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center bg-stone-200/80 dark:bg-white/10 text-stone-700 dark:text-white transition cursor-pointer"
           >
             <Share2 className="w-5 h-5" />
           </button>
@@ -306,8 +306,8 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = ({
             type="button"
             onClick={onOpenSleep}
             aria-label="Uyku zamanlayıcısı"
-            className={`min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center bg-slate-200/80 dark:bg-white/10 transition cursor-pointer ${
-              sleepText ? 'text-rose-600 dark:text-rose-400' : 'text-slate-700 dark:text-white'
+            className={`min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center bg-stone-200/80 dark:bg-white/10 transition cursor-pointer ${
+              sleepText ? 'text-rose-600 dark:text-rose-400' : 'text-stone-700 dark:text-white'
             }`}
           >
             <Moon className="w-5 h-5" />
