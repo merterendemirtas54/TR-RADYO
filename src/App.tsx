@@ -154,6 +154,7 @@ export default function App() {
   // Player state
   const [currentUuid, setCurrentUuid] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [isBuffering, setIsBuffering] = useState(false);
   const [isReconnecting, setIsReconnecting] = useState(false);
   const [playerStatusLabel, setPlayerStatusLabel] = useState('Şimdi çalıyor');
   const [nowPlayingSongs, setNowPlayingSongs] = useState<Record<string, string>>({});
@@ -573,6 +574,8 @@ export default function App() {
   currentStationRef.current = currentStation;
   const retriesRef = useRef(0);
   const reconnectingRef = useRef(false);
+  const bufferingRef = useRef(false);
+  const reconnectTimerRef = useRef<number | null>(null);
   const activeUrlRef = useRef<string>('');
 
   const updateMediaSession = useCallback(
@@ -595,13 +598,25 @@ export default function App() {
       const audio = audioRef.current;
       if (!audio) return;
 
+      if (reconnectTimerRef.current) {
+        window.clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
+
       if (eqPresetRef.current !== 'normal' || audioCtxRef.current) {
         ensureAudioEqGraph();
       }
 
       if (currentStationRef.current?.stationuuid === station.stationuuid) {
         if (audio.paused) {
-          audio.play().catch(() => showToast('Yayın başlatılamadı'));
+          bufferingRef.current = true;
+          setIsBuffering(true);
+          setPlayerStatusLabel('Bağlanıyor…');
+          audio.play().catch(() => {
+            bufferingRef.current = false;
+            setIsBuffering(false);
+            showToast('Yayın başlatılamadı');
+          });
         } else {
           audio.pause();
         }
@@ -610,7 +625,9 @@ export default function App() {
 
       retriesRef.current = 0;
       reconnectingRef.current = false;
+      bufferingRef.current = true;
       setIsReconnecting(false);
+      setIsBuffering(true);
       setPlayerStatusLabel('Bağlanıyor…');
       setCurrentUuid(station.stationuuid);
 
@@ -618,6 +635,8 @@ export default function App() {
       activeUrlRef.current = playable;
       audio.src = playable;
       audio.play().catch(() => {
+        bufferingRef.current = false;
+        setIsBuffering(false);
         showToast('Bu yayın açılamadı, başka istasyon dene');
       });
 
@@ -642,6 +661,10 @@ export default function App() {
   const togglePlay = useCallback(() => {
     const audio = audioRef.current;
     if (!audio || !currentStationRef.current) return;
+    if (reconnectTimerRef.current) {
+      window.clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
     if (eqPresetRef.current !== 'normal' || audioCtxRef.current) {
       ensureAudioEqGraph();
     }
@@ -649,8 +672,19 @@ export default function App() {
       if (!audio.src) {
         audio.src = getPlayableUrl(currentStationRef.current.url_resolved, shouldForceProxy());
       }
-      audio.play().catch(() => showToast('Yayın başlatılamadı'));
+      bufferingRef.current = true;
+      setIsBuffering(true);
+      setPlayerStatusLabel('Bağlanıyor…');
+      audio.play().catch(() => {
+        bufferingRef.current = false;
+        setIsBuffering(false);
+        showToast('Yayın başlatılamadı');
+      });
     } else {
+      reconnectingRef.current = false;
+      bufferingRef.current = false;
+      setIsReconnecting(false);
+      setIsBuffering(false);
       audio.pause();
     }
   }, [showToast, ensureAudioEqGraph, shouldForceProxy]);
@@ -698,34 +732,45 @@ export default function App() {
     set('seekforward', () => stepStation(1));
   }, [stepStation]);
 
-  // Audio event listeners & auto-reconnect
+  // Audio event listeners & fast auto-reconnect
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
 
     let lastTime = -1;
-    let stillCount = 0;
+    let stillSeconds = 0;
+
+    const resumeEqContextIfNeeded = () => {
+      if (audioCtxRef.current && audioCtxRef.current.state !== 'running') {
+        void audioCtxRef.current.resume().catch(() => {});
+      }
+    };
 
     const reconnect = () => {
       const st = currentStationRef.current;
-      if (!st || reconnectingRef.current) return;
+      if (!st || reconnectingRef.current || audio.paused) return;
       if (retriesRef.current >= 6) {
         retriesRef.current = 0;
-        stillCount = 0;
+        stillSeconds = 0;
+        reconnectingRef.current = false;
+        bufferingRef.current = false;
         audio.pause();
         setIsReconnecting(false);
-        setPlayerStatusLabel('Şimdi çalıyor');
+        setIsBuffering(false);
+        setPlayerStatusLabel('Yayın durdu');
         showToast('Yayın koptu, tekrar oynat veya başka radyo seç');
         return;
       }
 
       reconnectingRef.current = true;
+      bufferingRef.current = true;
       retriesRef.current += 1;
       setIsReconnecting(true);
+      setIsBuffering(true);
       setPlayerStatusLabel('Yeniden bağlanıyor…');
 
       let targetUrl = st.url_resolved;
-      if (retriesRef.current >= 3 && st._alts && st._alts.length > 0) {
+      if (retriesRef.current >= 2 && st._alts && st._alts.length > 0) {
         const alt = st._alts.shift()!;
         st._alts.push(st.url_resolved);
         st.url_resolved = alt;
@@ -733,85 +778,142 @@ export default function App() {
         retriesRef.current = 1;
       }
 
-      const playable = getPlayableUrl(targetUrl, shouldForceProxy());
+      let playable = getPlayableUrl(targetUrl, shouldForceProxy());
+      if (playable.startsWith('/api/stream?')) {
+        playable += `&_r=${Date.now()}`;
+      }
       activeUrlRef.current = playable;
 
-      window.setTimeout(() => {
-        if (currentStationRef.current?.stationuuid !== st.stationuuid) {
+      const delayMs = retriesRef.current === 1 ? 250 : Math.min(2500, retriesRef.current * 550);
+      if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = window.setTimeout(() => {
+        reconnectTimerRef.current = null;
+        if (currentStationRef.current?.stationuuid !== st.stationuuid || audio.paused) {
           reconnectingRef.current = false;
           return;
         }
+        resumeEqContextIfNeeded();
         audio.src = playable;
-        audio.load();
         audio
           .play()
           .then(() => {
             reconnectingRef.current = false;
-            stillCount = 0;
+            stillSeconds = 0;
             lastTime = -1;
           })
           .catch(() => {
             reconnectingRef.current = false;
+            if (!audio.paused && currentStationRef.current?.stationuuid === st.stationuuid) {
+              reconnect();
+            }
           });
-      }, 400 + retriesRef.current * 400);
+      }, delayMs);
+    };
+
+    const markPlayingFlow = () => {
+      resumeEqContextIfNeeded();
+      reconnectingRef.current = false;
+      stillSeconds = 0;
+      if (bufferingRef.current) {
+        bufferingRef.current = false;
+        setIsBuffering(false);
+      }
+      setIsReconnecting(false);
+      setPlayerStatusLabel('Şimdi çalıyor');
     };
 
     const onPlay = () => {
       setIsPlaying(true);
+      resumeEqContextIfNeeded();
       if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
     };
     const onPlaying = () => {
       setIsPlaying(true);
-      reconnectingRef.current = false;
-      stillCount = 0;
-      setIsReconnecting(false);
-      setPlayerStatusLabel('Şimdi çalıyor');
+      markPlayingFlow();
       window.setTimeout(() => {
         if (!audio.paused && audio.currentTime > 0) retriesRef.current = 0;
       }, 15000);
     };
+    const onTimeUpdate = () => {
+      if (!audio.paused && audio.readyState >= 3) {
+        stillSeconds = 0;
+        if (bufferingRef.current || reconnectingRef.current) {
+          markPlayingFlow();
+        }
+      }
+    };
     const onPause = () => {
       setIsPlaying(false);
+      bufferingRef.current = false;
+      setIsBuffering(false);
       if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
     };
     const onWaiting = () => {
-      setPlayerStatusLabel('Yükleniyor…');
+      if (!bufferingRef.current) {
+        bufferingRef.current = true;
+        setIsBuffering(true);
+      }
+      if (!reconnectingRef.current) {
+        setPlayerStatusLabel('Tamponlanıyor…');
+      }
+    };
+    const onStalled = () => {
+      if (!audio.paused) {
+        onWaiting();
+      }
     };
     const onError = () => {
-      if (!audio.paused || !reconnectingRef.current) reconnect();
+      if (!audio.paused && !reconnectingRef.current) reconnect();
     };
-    const onEnded = () => reconnect();
+    const onEnded = () => {
+      if (!audio.paused) reconnect();
+    };
 
     audio.addEventListener('play', onPlay);
     audio.addEventListener('playing', onPlaying);
+    audio.addEventListener('timeupdate', onTimeUpdate);
     audio.addEventListener('pause', onPause);
     audio.addEventListener('waiting', onWaiting);
+    audio.addEventListener('stalled', onStalled);
     audio.addEventListener('error', onError);
     audio.addEventListener('ended', onEnded);
 
     const stallInterval = window.setInterval(() => {
       if (!currentStationRef.current || audio.paused || reconnectingRef.current) {
-        stillCount = 0;
+        stillSeconds = 0;
         lastTime = -1;
         return;
       }
+      resumeEqContextIfNeeded();
       const t = audio.currentTime;
-      if (t === lastTime) {
-        stillCount += 1;
+      if (t === lastTime || audio.readyState < 3) {
+        stillSeconds += 1;
+        if (stillSeconds >= 2 && !bufferingRef.current) {
+          bufferingRef.current = true;
+          setIsBuffering(true);
+          setPlayerStatusLabel('Tamponlanıyor…');
+        }
+        if (stillSeconds >= 4) {
+          reconnect();
+        }
       } else {
-        stillCount = 0;
-        setPlayerStatusLabel('Şimdi çalıyor');
+        stillSeconds = 0;
+        if (bufferingRef.current) {
+          bufferingRef.current = false;
+          setIsBuffering(false);
+          setPlayerStatusLabel('Şimdi çalıyor');
+        }
       }
       lastTime = t;
-      if (stillCount >= 6) reconnect();
-    }, 2000);
+    }, 1000);
 
     const onVisibility = () => {
       if (document.visibilityState === 'visible' && currentStationRef.current && !audio.paused) {
+        resumeEqContextIfNeeded();
         const t = audio.currentTime;
         window.setTimeout(() => {
           if (!audio.paused && audio.currentTime === t) reconnect();
-        }, 2500);
+        }, 1800);
       }
     };
     const onOnline = () => {
@@ -822,17 +924,23 @@ export default function App() {
     window.addEventListener('online', onOnline);
 
     return () => {
+      if (reconnectTimerRef.current) {
+        window.clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
       audio.removeEventListener('play', onPlay);
       audio.removeEventListener('playing', onPlaying);
+      audio.removeEventListener('timeupdate', onTimeUpdate);
       audio.removeEventListener('pause', onPause);
       audio.removeEventListener('waiting', onWaiting);
+      audio.removeEventListener('stalled', onStalled);
       audio.removeEventListener('error', onError);
       audio.removeEventListener('ended', onEnded);
       window.clearInterval(stallInterval);
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('online', onOnline);
     };
-  }, [showToast]);
+  }, [showToast, shouldForceProxy]);
 
   // Live ICY metadata polling via backend /api/icy & song history tracking
   useEffect(() => {
@@ -1765,7 +1873,7 @@ export default function App() {
                                   aria-hidden="true"
                                   className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 text-rose-600 dark:text-rose-400 bg-rose-600/[0.07] dark:bg-rose-500/[0.12]"
                                 >
-                                  {isActive && isPlaying ? (
+                                  {isActive && isPlaying && !isBuffering && !isReconnecting ? (
                                     <span className="flex items-end gap-0.5 h-3.5">
                                       <span className="eq-bar w-0.5 h-2 rounded-full bg-rose-600 dark:bg-rose-400" />
                                       <span
@@ -1777,6 +1885,8 @@ export default function App() {
                                         style={{ animationDelay: '-0.6s' }}
                                       />
                                     </span>
+                                  ) : isActive && isPlaying ? (
+                                    <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse" />
                                   ) : isActive ? (
                                     <Pause className="w-3.5 h-3.5 fill-current" />
                                   ) : (
@@ -1854,8 +1964,12 @@ export default function App() {
             </div>
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-1.5 text-[11px] font-semibold text-stone-500 dark:text-stone-400 truncate tabular-nums">
-                {isPlaying && !isReconnecting && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-rose-600 animate-pulse shrink-0" />
+                {isPlaying && (
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full animate-pulse shrink-0 ${
+                      isBuffering || isReconnecting ? 'bg-amber-500' : 'bg-rose-600'
+                    }`}
+                  />
                 )}
                 <span className="truncate">
                   {playerStatusLabel}
@@ -2013,7 +2127,7 @@ export default function App() {
         open={fullPlayerOpen}
         station={currentStation}
         isPlaying={isPlaying}
-        isReconnecting={isReconnecting}
+        isReconnecting={isReconnecting || isBuffering}
         statusLabel={playerStatusLabel}
         isFavorite={currentStation ? favoritesSet.has(currentStation.stationuuid) : false}
         sleepText={sleepText}

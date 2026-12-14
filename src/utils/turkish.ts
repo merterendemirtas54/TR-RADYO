@@ -459,7 +459,8 @@ export function getLogoSources(station: RadioStation): string[] {
 }
 
 export function getPlayableUrl(rawUrl: string, forceProxy = false): string {
-  if (forceProxy || /^http:\/\//i.test(rawUrl)) {
+  const isHls = /\.m3u8(\?|#|$)/i.test(rawUrl);
+  if (!isHls && (forceProxy || /^http:\/\//i.test(rawUrl))) {
     return `/api/stream?url=${encodeURIComponent(rawUrl)}`;
   }
   return rawUrl;

@@ -211,7 +211,7 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = ({
         <div
           aria-hidden="true"
           className={`mt-4 h-8 flex items-end justify-center gap-1 ${
-            isPlaying ? '' : 'viz-paused'
+            isPlaying && !isReconnecting ? '' : 'viz-paused'
           }`}
         >
           {VIZ_BARS.map((bar, idx) => (

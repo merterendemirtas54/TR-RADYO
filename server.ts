@@ -227,35 +227,72 @@ async function startServer() {
     const controller = new AbortController();
     req.on('close', () => controller.abort());
 
-    try {
-      const upstream = await fetch(safeUrl.toString(), {
+    const openUpstream = async (target: URL, depth = 0): Promise<Response | null> => {
+      const upstream = await fetch(target.toString(), {
         signal: controller.signal,
-        headers: { 'User-Agent': 'TurkiyeRadyolariPWA/1.0' },
+        headers: {
+          'User-Agent': 'TurkiyeRadyolariPWA/1.0',
+          Accept: '*/*',
+        },
       });
-      if (!upstream.ok || !upstream.body) {
+      if (!upstream.ok || !upstream.body) return null;
+
+      const ct = (upstream.headers.get('content-type') || '').toLowerCase();
+      if (
+        depth < 2 &&
+        (ct.includes('scpls') || ct.includes('mpegurl') || /\.(pls|m3u)(\?|$)/i.test(target.pathname))
+      ) {
+        const text = await upstream.text();
+        const match = text.match(/https?:\/\/[^\s"'<>]+/i);
+        if (match) {
+          const nextSafe = isSafePublicUrl(match[0]);
+          if (nextSafe) return openUpstream(nextSafe, depth + 1);
+        }
+        return null;
+      }
+      return upstream;
+    };
+
+    try {
+      const upstream = await openUpstream(safeUrl);
+      if (!upstream || !upstream.body) {
         res.status(502).send('Stream unavailable');
         return;
       }
 
       const contentType = upstream.headers.get('content-type') || 'audio/mpeg';
       res.setHeader('Content-Type', contentType);
-      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Cache-Control', 'no-cache, no-store, no-transform');
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.flushHeaders?.();
 
       const reader = upstream.body.getReader();
       const pump = async () => {
         try {
           while (!controller.signal.aborted) {
-            const { value, done } = await reader.read();
-            if (done) break;
-            if (value) {
-              const ok = res.write(value);
+            let chunkTimer: ReturnType<typeof setTimeout> | undefined;
+            const readPromise = reader.read();
+            const timeoutPromise = new Promise<{ value?: Uint8Array; done: boolean }>((_, reject) => {
+              chunkTimer = setTimeout(() => reject(new Error('upstream-stall')), 10000);
+            });
+
+            let result: { value?: Uint8Array; done: boolean };
+            try {
+              result = await Promise.race([readPromise, timeoutPromise]);
+            } finally {
+              if (chunkTimer) clearTimeout(chunkTimer);
+            }
+
+            if (result.done) break;
+            if (result.value) {
+              const ok = res.write(result.value);
               if (!ok) {
                 await new Promise<void>((resolve) => res.once('drain', resolve));
               }
             }
           }
         } catch {
-          // Stream closed by client or upstream
+          controller.abort();
         } finally {
           if (!res.writableEnded) res.end();
         }
