@@ -422,7 +422,7 @@ const KNOWN_STATION_LOGOS: [RegExp, string][] = [
   [/\bpal\s*(fm|station|nostalji|doga|dance)?\b/, 'https://ik.imagekit.io/eywz9hvpg/pal/media/site_settings/favicon.ico'],
   [/\btrt\s*(fm|turku|nagme|haber|radyo|spor|kurdi|3|memleketim|tsr|world)?\b/, 'https://www.google.com/s2/favicons?domain=trtdinle.com&sz=128'],
   [/\bseymen\b/, 'https://www.google.com/s2/favicons?domain=radyoseymen.com.tr&sz=128'],
-  [/\bdamar\s*t[uü]rk\b/, 'https://www.damarturkfm.com/favicon.ico'],
+  [/\bdamar\s*t[uü]rk\b/, '/assets/aistudio/IMG_0402_7e38f2d8.png'],
 ];
 
 function getKnownStationLogo(name: string): string | null {

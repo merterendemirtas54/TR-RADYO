@@ -13,11 +13,10 @@ import {
   LogOut,
   Moon,
   PlusCircle,
-  SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
-import type { AlarmConfig, EqPreset, SortMode, ThemeMode } from '../types/radio';
+import type { AlarmConfig, SortMode, ThemeMode } from '../types/radio';
 import type { CloudSyncState } from '../hooks/useCloudSync';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -30,7 +29,6 @@ interface SettingsViewProps {
   onCityChange: (city: string) => void;
   cityCounts: { name: string; count: number }[];
   alarm: AlarmConfig | null;
-  eqPreset: EqPreset;
   customCount: number;
   songHistoryCount: number;
   user: User | null;
@@ -40,7 +38,6 @@ interface SettingsViewProps {
   onSignOut: () => void;
   onOpenAlarm: () => void;
   onOpenSleep: () => void;
-  onOpenEq: () => void;
   onOpenCarMode: () => void;
   onOpenSongHistory: () => void;
   onOpenAddRadio: () => void;
@@ -48,13 +45,6 @@ interface SettingsViewProps {
   onOpenBackup: () => void;
   onClearCache: () => void;
 }
-
-const EQ_LABELS: Record<EqPreset, string> = {
-  normal: 'Normal',
-  bass: 'Bas Güçlü',
-  vocal: 'Haber / Vokal',
-  night: 'Gece Modu',
-};
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   themeMode,
@@ -65,7 +55,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onCityChange,
   cityCounts,
   alarm,
-  eqPreset,
   customCount,
   songHistoryCount,
   user,
@@ -75,7 +64,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onSignOut,
   onOpenAlarm,
   onOpenSleep,
-  onOpenEq,
   onOpenCarMode,
   onOpenSongHistory,
   onOpenAddRadio,
@@ -203,20 +191,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           Dinleme ve Ses
         </h3>
         <div className="rounded-2xl bg-white dark:bg-[#10131b] border border-stone-200/90 dark:border-white/[0.08] divide-y divide-slate-100 dark:divide-white/5 overflow-hidden">
-          <button
-            type="button"
-            onClick={onOpenEq}
-            className="w-full flex items-center justify-between px-4 py-3.5 min-h-[52px] hover:bg-slate-50 dark:hover:bg-white/5 transition cursor-pointer text-left"
-          >
-            <span className="flex items-center gap-3 text-[15px] font-medium">
-              <SlidersHorizontal className="w-4 h-4 text-rose-500" />
-              <span>Ses ve Ekolayzer</span>
-            </span>
-            <span className="flex items-center gap-1 text-sm text-stone-500 dark:text-stone-400">
-              {EQ_LABELS[eqPreset]}
-              <ChevronRight className="w-4 h-4" />
-            </span>
-          </button>
 
           <button
             type="button"

@@ -14,7 +14,6 @@ import {
   Share2,
   SkipBack,
   SkipForward,
-  SlidersHorizontal,
 } from 'lucide-react';
 import type { RadioStation } from '../types/radio';
 import { getStationHue } from '../utils/turkish';
@@ -37,7 +36,6 @@ interface FullScreenPlayerProps {
   onOpenInfo: () => void;
   onShare: () => void;
   onOpenSleep: () => void;
-  onOpenEq: () => void;
   onOpenCarMode: () => void;
   onOpenSongHistory: () => void;
 }
@@ -64,7 +62,6 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = ({
   onOpenInfo,
   onShare,
   onOpenSleep,
-  onOpenEq,
   onOpenCarMode,
   onOpenSongHistory,
 }) => {
@@ -275,14 +272,6 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = ({
             <Heart className={`w-5 h-5 ${isFavorite ? 'fill-current' : ''}`} />
           </button>
 
-          <button
-            type="button"
-            onClick={onOpenEq}
-            aria-label="Ses ve ekolayzer"
-            className="min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center bg-stone-200/80 dark:bg-white/10 text-stone-700 dark:text-white transition cursor-pointer"
-          >
-            <SlidersHorizontal className="w-5 h-5" />
-          </button>
 
           <button
             type="button"

@@ -47,7 +47,6 @@ export interface CustomStationRecord {
   tags: string;
 }
 
-export type EqPreset = 'normal' | 'bass' | 'vocal' | 'night';
 
 export interface SongHistoryEntry {
   id: string;

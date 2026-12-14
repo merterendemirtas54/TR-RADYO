@@ -4,16 +4,12 @@ import {
   Copy,
   ExternalLink,
   Music2,
-  SlidersHorizontal,
   Trash2,
-  Volume2,
-  VolumeX,
   X,
 } from 'lucide-react';
 import type {
   AlarmConfig,
   CustomStationRecord,
-  EqPreset,
   ListeningStats,
   RadioStation,
   SongHistoryEntry,
@@ -639,116 +635,6 @@ export const StationInfoSheet: React.FC<StationInfoSheetProps> = ({
   );
 };
 
-/* ---------------- Equalizer & Volume Sheet ---------------- */
-interface EqualizerSheetProps {
-  open: boolean;
-  onClose: () => void;
-  volume: number;
-  isMuted: boolean;
-  eqPreset: EqPreset;
-  onVolumeChange: (v: number) => void;
-  onToggleMute: () => void;
-  onEqPresetChange: (preset: EqPreset) => void;
-}
-
-const EQ_OPTIONS: { id: EqPreset; label: string; desc: string }[] = [
-  { id: 'normal', label: 'Normal', desc: 'Yalın ve doğal yayın sesi' },
-  { id: 'bass', label: 'Bas Güçlü', desc: 'Derin alt frekans ve sıcak ritim' },
-  { id: 'vocal', label: 'Haber / Vokal', desc: 'Konuşma ve insan sesini öne çıkarır' },
-  { id: 'night', label: 'Gece Modu', desc: 'Yumuşak tizler, rahat gece dinlemesi' },
-];
-
-export const EqualizerSheet: React.FC<EqualizerSheetProps> = ({
-  open,
-  onClose,
-  volume,
-  isMuted,
-  eqPreset,
-  onVolumeChange,
-  onToggleMute,
-  onEqPresetChange,
-}) => {
-  const pct = isMuted ? 0 : Math.round(volume * 100);
-
-  return (
-    <SheetShell
-      open={open}
-      onClose={onClose}
-      title="Ses ve Ekolayzer"
-      subtitle="Ses düzeyini ve dinleme profilini ayarla."
-    >
-      <div className="space-y-5">
-        <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="text-sm font-semibold">Ses seviyesi</span>
-            <span className="text-sm font-bold text-rose-600 dark:text-rose-400 tabular-nums">
-              %{pct}
-            </span>
-          </div>
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={onToggleMute}
-              aria-label={isMuted ? 'Sesi aç' : 'Sessize al'}
-              className={`min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center transition cursor-pointer shrink-0 ${
-                isMuted
-                  ? 'bg-amber-500 text-slate-950'
-                  : 'bg-white dark:bg-white/10 text-slate-700 dark:text-white border border-slate-200 dark:border-white/10'
-              }`}
-            >
-              {isMuted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
-            </button>
-            <input
-              type="range"
-              min={0}
-              max={100}
-              value={pct}
-              aria-label="Ses seviyesi"
-              onChange={(e) => onVolumeChange(Number(e.target.value) / 100)}
-              className="w-full accent-rose-600 cursor-pointer h-2"
-            />
-          </div>
-        </div>
-
-        <div className="space-y-2">
-          <div className="flex items-center gap-2 text-xs font-bold tracking-wider uppercase text-slate-500 dark:text-slate-400 px-1">
-            <SlidersHorizontal className="w-3.5 h-3.5" />
-            <span>Ses profili</span>
-          </div>
-          <div className="grid grid-cols-1 gap-2">
-            {EQ_OPTIONS.map((opt) => {
-              const active = eqPreset === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => onEqPresetChange(opt.id)}
-                  className={`w-full min-h-[56px] px-4 py-2.5 rounded-2xl border text-left flex items-center justify-between transition cursor-pointer ${
-                    active
-                      ? 'bg-rose-600 border-rose-500 text-white shadow-sm'
-                      : 'bg-slate-50 dark:bg-white/5 border-slate-200 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-white/10'
-                  }`}
-                >
-                  <div>
-                    <div className="text-sm font-bold">{opt.label}</div>
-                    <div
-                      className={`text-xs mt-0.5 ${
-                        active ? 'text-rose-100' : 'text-slate-500 dark:text-slate-400'
-                      }`}
-                    >
-                      {opt.desc}
-                    </div>
-                  </div>
-                  {active && <Check className="w-5 h-5 shrink-0" />}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </div>
-    </SheetShell>
-  );
-};
 
 /* ---------------- Song History Sheet ---------------- */
 interface SongHistorySheetProps {

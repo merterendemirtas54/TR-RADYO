@@ -21,13 +21,12 @@ import {
   signInWithGoogle,
   signOutUser,
 } from '../firebase';
-import type { AlarmConfig, CustomStationRecord, EqPreset, ThemeMode } from '../types/radio';
+import type { AlarmConfig, CustomStationRecord, ThemeMode } from '../types/radio';
 
 export interface SyncablePreferences {
   favorites: string[];
   recents: string[];
   themeMode: ThemeMode;
-  eqPreset: EqPreset;
   volume: number;
   muted: boolean;
   alarm: AlarmConfig | null;
@@ -62,11 +61,6 @@ function sanitizePreferences(uid: string, prefs: SyncablePreferences) {
       ? prefs.themeMode
       : 'auto';
 
-  const eqPreset: EqPreset =
-    prefs.eqPreset === 'bass' || prefs.eqPreset === 'vocal' || prefs.eqPreset === 'night' || prefs.eqPreset === 'normal'
-      ? prefs.eqPreset
-      : 'normal';
-
   const volume = Math.min(1, Math.max(0, Number.isFinite(prefs.volume) ? Number(prefs.volume) : 1));
   const muted = Boolean(prefs.muted);
 
@@ -91,7 +85,6 @@ function sanitizePreferences(uid: string, prefs: SyncablePreferences) {
     favorites,
     recents,
     themeMode,
-    eqPreset,
     volume: Math.round(volume * 100) / 100,
     muted,
     alarm,
@@ -103,7 +96,6 @@ function prefsSignature(p: ReturnType<typeof sanitizePreferences>): string {
     favorites: p.favorites,
     recents: p.recents,
     themeMode: p.themeMode,
-    eqPreset: p.eqPreset,
     volume: p.volume,
     muted: p.muted,
     alarm: p.alarm,
@@ -256,10 +248,6 @@ export function useCloudSync({
             data.themeMode === 'light' || data.themeMode === 'dark' || data.themeMode === 'auto'
               ? data.themeMode
               : 'auto',
-          eqPreset:
-            data.eqPreset === 'bass' || data.eqPreset === 'vocal' || data.eqPreset === 'night' || data.eqPreset === 'normal'
-              ? data.eqPreset
-              : 'normal',
           volume: typeof data.volume === 'number' ? Math.min(1, Math.max(0, data.volume)) : 1,
           muted: Boolean(data.muted),
           alarm:
@@ -365,7 +353,6 @@ export function useCloudSync({
             favorites: latest.favorites,
             recents: latest.recents,
             themeMode: latest.themeMode,
-            eqPreset: latest.eqPreset,
             volume: latest.volume,
             muted: latest.muted,
             alarm: latest.alarm,

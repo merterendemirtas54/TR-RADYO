@@ -16,7 +16,6 @@ import {
   Search,
   Settings,
   Shuffle,
-  SlidersHorizontal,
   Volume2,
   VolumeX,
   X,
@@ -29,7 +28,6 @@ import {
   AddRadioSheet,
   AlarmSheet,
   BackupSheet,
-  EqualizerSheet,
   SleepTimerSheet,
   SongHistorySheet,
   StationInfoSheet,
@@ -41,7 +39,6 @@ import { useCloudSync, type SyncablePreferences } from './hooks/useCloudSync';
 import type {
   AlarmConfig,
   CustomStationRecord,
-  EqPreset,
   ListeningStats,
   RadioStation,
   SongHistoryEntry,
@@ -58,13 +55,6 @@ import {
 } from './utils/turkish';
 
 const FALLBACK_HOSTS = ['de1', 'de2', 'nl1', 'at1', 'fi1'];
-
-const EQ_GAINS: Record<EqPreset, [number, number, number]> = {
-  normal: [0, 0, 0],
-  bass: [7, -1, 2],
-  vocal: [-4, 6, 2],
-  night: [-2, 1, -6],
-};
 
 function readJsonStorage<T>(key: string, fallback: T): T {
   try {
@@ -92,11 +82,20 @@ function getDayKey(date = new Date()): string {
 export default function App() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
-  // Station data & loading state
-  const [rawStations, setRawStations] = useState<Partial<RadioStation>[]>([]);
-  const [loading, setLoading] = useState(true);
+  // Station data & loading state (instantly load from cache for blazing fast cold start)
+  const [rawStations, setRawStations] = useState<Partial<RadioStation>[]>(() => {
+    const cached = readJsonStorage<{ t: number; d: Partial<RadioStation>[] } | null>('radyo_cache', null);
+    return cached && Array.isArray(cached.d) && cached.d.length > 0 ? cached.d : [];
+  });
+  const [loading, setLoading] = useState<boolean>(() => {
+    const cached = readJsonStorage<{ t: number; d: Partial<RadioStation>[] } | null>('radyo_cache', null);
+    return !cached || !Array.isArray(cached.d) || cached.d.length === 0;
+  });
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [fromCache, setFromCache] = useState(false);
+  const [fromCache, setFromCache] = useState<boolean>(() => {
+    const cached = readJsonStorage<{ t: number; d: Partial<RadioStation>[] } | null>('radyo_cache', null);
+    return Boolean(cached && Array.isArray(cached.d) && cached.d.length > 0);
+  });
 
   // User persisted state
   const [favorites, setFavorites] = useState<string[]>(() =>
@@ -137,10 +136,6 @@ export default function App() {
   const [isMuted, setIsMuted] = useState<boolean>(() =>
     readJsonStorage<boolean>('radyo_muted', false)
   );
-  const [eqPreset, setEqPreset] = useState<EqPreset>(() => {
-    const stored = readJsonStorage<string>('radyo_eq', 'normal');
-    return stored === 'bass' || stored === 'vocal' || stored === 'night' ? stored : 'normal';
-  });
   const [songHistory, setSongHistory] = useState<SongHistoryEntry[]>(() =>
     readJsonStorage<SongHistoryEntry[]>('radyo_song_history', [])
   );
@@ -173,7 +168,6 @@ export default function App() {
   const [statsSheetOpen, setStatsSheetOpen] = useState(false);
   const [backupSheetOpen, setBackupSheetOpen] = useState(false);
   const [infoSheetOpen, setInfoSheetOpen] = useState(false);
-  const [eqSheetOpen, setEqSheetOpen] = useState(false);
   const [songHistoryOpen, setSongHistoryOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -182,61 +176,6 @@ export default function App() {
     setToastMessage(msg);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToastMessage(null), 2400);
-  }, []);
-
-  // Web Audio Equalizer refs
-  const audioCtxRef = useRef<AudioContext | null>(null);
-  const sourceNodeRef = useRef<MediaElementAudioSourceNode | null>(null);
-  const filtersRef = useRef<[BiquadFilterNode, BiquadFilterNode, BiquadFilterNode] | null>(null);
-  const eqPresetRef = useRef<EqPreset>(eqPreset);
-  eqPresetRef.current = eqPreset;
-
-  const shouldForceProxy = useCallback(
-    () => eqPresetRef.current !== 'normal' || Boolean(sourceNodeRef.current),
-    []
-  );
-
-  const ensureAudioEqGraph = useCallback(() => {
-    const audio = audioRef.current;
-    if (!audio) return;
-    if (!audioCtxRef.current) {
-      const Ctx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!Ctx) return;
-      const ctx = new Ctx();
-      const source = ctx.createMediaElementSource(audio);
-      const low = ctx.createBiquadFilter();
-      low.type = 'lowshelf';
-      low.frequency.value = 120;
-
-      const mid = ctx.createBiquadFilter();
-      mid.type = 'peaking';
-      mid.frequency.value = 1400;
-      mid.Q.value = 1.0;
-
-      const high = ctx.createBiquadFilter();
-      high.type = 'highshelf';
-      high.frequency.value = 6000;
-
-      source.connect(low);
-      low.connect(mid);
-      mid.connect(high);
-      high.connect(ctx.destination);
-
-      audioCtxRef.current = ctx;
-      sourceNodeRef.current = source;
-      filtersRef.current = [low, mid, high];
-    }
-    if (audioCtxRef.current.state === 'suspended') {
-      void audioCtxRef.current.resume().catch(() => {});
-    }
-    if (filtersRef.current) {
-      const [gLow, gMid, gHigh] = EQ_GAINS[eqPresetRef.current];
-      filtersRef.current[0].gain.value = gLow;
-      filtersRef.current[1].gain.value = gMid;
-      filtersRef.current[2].gain.value = gHigh;
-    }
   }, []);
 
   // Apply volume & mute to audio element
@@ -250,36 +189,17 @@ export default function App() {
     writeJsonStorage('radyo_muted', isMuted);
   }, [volume, isMuted]);
 
-  // Apply EQ preset and switch active stream to same-origin proxy if needed for CORS-safe Web Audio
-  useEffect(() => {
-    writeJsonStorage('radyo_eq', eqPreset);
-    if (eqPreset !== 'normal' || audioCtxRef.current) {
-      ensureAudioEqGraph();
-      const audio = audioRef.current;
-      const st = currentStationRef.current;
-      if (audio && st && !audio.paused) {
-        const expected = getPlayableUrl(st.url_resolved, true);
-        if (!audio.src.includes('/api/stream')) {
-          activeUrlRef.current = expected;
-          audio.src = expected;
-          audio.play().catch(() => {});
-        }
-      }
-    }
-  }, [eqPreset, ensureAudioEqGraph]);
-
   // Cloud Sync (Google Auth + Firestore)
   const syncablePrefs = useMemo<SyncablePreferences>(
     () => ({
       favorites,
       recents,
       themeMode,
-      eqPreset,
       volume,
       muted: isMuted,
       alarm,
     }),
-    [favorites, recents, themeMode, eqPreset, volume, isMuted, alarm]
+    [favorites, recents, themeMode, volume, isMuted, alarm]
   );
 
   const handleApplyRemotePrefs = useCallback((remote: SyncablePreferences) => {
@@ -288,7 +208,6 @@ export default function App() {
     setRecents(remote.recents);
     writeJsonStorage('radyo_recents', remote.recents);
     setThemeMode(remote.themeMode);
-    setEqPreset(remote.eqPreset);
     setVolume(remote.volume);
     setIsMuted(remote.muted);
     setAlarm(remote.alarm);
@@ -316,7 +235,7 @@ export default function App() {
     onToast: showToast,
   });
 
-  // Theme application
+  // Theme application (instant switch)
   useEffect(() => {
     const mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
     const apply = () => {
@@ -453,14 +372,14 @@ export default function App() {
         if (found) {
           setCurrentUuid(found.stationuuid);
           if (audioRef.current) {
-            audioRef.current.src = getPlayableUrl(found.url_resolved, shouldForceProxy());
+            audioRef.current.src = getPlayableUrl(found.url_resolved);
           }
         }
       }
     } catch {
       // ignore
     }
-  }, [stations, shouldForceProxy]);
+  }, [stations]);
 
   // City counts
   const cityCounts = useMemo(() => {
@@ -614,10 +533,6 @@ export default function App() {
         reconnectTimerRef.current = null;
       }
 
-      if (eqPresetRef.current !== 'normal' || audioCtxRef.current) {
-        ensureAudioEqGraph();
-      }
-
       if (currentStationRef.current?.stationuuid === station.stationuuid) {
         if (audio.paused) {
           bufferingRef.current = true;
@@ -642,7 +557,7 @@ export default function App() {
       setPlayerStatusLabel('Bağlanıyor…');
       setCurrentUuid(station.stationuuid);
 
-      const playable = getPlayableUrl(station.url_resolved, shouldForceProxy());
+      const playable = getPlayableUrl(station.url_resolved);
       activeUrlRef.current = playable;
       audio.src = playable;
       audio.play().catch(() => {
@@ -666,7 +581,7 @@ export default function App() {
       }
       updateMediaSession(station, nowPlayingSongs[station.stationuuid]);
     },
-    [nowPlayingSongs, showToast, updateMediaSession, ensureAudioEqGraph, shouldForceProxy]
+    [nowPlayingSongs, showToast, updateMediaSession]
   );
 
   const togglePlay = useCallback(() => {
@@ -676,12 +591,9 @@ export default function App() {
       window.clearTimeout(reconnectTimerRef.current);
       reconnectTimerRef.current = null;
     }
-    if (eqPresetRef.current !== 'normal' || audioCtxRef.current) {
-      ensureAudioEqGraph();
-    }
     if (audio.paused) {
       if (!audio.src) {
-        audio.src = getPlayableUrl(currentStationRef.current.url_resolved, shouldForceProxy());
+        audio.src = getPlayableUrl(currentStationRef.current.url_resolved);
       }
       bufferingRef.current = true;
       setIsBuffering(true);
@@ -698,7 +610,7 @@ export default function App() {
       setIsBuffering(false);
       audio.pause();
     }
-  }, [showToast, ensureAudioEqGraph, shouldForceProxy]);
+  }, [showToast]);
 
   const stepStation = useCallback(
     (dir: -1 | 1) => {
@@ -751,12 +663,6 @@ export default function App() {
     let lastTime = -1;
     let stillSeconds = 0;
 
-    const resumeEqContextIfNeeded = () => {
-      if (audioCtxRef.current && audioCtxRef.current.state !== 'running') {
-        void audioCtxRef.current.resume().catch(() => {});
-      }
-    };
-
     const reconnect = () => {
       const st = currentStationRef.current;
       if (!st || reconnectingRef.current || audio.paused) return;
@@ -789,7 +695,7 @@ export default function App() {
         retriesRef.current = 1;
       }
 
-      let playable = getPlayableUrl(targetUrl, shouldForceProxy());
+      let playable = getPlayableUrl(targetUrl);
       if (playable.startsWith('/api/stream?')) {
         playable += `&_r=${Date.now()}`;
       }
@@ -803,7 +709,6 @@ export default function App() {
           reconnectingRef.current = false;
           return;
         }
-        resumeEqContextIfNeeded();
         audio.src = playable;
         audio
           .play()
@@ -822,7 +727,6 @@ export default function App() {
     };
 
     const markPlayingFlow = () => {
-      resumeEqContextIfNeeded();
       reconnectingRef.current = false;
       stillSeconds = 0;
       if (bufferingRef.current) {
@@ -835,7 +739,6 @@ export default function App() {
 
     const onPlay = () => {
       setIsPlaying(true);
-      resumeEqContextIfNeeded();
       if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
     };
     const onPlaying = () => {
@@ -895,7 +798,6 @@ export default function App() {
         lastTime = -1;
         return;
       }
-      resumeEqContextIfNeeded();
       const t = audio.currentTime;
       if (t === lastTime || audio.readyState < 3) {
         stillSeconds += 1;
@@ -920,7 +822,6 @@ export default function App() {
 
     const onVisibility = () => {
       if (document.visibilityState === 'visible' && currentStationRef.current && !audio.paused) {
-        resumeEqContextIfNeeded();
         const t = audio.currentTime;
         window.setTimeout(() => {
           if (!audio.paused && audio.currentTime === t) reconnect();
@@ -951,7 +852,7 @@ export default function App() {
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('online', onOnline);
     };
-  }, [showToast, shouldForceProxy]);
+  }, [showToast]);
 
   // Live ICY metadata polling via backend /api/icy & song history tracking
   useEffect(() => {
@@ -1480,21 +1381,6 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => setEqSheetOpen(true)}
-                className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium text-stone-600 dark:text-stone-300 hover:bg-stone-200/60 dark:hover:bg-white/[0.06] transition cursor-pointer min-h-[44px]"
-              >
-                <span className="flex items-center gap-3">
-                  <SlidersHorizontal className="w-4 h-4 text-rose-500" />
-                  <span>Ses & Ekolayzer</span>
-                </span>
-                {eqPreset !== 'normal' && (
-                  <span className="text-xs font-semibold text-rose-600 dark:text-rose-400">
-                    Açık
-                  </span>
-                )}
-              </button>
-              <button
-                type="button"
                 onClick={() => setSongHistoryOpen(true)}
                 className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium text-stone-600 dark:text-stone-300 hover:bg-stone-200/60 dark:hover:bg-white/[0.06] transition cursor-pointer min-h-[44px]"
               >
@@ -1557,7 +1443,9 @@ export default function App() {
         {/* Main Workspace */}
         <main
           className={`flex-1 min-w-0 px-4 sm:px-6 lg:px-8 pt-[max(1.15rem,env(safe-area-inset-top))] ${
-            currentStation ? 'pb-44 lg:pb-28' : 'pb-24 lg:pb-10'
+            currentStation
+              ? 'pb-[calc(8.5rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:pb-28'
+              : 'pb-[calc(4.5rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:pb-10'
           }`}
         >
           {/* Mobile Header */}
@@ -1609,7 +1497,6 @@ export default function App() {
               onCityChange={setSelectedCity}
               cityCounts={cityCounts}
               alarm={alarm}
-              eqPreset={eqPreset}
               customCount={customStations.length}
               songHistoryCount={songHistory.length}
               user={user}
@@ -1619,7 +1506,6 @@ export default function App() {
               onSignOut={handleSignOut}
               onOpenAlarm={() => setAlarmSheetOpen(true)}
               onOpenSleep={() => setSleepSheetOpen(true)}
-              onOpenEq={() => setEqSheetOpen(true)}
               onOpenCarMode={() => setCarModeOpen(true)}
               onOpenSongHistory={() => setSongHistoryOpen(true)}
               onOpenAddRadio={() => setAddRadioOpen(true)}
@@ -1956,17 +1842,20 @@ export default function App() {
         </main>
       </div>
 
-      {/* Floating / Docked Studio Glass Mini-Player Deck */}
+      {/* Floating / Docked Liquid Glass Mini-Player Deck */}
       {currentStation && (
         <div
-          className="fixed z-30 left-3 right-3 lg:left-68 lg:right-6 bottom-[calc(4.45rem+env(safe-area-inset-bottom))] lg:bottom-4 rounded-2xl bg-white/95 dark:bg-[#131722]/95 backdrop-blur-xl text-stone-900 dark:text-white px-3 py-2.5 shadow-[0_14px_38px_-10px_rgba(15,23,42,0.18)] dark:shadow-[0_18px_44px_-10px_rgba(0,0,0,0.75)] border border-stone-200/90 dark:border-white/12 flex items-center gap-2.5"
+          className="fixed z-30 left-3 right-3 lg:left-68 lg:right-6 bottom-[calc(4rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-4 rounded-2xl bg-white/75 dark:bg-[#10141e]/80 backdrop-blur-2xl text-stone-900 dark:text-white px-3 py-2 shadow-[0_16px_40px_rgba(0,0,0,0.22)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.8)] border border-white/40 dark:border-white/15 flex items-center gap-2.5 transition-all"
+          style={{
+            WebkitBackdropFilter: 'blur(24px)',
+          }}
         >
           <button
             type="button"
             onClick={() => setFullPlayerOpen(true)}
-            className="flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer"
+            className="flex items-center gap-2.5 flex-1 min-w-0 text-left cursor-pointer"
           >
-            <div className="w-11 h-11 rounded-xl overflow-hidden ring-1 ring-black/5 dark:ring-white/10 shrink-0">
+            <div className="w-11 h-11 rounded-2xl overflow-hidden ring-1 ring-black/10 dark:ring-white/20 shrink-0 shadow-sm">
               <StationLogo
                 station={currentStation}
                 eager
@@ -1975,7 +1864,7 @@ export default function App() {
             </div>
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-1.5 text-[11px] font-semibold text-stone-500 dark:text-stone-400 truncate tabular-nums">
-                {isPlaying && (
+                {isPlaying && !audioRef.current?.paused && (
                   <span
                     className={`w-1.5 h-1.5 rounded-full animate-pulse shrink-0 ${
                       isBuffering || isReconnecting ? 'bg-amber-500' : 'bg-rose-600'
@@ -1983,15 +1872,15 @@ export default function App() {
                   />
                 )}
                 <span className="truncate">
-                  {isPlaying ? playerStatusLabel : 'Duraklatıldı'}
+                  {isPlaying && !audioRef.current?.paused ? playerStatusLabel : 'Duraklatıldı'}
                   {sleepText ? ` · ${sleepText}` : ''}
                 </span>
               </div>
-              <div className="text-sm font-bold tracking-tight truncate">
+              <div className="text-[14px] font-bold tracking-tight truncate">
                 {currentStation.name}
               </div>
               {currentSongTitle && (
-                <div className="text-xs font-medium text-rose-600 dark:text-rose-400 truncate">
+                <div className="text-[11px] font-medium text-rose-600 dark:text-rose-400 truncate">
                   ♪ {currentSongTitle}
                 </div>
               )}
@@ -2004,7 +1893,7 @@ export default function App() {
               type="button"
               onClick={toggleMute}
               aria-label={isMuted ? 'Sesi aç' : 'Sessize al'}
-              className="min-w-[40px] min-h-[40px] rounded-full bg-stone-100 dark:bg-white/[0.08] hover:bg-stone-200/80 dark:hover:bg-white/15 flex items-center justify-center transition cursor-pointer"
+              className="min-w-[40px] min-h-[40px] rounded-full bg-stone-200/50 dark:bg-white/10 hover:bg-stone-200/80 dark:hover:bg-white/20 flex items-center justify-center transition cursor-pointer"
             >
               {isMuted || volume === 0 ? (
                 <VolumeX className="w-4 h-4" />
@@ -2023,21 +1912,9 @@ export default function App() {
             />
             <button
               type="button"
-              onClick={() => setEqSheetOpen(true)}
-              aria-label="Ses ve ekolayzer"
-              className={`min-w-[40px] min-h-[40px] rounded-full flex items-center justify-center transition cursor-pointer ${
-                eqPreset !== 'normal'
-                  ? 'bg-rose-600 text-white'
-                  : 'bg-stone-100 dark:bg-white/[0.08] hover:bg-stone-200/80 dark:hover:bg-white/15'
-              }`}
-            >
-              <SlidersHorizontal className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
               onClick={() => setCarModeOpen(true)}
               aria-label="Sürüş modu"
-              className="min-w-[40px] min-h-[40px] rounded-full bg-stone-100 dark:bg-white/[0.08] hover:bg-stone-200/80 dark:hover:bg-white/15 flex items-center justify-center transition cursor-pointer"
+              className="min-w-[40px] min-h-[40px] rounded-full bg-stone-200/50 dark:bg-white/10 hover:bg-stone-200/80 dark:hover:bg-white/20 flex items-center justify-center transition cursor-pointer"
             >
               <Car className="w-4 h-4" />
             </button>
@@ -2047,7 +1924,7 @@ export default function App() {
             type="button"
             onClick={() => toggleFavorite(currentStation)}
             aria-label="Favorilere ekle"
-            className={`min-w-[44px] min-h-[44px] rounded-full bg-stone-100 dark:bg-white/[0.08] hover:bg-stone-200/80 dark:hover:bg-white/15 flex items-center justify-center transition cursor-pointer shrink-0 ${
+            className={`min-w-[42px] min-h-[42px] rounded-full bg-stone-200/50 dark:bg-white/10 hover:bg-stone-200/80 dark:hover:bg-white/20 flex items-center justify-center transition cursor-pointer shrink-0 ${
               favoritesSet.has(currentStation.stationuuid)
                 ? 'text-rose-600 dark:text-rose-400'
                 : 'text-stone-600 dark:text-stone-300'
@@ -2064,7 +1941,7 @@ export default function App() {
             type="button"
             onClick={() => setSleepSheetOpen(true)}
             aria-label="Uyku zamanlayıcısı"
-            className={`min-w-[44px] min-h-[44px] rounded-full bg-stone-100 dark:bg-white/[0.08] hover:bg-stone-200/80 dark:hover:bg-white/15 flex items-center justify-center transition cursor-pointer shrink-0 ${
+            className={`min-w-[42px] min-h-[42px] rounded-full bg-stone-200/50 dark:bg-white/10 hover:bg-stone-200/80 dark:hover:bg-white/20 flex items-center justify-center transition cursor-pointer shrink-0 ${
               sleepText ? 'text-rose-600 dark:text-rose-400' : 'text-stone-600 dark:text-stone-300'
             }`}
           >
@@ -2075,7 +1952,7 @@ export default function App() {
             type="button"
             onClick={togglePlay}
             aria-label={isPlaying ? 'Duraklat' : 'Oynat'}
-            className="min-w-[46px] min-h-[46px] rounded-full bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center shadow-md shadow-rose-600/30 active:scale-95 transition cursor-pointer shrink-0"
+            className="min-w-[48px] min-h-[48px] rounded-full bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center shadow-lg shadow-rose-600/35 active:scale-95 transition cursor-pointer shrink-0"
           >
             {isPlaying ? (
               <Pause className="w-5 h-5 fill-current" />
@@ -2086,10 +1963,13 @@ export default function App() {
         </div>
       )}
 
-      {/* Mobile Bottom Navigation */}
+      {/* Mobile Liquid Glass Bottom Navigation */}
       <nav
         aria-label="Alt menü"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-20 grid grid-cols-4 border-t border-stone-200/90 dark:border-white/[0.08] bg-white/92 dark:bg-[#0c0f16]/92 backdrop-blur-xl pb-[env(safe-area-inset-bottom)]"
+        className="lg:hidden fixed bottom-[max(0.5rem,env(safe-area-inset-bottom))] left-3 right-3 max-w-md mx-auto z-20 h-14 rounded-2xl flex items-center justify-between p-1 bg-white/80 dark:bg-[#0c0f16]/85 backdrop-blur-2xl shadow-[0_10px_30px_rgba(0,0,0,0.18)] dark:shadow-[0_12px_40px_rgba(0,0,0,0.75)] border border-white/40 dark:border-white/12"
+        style={{
+          WebkitBackdropFilter: 'blur(24px)',
+        }}
       >
         {(
           [
@@ -2109,25 +1989,21 @@ export default function App() {
                 setActiveTab(tab.id);
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
-              className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[58px] py-1.5 text-[11px] font-semibold transition cursor-pointer ${
+              className={`relative flex-1 h-full rounded-xl flex flex-col items-center justify-center gap-0.5 transition-all cursor-pointer active:scale-95 ${
                 active
-                  ? 'text-rose-600 dark:text-rose-400'
-                  : 'text-stone-500 dark:text-stone-400'
+                  ? 'text-rose-600 dark:text-rose-400 bg-rose-500/[0.10] dark:bg-rose-500/[0.18] font-bold'
+                  : 'text-stone-500 dark:text-stone-400 hover:text-stone-800 dark:hover:text-stone-200 font-medium'
               }`}
             >
-              {active && (
-                <span
-                  aria-hidden="true"
-                  className="absolute top-0 w-7 h-0.5 rounded-full bg-rose-600 dark:bg-rose-400"
-                />
-              )}
-              <Icon className={`w-5 h-5 ${active && tab.id === 'favorites' ? 'fill-current' : ''}`} />
-              <span>{tab.label}</span>
-              {tab.badge !== undefined && tab.badge > 0 && (
-                <span className="absolute top-1.5 left-[calc(50%+8px)] min-w-[17px] h-[17px] px-1 rounded-full bg-rose-600 text-white text-[10px] leading-[17px] text-center font-bold font-mono-num">
-                  {tab.badge}
-                </span>
-              )}
+              <div className="relative flex items-center justify-center">
+                <Icon className={`w-5 h-5 transition-transform ${active && tab.id === 'favorites' ? 'fill-current' : ''}`} />
+                {tab.badge !== undefined && tab.badge > 0 && (
+                  <span className="absolute -top-1 -right-2.5 min-w-[15px] h-[15px] px-0.5 rounded-full bg-rose-600 text-white text-[9.5px] leading-[15px] text-center font-bold font-mono-num shadow-xs pointer-events-none">
+                    {tab.badge}
+                  </span>
+                )}
+              </div>
+              <span className="text-[11px] leading-none tracking-tight">{tab.label}</span>
             </button>
           );
         })}
@@ -2151,7 +2027,6 @@ export default function App() {
         onOpenInfo={() => setInfoSheetOpen(true)}
         onShare={handleShare}
         onOpenSleep={() => setSleepSheetOpen(true)}
-        onOpenEq={() => setEqSheetOpen(true)}
         onOpenCarMode={() => setCarModeOpen(true)}
         onOpenSongHistory={() => setSongHistoryOpen(true)}
       />
@@ -2237,27 +2112,6 @@ export default function App() {
         }}
       />
 
-      <EqualizerSheet
-        open={eqSheetOpen}
-        onClose={() => setEqSheetOpen(false)}
-        volume={volume}
-        isMuted={isMuted}
-        eqPreset={eqPreset}
-        onVolumeChange={handleVolumeChange}
-        onToggleMute={toggleMute}
-        onEqPresetChange={(preset) => {
-          setEqPreset(preset);
-          showToast(
-            preset === 'normal'
-              ? 'Ekolayzer: Normal'
-              : preset === 'bass'
-              ? 'Ekolayzer: Bas Güçlü'
-              : preset === 'vocal'
-              ? 'Ekolayzer: Haber / Vokal'
-              : 'Ekolayzer: Gece Modu'
-          );
-        }}
-      />
 
       <SongHistorySheet
         open={songHistoryOpen}
@@ -2286,7 +2140,7 @@ export default function App() {
       {toastMessage && (
         <div
           role="status"
-          className="fixed left-1/2 -translate-x-1/2 bottom-[calc(8.5rem+env(safe-area-inset-bottom))] lg:bottom-24 z-[60] max-w-[90vw] truncate rounded-full bg-slate-900 dark:bg-white text-white dark:text-slate-900 px-5 py-2.5 text-sm font-semibold shadow-xl"
+          className="fixed left-1/2 -translate-x-1/2 bottom-[calc(8.2rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-24 z-[60] max-w-[90vw] truncate rounded-full bg-slate-900 dark:bg-white text-white dark:text-slate-900 px-5 py-2.5 text-sm font-semibold shadow-xl"
         >
           {toastMessage}
         </div>
