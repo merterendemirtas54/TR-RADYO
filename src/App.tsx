@@ -1983,7 +1983,7 @@ export default function App() {
                   />
                 )}
                 <span className="truncate">
-                  {playerStatusLabel}
+                  {isPlaying ? playerStatusLabel : 'Duraklatıldı'}
                   {sleepText ? ` · ${sleepText}` : ''}
                 </span>
               </div>
