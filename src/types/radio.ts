@@ -17,9 +17,27 @@ export interface RadioStation {
   _song?: string;
 }
 
-export type TabId = 'all' | 'tv' | 'favorites' | 'recent' | 'settings';
+export type TabId = 'all' | 'tv' | 'youtube' | 'favorites' | 'recent' | 'settings';
 export type SortMode = 'az' | 'pop' | 'q';
 export type ThemeMode = 'auto' | 'light' | 'dark';
+
+export interface YouTubeVideo {
+  id: string;
+  title: string;
+  channel: string;
+  channelAvatar?: string;
+  thumbnail: string;
+  duration?: string;
+  views?: string;
+  published?: string;
+  isLive?: boolean;
+}
+
+export interface YouTubeVideoDetails extends YouTubeVideo {
+  subscribers?: string;
+  description?: string;
+  embeddable: boolean;
+}
 
 export interface RawTvChannel {
   id: string;

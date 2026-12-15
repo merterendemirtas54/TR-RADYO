@@ -19,6 +19,7 @@ import {
   Volume2,
   VolumeX,
   X,
+  Youtube,
 } from 'lucide-react';
 import { CarMode } from './components/CarMode';
 import { FullScreenPlayer } from './components/FullScreenPlayer';
@@ -37,6 +38,7 @@ import { SettingsView } from './components/SettingsView';
 import { StationLogo } from './components/StationLogo';
 import { TvLogo } from './components/TvLogo';
 import { TvPlayer } from './components/TvPlayer';
+import { YouTubePlayer } from './components/YouTubePlayer';
 import { useCloudSync, type SyncablePreferences } from './hooks/useCloudSync';
 import type {
   AlarmConfig,
@@ -49,16 +51,21 @@ import type {
   TabId,
   ThemeMode,
   TvChannel,
+  YouTubeVideo,
 } from './types/radio';
 import {
+  extractYouTubeVideoId,
   GENRES,
   getLogoSources,
   getPlayableUrl,
+  getStationColor,
+  getStationMonogram,
   normalizeStations,
   normalizeTvChannels,
   parseTvM3uFallback,
   PROVINCES,
   TV_CATEGORIES,
+  YOUTUBE_CATEGORIES,
 } from './utils/turkish';
 
 const FALLBACK_HOSTS = ['de1', 'de2', 'nl1', 'at1', 'fi1'];
@@ -165,6 +172,55 @@ export default function App() {
   const [tvLoadError, setTvLoadError] = useState<string | null>(null);
   const [activeTvCategory, setActiveTvCategory] = useState<string>('all');
   const [currentTvChannel, setCurrentTvChannel] = useState<TvChannel | null>(null);
+
+  // YouTube state
+  const [ytVideos, setYtVideos] = useState<YouTubeVideo[]>([]);
+  const [ytLoading, setYtLoading] = useState(false);
+  const [ytError, setYtError] = useState<string | null>(null);
+  const [activeYtCategory, setActiveYtCategory] = useState<string>('all');
+  const [ytSearchInput, setYtSearchInput] = useState('');
+  const [ytSubmittedQuery, setYtSubmittedQuery] = useState('');
+  const [ytSuggestions, setYtSuggestions] = useState<string[]>([]);
+  const [ytSuggestOpen, setYtSuggestOpen] = useState(false);
+  const [ytRecentSearches, setYtRecentSearches] = useState<string[]>(() =>
+    readJsonStorage<string[]>('radyo_yt_searches', [])
+  );
+  const [ytSavedVideos, setYtSavedVideos] = useState<Record<string, YouTubeVideo>>(() =>
+    readJsonStorage<Record<string, YouTubeVideo>>('radyo_yt_saved', {})
+  );
+  const [currentYtVideo, setCurrentYtVideo] = useState<YouTubeVideo | null>(null);
+  const [ytLoadedOnce, setYtLoadedOnce] = useState(false);
+
+  // Last-played per media source (so mini-player adapts to the active section)
+  const [lastTvId, setLastTvId] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem('radyo_last_tv');
+      if (saved) return saved;
+    } catch {
+      // ignore
+    }
+    const rec = readJsonStorage<string[]>('radyo_recents', []).find((id) => id.startsWith('tv:'));
+    return rec ? rec.slice(3) : '';
+  });
+  const [lastYtId, setLastYtId] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem('radyo_last_yt');
+      if (saved) return saved;
+    } catch {
+      // ignore
+    }
+    const rec = readJsonStorage<string[]>('radyo_recents', []).find((id) => id.startsWith('yt:'));
+    return rec ? rec.slice(3) : '';
+  });
+  const [lastMediaType, setLastMediaType] = useState<'radio' | 'tv' | 'youtube'>(() => {
+    try {
+      const m = localStorage.getItem('radyo_last_media_type');
+      if (m === 'radio' || m === 'tv' || m === 'youtube') return m;
+    } catch {
+      // ignore
+    }
+    return 'radio';
+  });
 
   // Navigation & filters
   const [activeTab, setActiveTab] = useState<TabId>('all');
@@ -297,6 +353,19 @@ export default function App() {
   const currentStation = useMemo(
     () => stations.find((s) => s.stationuuid === currentUuid) || null,
     [stations, currentUuid]
+  );
+
+  const lastTvChannel = useMemo(
+    () => (lastTvId ? tvChannels.find((c) => c.id === lastTvId) || null : null),
+    [lastTvId, tvChannels]
+  );
+
+  const lastYtVideo = useMemo(
+    () =>
+      lastYtId
+        ? ytVideos.find((v) => v.id === lastYtId) || ytSavedVideos[lastYtId] || null
+        : null,
+    [lastYtId, ytVideos, ytSavedVideos]
   );
 
   const favoritesSet = useMemo(() => new Set(favorites), [favorites]);
@@ -458,6 +527,63 @@ export default function App() {
     };
   }, []);
 
+  // Load YouTube videos when YouTube tab is opened or search/category changes
+  useEffect(() => {
+    if (activeTab !== 'youtube' && !ytLoadedOnce) return;
+    let cancelled = false;
+    setYtLoadedOnce(true);
+    setYtLoading(true);
+    setYtError(null);
+
+    const params = new URLSearchParams();
+    if (ytSubmittedQuery.trim()) {
+      params.set('q', ytSubmittedQuery.trim());
+    } else {
+      params.set('category', activeYtCategory);
+    }
+
+    fetch(`/api/youtube/search?${params.toString()}`)
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error('yt-fetch-failed'))))
+      .then((json: { videos?: YouTubeVideo[] }) => {
+        if (cancelled) return;
+        setYtVideos(Array.isArray(json.videos) ? json.videos : []);
+        setYtLoading(false);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setYtError('YouTube videoları yüklenemedi. İnternet bağlantını kontrol et.');
+        setYtLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, activeYtCategory, ytSubmittedQuery, ytLoadedOnce]);
+
+  // Debounced YouTube search autocomplete suggestions
+  useEffect(() => {
+    const q = ytSearchInput.trim();
+    if (activeTab !== 'youtube' || q.length < 2 || extractYouTubeVideoId(q)) {
+      setYtSuggestions([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      fetch(`/api/youtube/suggest?q=${encodeURIComponent(q)}`)
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { suggestions?: string[] } | null) => {
+          if (!cancelled && Array.isArray(data?.suggestions)) {
+            setYtSuggestions(data.suggestions);
+          }
+        })
+        .catch(() => {});
+    }, 220);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [activeTab, ytSearchInput]);
+
   // Restore last played station once stations are loaded
   const restoredLastRef = useRef(false);
   useEffect(() => {
@@ -587,20 +713,36 @@ export default function App() {
     return items;
   }, [tvChannels, activeTvCategory, searchQuery]);
 
-  // Mixed Radio + TV list for Favorites and Recent tabs
+  // Mixed Radio + TV + YouTube list for Favorites and Recent tabs
   const mixedCollectionItems = useMemo(() => {
     if (activeTab !== 'favorites' && activeTab !== 'recent') return [];
     const q = searchQuery.trim().toLocaleLowerCase('tr-TR');
     const stationMap = new Map(stations.map((s) => [s.stationuuid, s]));
     const tvMap = new Map(tvChannels.map((c) => [`tv:${c.id}`, c]));
+    const ytMap = new Map(ytVideos.map((v) => [`yt:${v.id}`, v]));
     const ids = activeTab === 'favorites' ? favorites : recents;
 
     const result: Array<
-      { kind: 'radio'; key: string; station: RadioStation } | { kind: 'tv'; key: string; channel: TvChannel }
+      | { kind: 'radio'; key: string; station: RadioStation }
+      | { kind: 'tv'; key: string; channel: TvChannel }
+      | { kind: 'youtube'; key: string; video: YouTubeVideo }
     > = [];
 
     for (const id of ids) {
-      if (id.startsWith('tv:')) {
+      if (id.startsWith('yt:')) {
+        if (selectedCity) continue;
+        const vidId = id.slice(3);
+        const video = ytMap.get(id) || ytSavedVideos[vidId];
+        if (!video) continue;
+        if (
+          q &&
+          !video.title.toLocaleLowerCase('tr-TR').includes(q) &&
+          !video.channel.toLocaleLowerCase('tr-TR').includes(q)
+        ) {
+          continue;
+        }
+        result.push({ kind: 'youtube', key: id, video });
+      } else if (id.startsWith('tv:')) {
         if (selectedCity) continue;
         const ch = tvMap.get(id);
         if (!ch) continue;
@@ -628,9 +770,9 @@ export default function App() {
       }
     }
     return result;
-  }, [activeTab, stations, tvChannels, favorites, recents, selectedCity, searchQuery]);
+  }, [activeTab, stations, tvChannels, ytVideos, ytSavedVideos, favorites, recents, selectedCity, searchQuery]);
 
-  // Persist favorites (both radio & tv)
+  // Persist favorites (radio, TV & YouTube)
   const toggleFavorite = useCallback(
     (station: RadioStation | null) => {
       if (!station) return;
@@ -660,6 +802,34 @@ export default function App() {
       });
     },
     [showToast]
+  );
+
+  const saveYtVideoMeta = useCallback((video: YouTubeVideo) => {
+    setYtSavedVideos((prev) => {
+      const next = { ...prev, [video.id]: video };
+      const keys = Object.keys(next);
+      if (keys.length > 80) {
+        delete next[keys[0]];
+      }
+      writeJsonStorage('radyo_yt_saved', next);
+      return next;
+    });
+  }, []);
+
+  const toggleYtFavorite = useCallback(
+    (video: YouTubeVideo | null) => {
+      if (!video) return;
+      saveYtVideoMeta(video);
+      const favKey = `yt:${video.id}`;
+      setFavorites((prev) => {
+        const exists = prev.includes(favKey);
+        const next = exists ? prev.filter((id) => id !== favKey) : [...prev, favKey];
+        writeJsonStorage('radyoFavoriler', next);
+        showToast(exists ? 'Favorilerden çıkarıldı' : 'Favorilere eklendi');
+        return next;
+      });
+    },
+    [saveYtVideoMeta, showToast]
   );
 
   const moveFavorite = useCallback((uuid: string, dir: -1 | 1) => {
@@ -713,8 +883,9 @@ export default function App() {
       const audio = audioRef.current;
       if (!audio) return;
 
-      // Ensure TV playback closes cleanly when starting radio
+      // Ensure TV & YouTube players close cleanly when starting radio
       setCurrentTvChannel(null);
+      setCurrentYtVideo(null);
 
       if (reconnectTimerRef.current) {
         window.clearTimeout(reconnectTimerRef.current);
@@ -726,6 +897,12 @@ export default function App() {
           bufferingRef.current = true;
           setIsBuffering(true);
           setPlayerStatusLabel('Bağlanıyor…');
+          setLastMediaType('radio');
+          try {
+            localStorage.setItem('radyo_last_media_type', 'radio');
+          } catch {
+            // ignore
+          }
           audio.play().catch(() => {
             bufferingRef.current = false;
             setIsBuffering(false);
@@ -764,9 +941,11 @@ export default function App() {
       });
       try {
         localStorage.setItem('radyo_last', station.stationuuid);
+        localStorage.setItem('radyo_last_media_type', 'radio');
       } catch {
         // ignore
       }
+      setLastMediaType('radio');
       updateMediaSession(station, nowPlayingSongs[station.stationuuid]);
     },
     [nowPlayingSongs, showToast, updateMediaSession]
@@ -785,9 +964,19 @@ export default function App() {
       setIsBuffering(false);
       audio.pause();
     }
+    setCurrentYtVideo(null);
     setFullPlayerOpen(false);
     setCarModeOpen(false);
     setCurrentTvChannel(channel);
+    setLastTvId(channel.id);
+    setLastMediaType('tv');
+
+    try {
+      localStorage.setItem('radyo_last_tv', channel.id);
+      localStorage.setItem('radyo_last_media_type', 'tv');
+    } catch {
+      // ignore
+    }
 
     const recKey = `tv:${channel.id}`;
     setRecents((prev) => {
@@ -809,6 +998,107 @@ export default function App() {
     [filteredTvChannels, tvChannels, currentTvChannel, openTvChannel]
   );
 
+  const openYtVideo = useCallback(
+    (video: YouTubeVideo) => {
+      const audio = audioRef.current;
+      if (reconnectTimerRef.current) {
+        window.clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
+      if (audio && !audio.paused) {
+        reconnectingRef.current = false;
+        bufferingRef.current = false;
+        setIsReconnecting(false);
+        setIsBuffering(false);
+        audio.pause();
+      }
+      setCurrentTvChannel(null);
+      setFullPlayerOpen(false);
+      setCarModeOpen(false);
+      setCurrentYtVideo(video);
+      saveYtVideoMeta(video);
+      setLastYtId(video.id);
+      setLastMediaType('youtube');
+
+      try {
+        localStorage.setItem('radyo_last_yt', video.id);
+        localStorage.setItem('radyo_last_media_type', 'youtube');
+      } catch {
+        // ignore
+      }
+
+      const recKey = `yt:${video.id}`;
+      setRecents((prev) => {
+        const next = [recKey, ...prev.filter((id) => id !== recKey)].slice(0, 20);
+        writeJsonStorage('radyo_recents', next);
+        return next;
+      });
+    },
+    [saveYtVideoMeta]
+  );
+
+  const stepYtVideo = useCallback(
+    (dir: -1 | 1) => {
+      if (ytVideos.length === 0) return;
+      let idx = currentYtVideo ? ytVideos.findIndex((v) => v.id === currentYtVideo.id) : -1;
+      if (idx === -1) idx = dir > 0 ? -1 : 0;
+      const next = ytVideos[(idx + dir + ytVideos.length) % ytVideos.length];
+      if (next) openYtVideo(next);
+    },
+    [ytVideos, currentYtVideo, openYtVideo]
+  );
+
+  const submitYtSearch = useCallback(
+    (rawTerm: string) => {
+      const term = rawTerm.trim();
+      setYtSuggestOpen(false);
+      const directId = extractYouTubeVideoId(term);
+      if (directId) {
+        openYtVideo({
+          id: directId,
+          title: 'YouTube Videosu',
+          channel: 'YouTube',
+          thumbnail: `https://i.ytimg.com/vi/${directId}/hqdefault.jpg`,
+        });
+        return;
+      }
+      setYtSearchInput(term);
+      setYtSubmittedQuery(term);
+      if (term) {
+        setYtRecentSearches((prev) => {
+          const next = [term, ...prev.filter((s) => s.toLowerCase() !== term.toLowerCase())].slice(
+            0,
+            8
+          );
+          writeJsonStorage('radyo_yt_searches', next);
+          return next;
+        });
+      }
+    },
+    [openYtVideo]
+  );
+
+  const handleShareYt = useCallback(
+    async (video: YouTubeVideo) => {
+      const shareUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(video.id)}`;
+      try {
+        if (navigator.share) {
+          await navigator.share({
+            title: video.title,
+            text: `${video.title} · ${video.channel}`,
+            url: shareUrl,
+          });
+        } else {
+          await navigator.clipboard.writeText(shareUrl);
+          showToast('Video bağlantısı kopyalandı');
+        }
+      } catch {
+        // ignore user-cancelled share
+      }
+    },
+    [showToast]
+  );
+
   const togglePlay = useCallback(() => {
     const audio = audioRef.current;
     if (!audio || !currentStationRef.current) return;
@@ -823,6 +1113,12 @@ export default function App() {
       bufferingRef.current = true;
       setIsBuffering(true);
       setPlayerStatusLabel('Bağlanıyor…');
+      setLastMediaType('radio');
+      try {
+        localStorage.setItem('radyo_last_media_type', 'radio');
+      } catch {
+        // ignore
+      }
       audio.play().catch(() => {
         bufferingRef.current = false;
         setIsBuffering(false);
@@ -1161,6 +1457,10 @@ export default function App() {
       }
 
       if (e.key === 'Escape') {
+        if (currentYtVideo) {
+          setCurrentYtVideo(null);
+          return;
+        }
         if (currentTvChannel) {
           setCurrentTvChannel(null);
           return;
@@ -1170,7 +1470,7 @@ export default function App() {
         return;
       }
 
-      if (currentTvChannel) return;
+      if (currentTvChannel || currentYtVideo) return;
 
       if (e.code === 'Space') {
         if (!currentStationRef.current) return;
@@ -1221,6 +1521,7 @@ export default function App() {
     carModeOpen,
     fullPlayerOpen,
     currentTvChannel,
+    currentYtVideo,
   ]);
 
   // Sleep timer logic
@@ -1533,6 +1834,21 @@ export default function App() {
     !loading &&
     carPresetStations.length > 0;
 
+  const activeMiniPlayerMode: 'radio' | 'tv' | 'youtube' | null = useMemo(() => {
+    if (activeTab === 'all') return currentStation ? 'radio' : null;
+    if (activeTab === 'tv') return lastTvChannel ? 'tv' : null;
+    if (activeTab === 'youtube') return lastYtVideo ? 'youtube' : null;
+    if (isPlaying && currentStation) return 'radio';
+    if (lastMediaType === 'tv' && lastTvChannel) return 'tv';
+    if (lastMediaType === 'youtube' && lastYtVideo) return 'youtube';
+    if (currentStation) return 'radio';
+    if (lastTvChannel) return 'tv';
+    if (lastYtVideo) return 'youtube';
+    return null;
+  }, [activeTab, currentStation, lastTvChannel, lastYtVideo, isPlaying, lastMediaType]);
+
+  const hasMiniPlayer = activeMiniPlayerMode !== null;
+
   return (
     <div className="min-h-screen bg-[#f4f3ef] dark:bg-[#080a0f] text-stone-900 dark:text-stone-100 transition-colors relative">
       {/* Subtle top studio ambient tint */}
@@ -1570,6 +1886,7 @@ export default function App() {
                 [
                   { id: 'all', label: 'Radyolar', icon: Radio },
                   { id: 'tv', label: 'Canlı TV', icon: Tv, badge: tvChannels.length },
+                  { id: 'youtube', label: 'YouTube', icon: Youtube },
                   { id: 'favorites', label: 'Favoriler', icon: Heart, badge: favorites.length },
                   { id: 'recent', label: 'Son dinlenenler', icon: Clock },
                   { id: 'settings', label: 'Ayarlar', icon: Settings },
@@ -1687,7 +2004,7 @@ export default function App() {
         {/* Main Workspace */}
         <main
           className={`flex-1 min-w-0 px-4 sm:px-6 lg:px-8 pt-[max(1.15rem,env(safe-area-inset-top))] ${
-            currentStation
+            hasMiniPlayer
               ? 'pb-[calc(8.5rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:pb-28'
               : 'pb-[calc(4.5rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:pb-10'
           }`}
@@ -1914,6 +2231,247 @@ export default function App() {
                 </div>
               )}
             </div>
+          ) : activeTab === 'youtube' ? (
+            <div className="max-w-6xl mx-auto space-y-4">
+              {/* YouTube Search Bar with Live Autocomplete */}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  submitYtSearch(ytSearchInput);
+                }}
+                className="relative flex items-center gap-2"
+              >
+                <div className="relative flex-1">
+                  <Youtube className="w-4 h-4 text-red-600 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="search"
+                    value={ytSearchInput}
+                    onFocus={() => setYtSuggestOpen(true)}
+                    onBlur={() => {
+                      window.setTimeout(() => setYtSuggestOpen(false), 160);
+                    }}
+                    onChange={(e) => {
+                      setYtSearchInput(e.target.value);
+                      setYtSuggestOpen(true);
+                    }}
+                    placeholder="YouTube'da ara veya video linki yapıştır…"
+                    aria-label="YouTube video ara"
+                    className="w-full min-h-[46px] pl-10 pr-10 rounded-2xl border border-stone-200/90 dark:border-white/[0.09] bg-white dark:bg-[#10131b] text-sm shadow-xs outline-none focus:border-red-500 transition"
+                  />
+                  {(ytSearchInput || ytSubmittedQuery) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setYtSearchInput('');
+                        setYtSubmittedQuery('');
+                        setYtSuggestions([]);
+                      }}
+                      aria-label="Aramayı temizle"
+                      className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-full text-stone-400 hover:text-stone-700 dark:hover:text-white absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+
+                  {/* Autocomplete / Recent Search Dropdown */}
+                  {ytSuggestOpen &&
+                    ((ytSearchInput.trim().length >= 2 && ytSuggestions.length > 0) ||
+                      (!ytSearchInput.trim() && ytRecentSearches.length > 0)) && (
+                      <div className="absolute left-0 right-0 top-[calc(100%+6px)] z-30 rounded-2xl border border-stone-200/90 dark:border-white/[0.10] bg-white dark:bg-[#10131b] shadow-xl py-1.5 overflow-hidden">
+                        {(ytSearchInput.trim().length >= 2 ? ytSuggestions : ytRecentSearches).map(
+                          (item) => (
+                            <button
+                              key={item}
+                              type="button"
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                submitYtSearch(item);
+                              }}
+                              className="w-full flex items-center gap-3 px-3.5 py-2.5 text-left text-sm hover:bg-stone-100 dark:hover:bg-white/[0.06] cursor-pointer transition"
+                            >
+                              {ytSearchInput.trim().length >= 2 ? (
+                                <Search className="w-4 h-4 text-stone-400 shrink-0" />
+                              ) : (
+                                <Clock className="w-4 h-4 text-stone-400 shrink-0" />
+                              )}
+                              <span className="truncate flex-1">{item}</span>
+                            </button>
+                          )
+                        )}
+                      </div>
+                    )}
+                </div>
+
+                <button
+                  type="submit"
+                  aria-label="YouTube'da ara"
+                  className="min-w-[46px] min-h-[46px] px-4 rounded-2xl bg-red-600 hover:bg-red-500 text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-sm shadow-red-600/25 cursor-pointer shrink-0 transition"
+                >
+                  <Search className="w-4 h-4" />
+                  <span className="hidden sm:inline">Ara</span>
+                </button>
+              </form>
+
+              {/* YouTube Category Chips */}
+              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                {YOUTUBE_CATEGORIES.map((cat) => {
+                  const active = !ytSubmittedQuery && activeYtCategory === cat.id;
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => {
+                        setYtSubmittedQuery('');
+                        setYtSearchInput('');
+                        setActiveYtCategory(cat.id);
+                      }}
+                      className={`shrink-0 min-h-[38px] px-4 rounded-xl text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                        active
+                          ? 'bg-red-600 text-white shadow-sm shadow-red-600/25'
+                          : 'bg-white dark:bg-[#10131b] border border-stone-200/90 dark:border-white/[0.08] text-stone-600 dark:text-stone-300 hover:border-stone-300 dark:hover:border-white/20'
+                      }`}
+                    >
+                      {cat.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* YouTube Video Grid / Loading / Error / Empty */}
+              {ytLoading ? (
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 pt-1">
+                  {Array.from({ length: 9 }).map((_, idx) => (
+                    <div key={idx} className="space-y-2.5">
+                      <div className="aspect-video rounded-2xl bg-stone-200/75 dark:bg-white/[0.05] animate-pulse" />
+                      <div className="flex gap-2.5">
+                        <div className="w-9 h-9 rounded-full bg-stone-200/75 dark:bg-white/[0.05] animate-pulse shrink-0" />
+                        <div className="flex-1 space-y-1.5">
+                          <div className="h-4 rounded bg-stone-200/75 dark:bg-white/[0.05] animate-pulse w-5/6" />
+                          <div className="h-3 rounded bg-stone-200/75 dark:bg-white/[0.05] animate-pulse w-1/2" />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : ytError ? (
+                <div className="rounded-2xl border border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#10131b] p-8 text-center">
+                  <p className="font-semibold text-stone-800 dark:text-stone-200">{ytError}</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setYtLoadedOnce(false);
+                    }}
+                    className="mt-4 min-h-[44px] px-5 rounded-xl bg-red-600 text-white text-sm font-semibold cursor-pointer"
+                  >
+                    Tekrar dene
+                  </button>
+                </div>
+              ) : ytVideos.length === 0 ? (
+                <div className="rounded-2xl border border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#10131b] p-10 text-center space-y-2">
+                  <h2 className="text-base font-bold">Video bulunamadı</h2>
+                  <p className="text-sm text-stone-500 dark:text-stone-400 max-w-md mx-auto">
+                    Farklı bir arama kelimesi dene veya kategori seç.
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                  {ytVideos.map((video) => {
+                    const isActive = currentYtVideo?.id === video.id;
+                    const isFav = favoritesSet.has(`yt:${video.id}`);
+                    const metaLine = [video.channel, video.views, video.published]
+                      .filter(Boolean)
+                      .join(' · ');
+
+                    return (
+                      <div
+                        key={video.id}
+                        className={`group rounded-2xl overflow-hidden border transition-colors flex flex-col ${
+                          isActive
+                            ? 'bg-rose-50/90 dark:bg-rose-500/[0.11] border-red-500/50 shadow-xs'
+                            : 'bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08] hover:border-stone-300 dark:hover:border-white/20 shadow-xs'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => openYtVideo(video)}
+                          className="relative w-full aspect-video bg-stone-900 overflow-hidden cursor-pointer block"
+                        >
+                          <img
+                            src={video.thumbnail}
+                            alt={video.title}
+                            referrerPolicy="no-referrer"
+                            loading="lazy"
+                            className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-200"
+                          />
+                          {video.isLive ? (
+                            <span className="absolute bottom-2 right-2 bg-red-600 text-white text-[11px] font-bold px-2 py-0.5 rounded-md shadow-xs">
+                              CANLI
+                            </span>
+                          ) : (
+                            video.duration && (
+                              <span className="absolute bottom-2 right-2 bg-black/80 text-white text-[11px] font-semibold px-1.5 py-0.5 rounded-md tabular-nums">
+                                {video.duration}
+                              </span>
+                            )
+                          )}
+                        </button>
+
+                        <div className="p-3 flex items-start gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() => openYtVideo(video)}
+                            className="flex items-start gap-2.5 flex-1 min-w-0 text-left cursor-pointer"
+                          >
+                            <div
+                              className="w-9 h-9 rounded-full overflow-hidden shrink-0 flex items-center justify-center text-[11px] font-bold text-white mt-0.5"
+                              style={{ backgroundColor: getStationColor(video.channel) }}
+                            >
+                              {video.channelAvatar ? (
+                                <img
+                                  src={video.channelAvatar}
+                                  alt={video.channel}
+                                  referrerPolicy="no-referrer"
+                                  loading="lazy"
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : (
+                                <span>{getStationMonogram(video.channel)}</span>
+                              )}
+                            </div>
+
+                            <div className="flex-1 min-w-0">
+                              <h3 className="text-[14px] font-bold tracking-tight leading-snug line-clamp-2">
+                                {video.title}
+                              </h3>
+                              <div className="text-xs text-stone-500 dark:text-stone-400 mt-1 line-clamp-1 tabular-nums">
+                                {metaLine}
+                              </div>
+                            </div>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => toggleYtFavorite(video)}
+                            aria-label={
+                              isFav
+                                ? `${video.title} favorilerden çıkar`
+                                : `${video.title} favorilere ekle`
+                            }
+                            className={`min-w-[44px] min-h-[44px] -mr-1.5 -mt-1 flex items-center justify-center rounded-xl transition cursor-pointer shrink-0 ${
+                              isFav
+                                ? 'text-rose-600 dark:text-rose-400'
+                                : 'text-stone-400 hover:text-stone-700 dark:hover:text-stone-200'
+                            }`}
+                          >
+                            <Heart className={`w-5 h-5 ${isFav ? 'fill-current' : ''}`} />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           ) : (
             <div className="max-w-6xl mx-auto space-y-4">
               {/* Search & Filter Toolbar */}
@@ -1926,7 +2484,7 @@ export default function App() {
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder={
                       activeTab === 'favorites' || activeTab === 'recent'
-                        ? 'Radyo veya TV kanalı ara…'
+                        ? 'Radyo, TV veya YouTube ara…'
                         : 'İstasyon, şehir veya tür ara…'
                     }
                     aria-label="İstasyon ara"
@@ -2104,6 +2662,95 @@ export default function App() {
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
                     {mixedCollectionItems.map((entry) => {
+                      if (entry.kind === 'youtube') {
+                        const video = entry.video;
+                        const isActive = currentYtVideo?.id === video.id;
+                        const isFav = favoritesSet.has(entry.key);
+                        const metaLine = ['YouTube', video.channel, video.duration || (video.isLive ? 'Canlı' : '')]
+                          .filter(Boolean)
+                          .join(' · ');
+
+                        return (
+                          <div
+                            key={entry.key}
+                            className={`group flex items-center gap-2.5 rounded-2xl p-3 border transition-colors ${
+                              isActive
+                                ? 'bg-rose-50/90 dark:bg-rose-500/[0.11] border-red-500/50 shadow-xs'
+                                : 'bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08] hover:border-stone-300 dark:hover:border-white/20 shadow-xs'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => openYtVideo(video)}
+                              className="flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer min-h-[52px]"
+                            >
+                              <div className="w-20 h-12 rounded-xl overflow-hidden bg-stone-900 ring-1 ring-black/5 dark:ring-white/10 shrink-0">
+                                <img
+                                  src={video.thumbnail}
+                                  alt={video.title}
+                                  referrerPolicy="no-referrer"
+                                  className="w-full h-full object-cover"
+                                />
+                              </div>
+
+                              <div className="flex-1 min-w-0">
+                                <div className="text-[14px] font-bold tracking-tight line-clamp-1">
+                                  {video.title}
+                                </div>
+                                <div className="text-xs text-stone-500 dark:text-stone-400 mt-0.5 truncate tabular-nums">
+                                  {metaLine}
+                                </div>
+                              </div>
+
+                              <div
+                                aria-hidden="true"
+                                className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 text-red-600 dark:text-red-400 bg-red-600/[0.09] dark:bg-red-500/[0.15]"
+                              >
+                                <Youtube className="w-3.5 h-3.5" />
+                              </div>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => toggleYtFavorite(video)}
+                              aria-label={
+                                isFav
+                                  ? `${video.title} favorilerden çıkar`
+                                  : `${video.title} favorilere ekle`
+                              }
+                              className={`min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl transition cursor-pointer shrink-0 ${
+                                isFav
+                                  ? 'text-rose-600 dark:text-rose-400'
+                                  : 'text-stone-400 hover:text-stone-700 dark:hover:text-stone-200'
+                              }`}
+                            >
+                              <Heart className={`w-5 h-5 ${isFav ? 'fill-current' : ''}`} />
+                            </button>
+
+                            {activeTab === 'favorites' && (
+                              <div className="flex flex-col gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => moveFavorite(entry.key, -1)}
+                                  aria-label={`${video.title} yukarı taşı`}
+                                  className="w-8 h-6 rounded-md bg-stone-100 dark:bg-white/10 hover:bg-stone-200 dark:hover:bg-white/20 flex items-center justify-center cursor-pointer"
+                                >
+                                  <ArrowUp className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => moveFavorite(entry.key, 1)}
+                                  aria-label={`${video.title} aşağı taşı`}
+                                  className="w-8 h-6 rounded-md bg-stone-100 dark:bg-white/10 hover:bg-stone-200 dark:hover:bg-white/20 flex items-center justify-center cursor-pointer"
+                                >
+                                  <ArrowDown className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      }
+
                       if (entry.kind === 'tv') {
                         const channel = entry.channel;
                         const isActive = currentTvChannel?.id === channel.id;
@@ -2418,8 +3065,8 @@ export default function App() {
         </main>
       </div>
 
-      {/* Floating / Docked Liquid Glass Mini-Player Deck */}
-      {currentStation && (
+      {/* Floating / Docked Context-Aware Liquid Glass Mini-Player Deck */}
+      {activeMiniPlayerMode === 'radio' && currentStation && (
         <div
           className="fixed z-30 left-3 right-3 lg:left-68 lg:right-6 bottom-[calc(4rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-4 rounded-2xl bg-white/75 dark:bg-[#10141e]/80 backdrop-blur-2xl text-stone-900 dark:text-white px-3 py-2 shadow-[0_16px_40px_rgba(0,0,0,0.22)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.8)] border border-white/40 dark:border-white/15 flex items-center gap-2.5 transition-all"
           style={{
@@ -2539,10 +3186,127 @@ export default function App() {
         </div>
       )}
 
+      {activeMiniPlayerMode === 'tv' && lastTvChannel && (
+        <div
+          className="fixed z-30 left-3 right-3 lg:left-68 lg:right-6 bottom-[calc(4rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-4 rounded-2xl bg-white/75 dark:bg-[#10141e]/80 backdrop-blur-2xl text-stone-900 dark:text-white px-3 py-2 shadow-[0_16px_40px_rgba(0,0,0,0.22)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.8)] border border-white/40 dark:border-white/15 flex items-center gap-2.5 transition-all"
+          style={{
+            WebkitBackdropFilter: 'blur(24px)',
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => openTvChannel(lastTvChannel)}
+            className="flex items-center gap-2.5 flex-1 min-w-0 text-left cursor-pointer"
+          >
+            <div className="w-11 h-11 rounded-2xl overflow-hidden ring-1 ring-black/10 dark:ring-white/20 shrink-0 shadow-sm">
+              <TvLogo channel={lastTvChannel} eager className="p-0.5" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-stone-500 dark:text-stone-400 truncate tabular-nums">
+                <Tv className="w-3 h-3 text-rose-500 shrink-0" />
+                <span className="truncate">
+                  Son izlenen TV · {lastTvChannel.categoryLabel}
+                </span>
+              </div>
+              <div className="text-[14px] font-bold tracking-tight truncate">
+                {lastTvChannel.name}
+              </div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => toggleTvFavorite(lastTvChannel)}
+            aria-label="Favorilere ekle"
+            className={`min-w-[42px] min-h-[42px] rounded-full bg-stone-200/50 dark:bg-white/10 hover:bg-stone-200/80 dark:hover:bg-white/20 flex items-center justify-center transition cursor-pointer shrink-0 ${
+              favoritesSet.has(`tv:${lastTvChannel.id}`)
+                ? 'text-rose-600 dark:text-rose-400'
+                : 'text-stone-600 dark:text-stone-300'
+            }`}
+          >
+            <Heart
+              className={`w-5 h-5 ${
+                favoritesSet.has(`tv:${lastTvChannel.id}`) ? 'fill-current' : ''
+              }`}
+            />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openTvChannel(lastTvChannel)}
+            aria-label={`${lastTvChannel.name} oynat`}
+            className="min-w-[48px] min-h-[48px] rounded-full bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center shadow-lg shadow-rose-600/35 active:scale-95 transition cursor-pointer shrink-0"
+          >
+            <Play className="w-5 h-5 fill-current ml-0.5" />
+          </button>
+        </div>
+      )}
+
+      {activeMiniPlayerMode === 'youtube' && lastYtVideo && (
+        <div
+          className="fixed z-30 left-3 right-3 lg:left-68 lg:right-6 bottom-[calc(4rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-4 rounded-2xl bg-white/75 dark:bg-[#10141e]/80 backdrop-blur-2xl text-stone-900 dark:text-white px-3 py-2 shadow-[0_16px_40px_rgba(0,0,0,0.22)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.8)] border border-white/40 dark:border-white/15 flex items-center gap-2.5 transition-all"
+          style={{
+            WebkitBackdropFilter: 'blur(24px)',
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => openYtVideo(lastYtVideo)}
+            className="flex items-center gap-2.5 flex-1 min-w-0 text-left cursor-pointer"
+          >
+            <div className="w-16 h-11 rounded-xl overflow-hidden bg-stone-900 ring-1 ring-black/10 dark:ring-white/20 shrink-0 shadow-sm">
+              <img
+                src={lastYtVideo.thumbnail}
+                alt={lastYtVideo.title}
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover"
+              />
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-stone-500 dark:text-stone-400 truncate tabular-nums">
+                <Youtube className="w-3.5 h-3.5 text-red-600 shrink-0" />
+                <span className="truncate">
+                  Son izlenen YouTube · {lastYtVideo.channel}
+                </span>
+              </div>
+              <div className="text-[14px] font-bold tracking-tight truncate">
+                {lastYtVideo.title}
+              </div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => toggleYtFavorite(lastYtVideo)}
+            aria-label="Favorilere ekle"
+            className={`min-w-[42px] min-h-[42px] rounded-full bg-stone-200/50 dark:bg-white/10 hover:bg-stone-200/80 dark:hover:bg-white/20 flex items-center justify-center transition cursor-pointer shrink-0 ${
+              favoritesSet.has(`yt:${lastYtVideo.id}`)
+                ? 'text-rose-600 dark:text-rose-400'
+                : 'text-stone-600 dark:text-stone-300'
+            }`}
+          >
+            <Heart
+              className={`w-5 h-5 ${
+                favoritesSet.has(`yt:${lastYtVideo.id}`) ? 'fill-current' : ''
+              }`}
+            />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openYtVideo(lastYtVideo)}
+            aria-label={`${lastYtVideo.title} oynat`}
+            className="min-w-[48px] min-h-[48px] rounded-full bg-red-600 hover:bg-red-500 text-white flex items-center justify-center shadow-lg shadow-red-600/35 active:scale-95 transition cursor-pointer shrink-0"
+          >
+            <Play className="w-5 h-5 fill-current ml-0.5" />
+          </button>
+        </div>
+      )}
+
       {/* Mobile Liquid Glass Bottom Navigation */}
       <nav
         aria-label="Alt menü"
-        className="lg:hidden fixed bottom-[max(0.5rem,env(safe-area-inset-bottom))] left-3 right-3 max-w-md mx-auto z-20 h-14 rounded-2xl flex items-center justify-between p-1 bg-white/80 dark:bg-[#0c0f16]/85 backdrop-blur-2xl shadow-[0_10px_30px_rgba(0,0,0,0.18)] dark:shadow-[0_12px_40px_rgba(0,0,0,0.75)] border border-white/40 dark:border-white/12"
+        className="lg:hidden fixed bottom-[max(0.5rem,env(safe-area-inset-bottom))] left-2 right-2 max-w-lg mx-auto z-20 h-14 rounded-2xl flex items-center justify-between p-1 bg-white/80 dark:bg-[#0c0f16]/85 backdrop-blur-2xl shadow-[0_10px_30px_rgba(0,0,0,0.18)] dark:shadow-[0_12px_40px_rgba(0,0,0,0.75)] border border-white/40 dark:border-white/12"
         style={{
           WebkitBackdropFilter: 'blur(24px)',
         }}
@@ -2551,6 +3315,7 @@ export default function App() {
           [
             { id: 'all', label: 'Radyolar', icon: Radio },
             { id: 'tv', label: 'Canlı TV', icon: Tv },
+            { id: 'youtube', label: 'YouTube', icon: Youtube },
             { id: 'favorites', label: 'Favoriler', icon: Heart, badge: favorites.length },
             { id: 'recent', label: 'Son', icon: Clock },
             { id: 'settings', label: 'Ayarlar', icon: Settings },
@@ -2568,19 +3333,21 @@ export default function App() {
               }}
               className={`relative flex-1 min-w-0 h-full rounded-xl flex flex-col items-center justify-center gap-0.5 px-0.5 transition-all cursor-pointer active:scale-95 ${
                 active
-                  ? 'text-rose-600 dark:text-rose-400 bg-rose-500/[0.10] dark:bg-rose-500/[0.18] font-bold'
+                  ? tab.id === 'youtube'
+                    ? 'text-red-600 dark:text-red-400 bg-red-500/[0.10] dark:bg-red-500/[0.18] font-bold'
+                    : 'text-rose-600 dark:text-rose-400 bg-rose-500/[0.10] dark:bg-rose-500/[0.18] font-bold'
                   : 'text-stone-500 dark:text-stone-400 hover:text-stone-800 dark:hover:text-stone-200 font-medium'
               }`}
             >
               <div className="relative flex items-center justify-center">
-                <Icon className={`w-5 h-5 transition-transform ${active && tab.id === 'favorites' ? 'fill-current' : ''}`} />
+                <Icon className={`w-[18px] h-[18px] transition-transform ${active && tab.id === 'favorites' ? 'fill-current' : ''}`} />
                 {tab.badge !== undefined && tab.badge > 0 && (
-                  <span className="absolute -top-1 -right-2.5 min-w-[15px] h-[15px] px-0.5 rounded-full bg-rose-600 text-white text-[9.5px] leading-[15px] text-center font-bold font-mono-num shadow-xs pointer-events-none">
+                  <span className="absolute -top-1 -right-2.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-rose-600 text-white text-[9px] leading-[14px] text-center font-bold font-mono-num shadow-xs pointer-events-none">
                     {tab.badge}
                   </span>
                 )}
               </div>
-              <span className="text-[10.5px] leading-none tracking-tight truncate max-w-full">
+              <span className="text-[10px] leading-none tracking-tight truncate max-w-full">
                 {tab.label}
               </span>
             </button>
@@ -2598,6 +3365,18 @@ export default function App() {
         onPrev={() => stepTvChannel(-1)}
         onNext={() => stepTvChannel(1)}
         onToggleFavorite={() => toggleTvFavorite(currentTvChannel)}
+      />
+
+      {/* YouTube Overlay Player */}
+      <YouTubePlayer
+        video={currentYtVideo}
+        isFavorite={currentYtVideo ? favoritesSet.has(`yt:${currentYtVideo.id}`) : false}
+        onClose={() => setCurrentYtVideo(null)}
+        onSelectVideo={openYtVideo}
+        onPrev={() => stepYtVideo(-1)}
+        onNext={() => stepYtVideo(1)}
+        onToggleFavorite={() => toggleYtFavorite(currentYtVideo)}
+        onShare={handleShareYt}
       />
 
       {/* Full Screen Player */}
@@ -2731,7 +3510,11 @@ export default function App() {
       {toastMessage && (
         <div
           role="status"
-          className="fixed left-1/2 -translate-x-1/2 bottom-[calc(8.2rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-24 z-[60] max-w-[90vw] truncate rounded-full bg-slate-900 dark:bg-white text-white dark:text-slate-900 px-5 py-2.5 text-sm font-semibold shadow-xl"
+          className={`fixed left-1/2 -translate-x-1/2 ${
+            hasMiniPlayer
+              ? 'bottom-[calc(8.2rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-24'
+              : 'bottom-[calc(4.6rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-8'
+          } z-[60] max-w-[90vw] truncate rounded-full bg-slate-900 dark:bg-white text-white dark:text-slate-900 px-5 py-2.5 text-sm font-semibold shadow-xl`}
         >
           {toastMessage}
         </div>

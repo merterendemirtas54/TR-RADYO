@@ -603,3 +603,40 @@ export function parseTvM3uFallback(m3uText: string): RawTvChannel[] {
   return list;
 }
 
+export const YOUTUBE_CATEGORIES = [
+  { id: 'all', label: 'Tümü' },
+  { id: 'muzik', label: 'Müzik' },
+  { id: 'canli', label: 'Canlı' },
+  { id: 'haber', label: 'Haber' },
+  { id: 'spor', label: 'Spor' },
+  { id: 'eglence', label: 'Eğlence' },
+  { id: 'oyun', label: 'Oyun' },
+  { id: 'podcast', label: 'Podcast' },
+  { id: 'belgesel', label: 'Belgesel' },
+  { id: 'teknoloji', label: 'Teknoloji' },
+] as const;
+
+export function extractYouTubeVideoId(input: string): string | null {
+  const trimmed = String(input || '').trim();
+  if (!trimmed) return null;
+  if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) return trimmed;
+  try {
+    const u = new URL(trimmed.startsWith('http') ? trimmed : `https://${trimmed}`);
+    const host = u.hostname.toLowerCase().replace(/^www\.|^m\./, '');
+    if (host === 'youtu.be') {
+      const candidate = u.pathname.split('/').filter(Boolean)[0] || '';
+      return /^[a-zA-Z0-9_-]{11}$/.test(candidate) ? candidate : null;
+    }
+    if (host === 'youtube.com' || host === 'youtube-nocookie.com') {
+      const v = u.searchParams.get('v') || '';
+      if (/^[a-zA-Z0-9_-]{11}$/.test(v)) return v;
+      const parts = u.pathname.split('/').filter(Boolean);
+      if ((parts[0] === 'shorts' || parts[0] === 'embed' || parts[0] === 'live') && parts[1]) {
+        return /^[a-zA-Z0-9_-]{11}$/.test(parts[1]) ? parts[1] : null;
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
