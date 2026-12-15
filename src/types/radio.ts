@@ -17,9 +17,34 @@ export interface RadioStation {
   _song?: string;
 }
 
-export type TabId = 'all' | 'favorites' | 'recent' | 'settings';
+export type TabId = 'all' | 'tv' | 'favorites' | 'recent' | 'settings';
 export type SortMode = 'az' | 'pop' | 'q';
 export type ThemeMode = 'auto' | 'light' | 'dark';
+
+export interface RawTvChannel {
+  id: string;
+  name: string;
+  url: string;
+  logo: string;
+  group: string;
+  quality: string;
+  geoBlocked?: boolean;
+  not247?: boolean;
+  alts?: string[];
+}
+
+export interface TvChannel {
+  id: string;
+  name: string;
+  url: string;
+  logo: string;
+  category: string;
+  categoryLabel: string;
+  quality: string;
+  geoBlocked?: boolean;
+  not247?: boolean;
+  alts?: string[];
+}
 
 export interface AlarmConfig {
   time: string;

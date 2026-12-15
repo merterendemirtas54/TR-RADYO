@@ -16,6 +16,7 @@ import {
   Search,
   Settings,
   Shuffle,
+  Tv,
   Volume2,
   VolumeX,
   X,
@@ -35,23 +36,30 @@ import {
 } from './components/Sheets';
 import { SettingsView } from './components/SettingsView';
 import { StationLogo } from './components/StationLogo';
+import { TvLogo } from './components/TvLogo';
+import { TvPlayer } from './components/TvPlayer';
 import { useCloudSync, type SyncablePreferences } from './hooks/useCloudSync';
 import type {
   AlarmConfig,
   CustomStationRecord,
   ListeningStats,
   RadioStation,
+  RawTvChannel,
   SongHistoryEntry,
   SortMode,
   TabId,
   ThemeMode,
+  TvChannel,
 } from './types/radio';
 import {
   GENRES,
   getLogoSources,
   getPlayableUrl,
   normalizeStations,
+  normalizeTvChannels,
+  parseTvM3uFallback,
   PROVINCES,
+  TV_CATEGORIES,
 } from './utils/turkish';
 
 const FALLBACK_HOSTS = ['de1', 'de2', 'nl1', 'at1', 'fi1'];
@@ -139,6 +147,25 @@ export default function App() {
   const [songHistory, setSongHistory] = useState<SongHistoryEntry[]>(() =>
     readJsonStorage<SongHistoryEntry[]>('radyo_song_history', [])
   );
+
+  // TV channels state (hydrated from cache if available)
+  const [rawTvChannels, setRawTvChannels] = useState<Partial<RawTvChannel>[]>(() => {
+    const cached = readJsonStorage<{ t: number; d: Partial<RawTvChannel>[] } | null>(
+      'radyo_tv_cache',
+      null
+    );
+    return cached && Array.isArray(cached.d) && cached.d.length > 0 ? cached.d : [];
+  });
+  const [tvLoading, setTvLoading] = useState<boolean>(() => {
+    const cached = readJsonStorage<{ t: number; d: Partial<RawTvChannel>[] } | null>(
+      'radyo_tv_cache',
+      null
+    );
+    return !cached || !Array.isArray(cached.d) || cached.d.length === 0;
+  });
+  const [tvLoadError, setTvLoadError] = useState<string | null>(null);
+  const [activeTvCategory, setActiveTvCategory] = useState<string>('all');
+  const [currentTvChannel, setCurrentTvChannel] = useState<TvChannel | null>(null);
 
   // Navigation & filters
   const [activeTab, setActiveTab] = useState<TabId>('all');
@@ -257,10 +284,15 @@ export default function App() {
     }
   }, [themeMode]);
 
-  // Normalized station list
+  // Normalized station & TV lists
   const stations = useMemo(
     () => normalizeStations(rawStations, customStations),
     [rawStations, customStations]
+  );
+
+  const tvChannels = useMemo(
+    () => normalizeTvChannels(rawTvChannels),
+    [rawTvChannels]
   );
 
   const currentStation = useMemo(
@@ -355,6 +387,73 @@ export default function App() {
     }
 
     loadStations();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Fetch Turkish live TV channels on mount
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadTvChannels() {
+      setTvLoading(true);
+      setTvLoadError(null);
+
+      try {
+        const res = await fetch('/api/tv');
+        if (res.ok) {
+          const json = (await res.json()) as { channels?: Partial<RawTvChannel>[] };
+          if (Array.isArray(json.channels) && json.channels.length > 0) {
+            if (!cancelled) {
+              setRawTvChannels(json.channels);
+              setTvLoading(false);
+              writeJsonStorage('radyo_tv_cache', { t: Date.now(), d: json.channels });
+            }
+            return;
+          }
+        }
+      } catch {
+        // fallback to direct M3U
+      }
+
+      try {
+        const res = await fetch('https://iptv-org.github.io/iptv/countries/tr.m3u');
+        if (res.ok) {
+          const text = await res.text();
+          const parsed = parseTvM3uFallback(text);
+          if (parsed.length > 0) {
+            if (!cancelled) {
+              setRawTvChannels(parsed);
+              setTvLoading(false);
+              writeJsonStorage('radyo_tv_cache', { t: Date.now(), d: parsed });
+            }
+            return;
+          }
+        }
+      } catch {
+        // fallback to offline cache
+      }
+
+      const cached = readJsonStorage<{ t: number; d: Partial<RawTvChannel>[] } | null>(
+        'radyo_tv_cache',
+        null
+      );
+      if (cached && Array.isArray(cached.d) && cached.d.length > 0) {
+        if (!cancelled) {
+          setRawTvChannels(cached.d);
+          setTvLoading(false);
+        }
+        return;
+      }
+
+      if (!cancelled) {
+        setTvLoadError('TV kanalları yüklenemedi. İnternet bağlantını kontrol et.');
+        setTvLoading(false);
+      }
+    }
+
+    loadTvChannels();
     return () => {
       cancelled = true;
     };
@@ -460,7 +559,79 @@ export default function App() {
     return groups;
   }, [filteredStations, activeTab, sortMode, searchQuery, selectedCity]);
 
-  // Persist favorites
+  // Available TV categories with channel counts
+  const availableTvCategories = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const ch of tvChannels) {
+      counts[ch.category] = (counts[ch.category] || 0) + 1;
+    }
+    return TV_CATEGORIES.filter((c) => c.id === 'all' || (counts[c.id] || 0) > 0).map((c) => ({
+      ...c,
+      count: c.id === 'all' ? tvChannels.length : counts[c.id] || 0,
+    }));
+  }, [tvChannels]);
+
+  // Filtered TV channels
+  const filteredTvChannels = useMemo(() => {
+    const q = searchQuery.trim().toLocaleLowerCase('tr-TR');
+    let items = tvChannels;
+    if (activeTvCategory !== 'all') {
+      items = items.filter((c) => c.category === activeTvCategory);
+    }
+    if (q) {
+      items = items.filter(
+        (c) =>
+          c.name.toLocaleLowerCase('tr-TR').includes(q) ||
+          c.categoryLabel.toLocaleLowerCase('tr-TR').includes(q)
+      );
+    }
+    return items;
+  }, [tvChannels, activeTvCategory, searchQuery]);
+
+  // Mixed Radio + TV list for Favorites and Recent tabs
+  const mixedCollectionItems = useMemo(() => {
+    if (activeTab !== 'favorites' && activeTab !== 'recent') return [];
+    const q = searchQuery.trim().toLocaleLowerCase('tr-TR');
+    const stationMap = new Map(stations.map((s) => [s.stationuuid, s]));
+    const tvMap = new Map(tvChannels.map((c) => [`tv:${c.id}`, c]));
+    const ids = activeTab === 'favorites' ? favorites : recents;
+
+    const result: Array<
+      { kind: 'radio'; key: string; station: RadioStation } | { kind: 'tv'; key: string; channel: TvChannel }
+    > = [];
+
+    for (const id of ids) {
+      if (id.startsWith('tv:')) {
+        if (selectedCity) continue;
+        const ch = tvMap.get(id);
+        if (!ch) continue;
+        if (
+          q &&
+          !ch.name.toLocaleLowerCase('tr-TR').includes(q) &&
+          !ch.categoryLabel.toLocaleLowerCase('tr-TR').includes(q)
+        ) {
+          continue;
+        }
+        result.push({ kind: 'tv', key: id, channel: ch });
+      } else {
+        const st = stationMap.get(id);
+        if (!st) continue;
+        if (selectedCity && st.state.trim() !== selectedCity) continue;
+        if (
+          q &&
+          !st.name.toLocaleLowerCase('tr-TR').includes(q) &&
+          !st.state.toLocaleLowerCase('tr-TR').includes(q) &&
+          !st.tags.toLocaleLowerCase('tr-TR').includes(q)
+        ) {
+          continue;
+        }
+        result.push({ kind: 'radio', key: id, station: st });
+      }
+    }
+    return result;
+  }, [activeTab, stations, tvChannels, favorites, recents, selectedCity, searchQuery]);
+
+  // Persist favorites (both radio & tv)
   const toggleFavorite = useCallback(
     (station: RadioStation | null) => {
       if (!station) return;
@@ -469,6 +640,21 @@ export default function App() {
         const next = exists
           ? prev.filter((id) => id !== station.stationuuid)
           : [...prev, station.stationuuid];
+        writeJsonStorage('radyoFavoriler', next);
+        showToast(exists ? 'Favorilerden çıkarıldı' : 'Favorilere eklendi');
+        return next;
+      });
+    },
+    [showToast]
+  );
+
+  const toggleTvFavorite = useCallback(
+    (channel: TvChannel | null) => {
+      if (!channel) return;
+      const favKey = `tv:${channel.id}`;
+      setFavorites((prev) => {
+        const exists = prev.includes(favKey);
+        const next = exists ? prev.filter((id) => id !== favKey) : [...prev, favKey];
         writeJsonStorage('radyoFavoriler', next);
         showToast(exists ? 'Favorilerden çıkarıldı' : 'Favorilere eklendi');
         return next;
@@ -528,6 +714,9 @@ export default function App() {
       const audio = audioRef.current;
       if (!audio) return;
 
+      // Ensure TV playback closes cleanly when starting radio
+      setCurrentTvChannel(null);
+
       if (reconnectTimerRef.current) {
         window.clearTimeout(reconnectTimerRef.current);
         reconnectTimerRef.current = null;
@@ -582,6 +771,43 @@ export default function App() {
       updateMediaSession(station, nowPlayingSongs[station.stationuuid]);
     },
     [nowPlayingSongs, showToast, updateMediaSession]
+  );
+
+  const openTvChannel = useCallback((channel: TvChannel) => {
+    const audio = audioRef.current;
+    if (reconnectTimerRef.current) {
+      window.clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+    if (audio && !audio.paused) {
+      reconnectingRef.current = false;
+      bufferingRef.current = false;
+      setIsReconnecting(false);
+      setIsBuffering(false);
+      audio.pause();
+    }
+    setFullPlayerOpen(false);
+    setCarModeOpen(false);
+    setCurrentTvChannel(channel);
+
+    const recKey = `tv:${channel.id}`;
+    setRecents((prev) => {
+      const next = [recKey, ...prev.filter((id) => id !== recKey)].slice(0, 20);
+      writeJsonStorage('radyo_recents', next);
+      return next;
+    });
+  }, []);
+
+  const stepTvChannel = useCallback(
+    (dir: -1 | 1) => {
+      const pool = filteredTvChannels.length > 0 ? filteredTvChannels : tvChannels;
+      if (pool.length === 0) return;
+      let idx = currentTvChannel ? pool.findIndex((c) => c.id === currentTvChannel.id) : -1;
+      if (idx === -1) idx = dir > 0 ? -1 : 0;
+      const next = pool[(idx + dir + pool.length) % pool.length];
+      if (next) openTvChannel(next);
+    },
+    [filteredTvChannels, tvChannels, currentTvChannel, openTvChannel]
   );
 
   const togglePlay = useCallback(() => {
@@ -935,6 +1161,18 @@ export default function App() {
         return;
       }
 
+      if (e.key === 'Escape') {
+        if (currentTvChannel) {
+          setCurrentTvChannel(null);
+          return;
+        }
+        if (carModeOpen) setCarModeOpen(false);
+        else if (fullPlayerOpen) setFullPlayerOpen(false);
+        return;
+      }
+
+      if (currentTvChannel) return;
+
       if (e.code === 'Space') {
         if (!currentStationRef.current) return;
         e.preventDefault();
@@ -971,14 +1209,20 @@ export default function App() {
       } else if (e.code === 'KeyD') {
         e.preventDefault();
         setCarModeOpen((prev) => !prev);
-      } else if (e.key === 'Escape') {
-        if (carModeOpen) setCarModeOpen(false);
-        else if (fullPlayerOpen) setFullPlayerOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [togglePlay, stepStation, toggleMute, toggleFavorite, showToast, carModeOpen, fullPlayerOpen]);
+  }, [
+    togglePlay,
+    stepStation,
+    toggleMute,
+    toggleFavorite,
+    showToast,
+    carModeOpen,
+    fullPlayerOpen,
+    currentTvChannel,
+  ]);
 
   // Sleep timer logic
   useEffect(() => {
@@ -1315,7 +1559,7 @@ export default function App() {
                   </h1>
                   <p className="text-xs text-stone-500 dark:text-stone-400 font-mono-num">
                     {stations.length > 0
-                      ? `${stations.length} istasyon · ${fromCache ? 'Çevrimdışı' : 'Canlı'}`
+                      ? `${stations.length} radyo${tvChannels.length > 0 ? ` · ${tvChannels.length} TV` : ''}`
                       : 'Yükleniyor…'}
                   </p>
                 </div>
@@ -1326,6 +1570,7 @@ export default function App() {
               {(
                 [
                   { id: 'all', label: 'Ana sayfa', icon: Home },
+                  { id: 'tv', label: 'Canlı TV', icon: Tv, badge: tvChannels.length },
                   { id: 'favorites', label: 'Favoriler', icon: Heart, badge: favorites.length },
                   { id: 'recent', label: 'Son dinlenenler', icon: Clock },
                   { id: 'settings', label: 'Ayarlar', icon: Settings },
@@ -1460,7 +1705,7 @@ export default function App() {
                 </h1>
                 <p className="text-xs text-stone-500 dark:text-stone-400 font-mono-num">
                   {stations.length > 0
-                    ? `${stations.length} istasyon · ${fromCache ? 'Çevrimdışı' : 'Canlı yayın'}`
+                    ? `${stations.length} radyo${tvChannels.length > 0 ? ` · ${tvChannels.length} TV` : ''} · ${fromCache ? 'Çevrimdışı' : 'Canlı'}`
                     : 'Canlı yayınları dinle'}
                 </p>
               </div>
@@ -1514,12 +1759,162 @@ export default function App() {
               onClearCache={() => {
                 try {
                   localStorage.removeItem('radyo_cache');
+                  localStorage.removeItem('radyo_tv_cache');
                 } catch {
                   // ignore
                 }
                 showToast('Liste önbelleği temizlendi');
               }}
             />
+          ) : activeTab === 'tv' ? (
+            <div className="max-w-6xl mx-auto space-y-4">
+              {/* TV Search Bar */}
+              <div className="flex flex-col md:flex-row md:items-center gap-2.5">
+                <div className="relative flex-1">
+                  <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="TV kanalı veya kategori ara…"
+                    aria-label="TV kanalı ara"
+                    className="w-full min-h-[46px] pl-10 pr-10 rounded-2xl border border-stone-200/90 dark:border-white/[0.09] bg-white dark:bg-[#10131b] text-sm shadow-xs outline-none focus:border-rose-500 transition"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      aria-label="Aramayı temizle"
+                      className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-full text-stone-400 hover:text-stone-700 dark:hover:text-white absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+                <div className="text-xs font-semibold text-stone-500 dark:text-stone-400 font-mono-num px-1 shrink-0">
+                  {filteredTvChannels.length} kanal
+                </div>
+              </div>
+
+              {/* TV Category Filter Bar */}
+              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                {availableTvCategories.map((cat) => {
+                  const active = activeTvCategory === cat.id;
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => setActiveTvCategory(cat.id)}
+                      className={`shrink-0 min-h-[38px] px-4 rounded-xl text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                        active
+                          ? 'bg-rose-600 text-white shadow-sm shadow-rose-600/25'
+                          : 'bg-white dark:bg-[#10131b] border border-stone-200/90 dark:border-white/[0.08] text-stone-600 dark:text-stone-300 hover:border-stone-300 dark:hover:border-white/20'
+                      }`}
+                    >
+                      {cat.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* TV Channel List / Loading / Error / Empty */}
+              {tvLoading ? (
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 pt-1">
+                  {Array.from({ length: 9 }).map((_, idx) => (
+                    <div
+                      key={idx}
+                      className="h-[80px] rounded-2xl bg-stone-200/75 dark:bg-white/[0.05] animate-pulse"
+                    />
+                  ))}
+                </div>
+              ) : tvLoadError ? (
+                <div className="rounded-2xl border border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#10131b] p-8 text-center">
+                  <p className="font-semibold text-stone-800 dark:text-stone-200">{tvLoadError}</p>
+                  <button
+                    type="button"
+                    onClick={() => window.location.reload()}
+                    className="mt-4 min-h-[44px] px-5 rounded-xl bg-rose-600 text-white text-sm font-semibold cursor-pointer"
+                  >
+                    Tekrar dene
+                  </button>
+                </div>
+              ) : filteredTvChannels.length === 0 ? (
+                <div className="rounded-2xl border border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#10131b] p-10 text-center space-y-2">
+                  <h2 className="text-base font-bold">TV kanalı bulunamadı</h2>
+                  <p className="text-sm text-stone-500 dark:text-stone-400 max-w-md mx-auto">
+                    Arama kelimeni veya kategori seçimini değiştirmeyi dene.
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+                  {filteredTvChannels.map((channel) => {
+                    const isActive = currentTvChannel?.id === channel.id;
+                    const isFav = favoritesSet.has(`tv:${channel.id}`);
+                    const metaLine = [
+                      channel.categoryLabel,
+                      channel.quality,
+                      channel.not247 ? 'Süreli yayın' : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ');
+
+                    return (
+                      <div
+                        key={channel.id}
+                        className={`group flex items-center gap-2.5 rounded-2xl p-3 border transition-colors ${
+                          isActive
+                            ? 'bg-rose-50/90 dark:bg-rose-500/[0.11] border-rose-500/50 shadow-xs'
+                            : 'bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08] hover:border-stone-300 dark:hover:border-white/20 shadow-xs'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => openTvChannel(channel)}
+                          className="flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer min-h-[52px]"
+                        >
+                          <div className="w-13 h-13 rounded-xl overflow-hidden ring-1 ring-black/5 dark:ring-white/10 shrink-0 flex items-center justify-center">
+                            <TvLogo channel={channel} className="p-0.5" />
+                          </div>
+
+                          <div className="flex-1 min-w-0">
+                            <div className="text-[15px] font-bold tracking-tight truncate">
+                              {channel.name}
+                            </div>
+                            <div className="text-xs text-stone-500 dark:text-stone-400 mt-0.5 truncate tabular-nums">
+                              {metaLine || 'Canlı TV'}
+                            </div>
+                          </div>
+
+                          <div
+                            aria-hidden="true"
+                            className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 text-rose-600 dark:text-rose-400 bg-rose-600/[0.07] dark:bg-rose-500/[0.12]"
+                          >
+                            <Play className="w-3.5 h-3.5 fill-current ml-0.5 opacity-85 group-hover:opacity-100" />
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => toggleTvFavorite(channel)}
+                          aria-label={
+                            isFav
+                              ? `${channel.name} favorilerden çıkar`
+                              : `${channel.name} favorilere ekle`
+                          }
+                          className={`min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl transition cursor-pointer shrink-0 ${
+                            isFav
+                              ? 'text-rose-600 dark:text-rose-400'
+                              : 'text-stone-400 hover:text-stone-700 dark:hover:text-stone-200'
+                          }`}
+                        >
+                          <Heart className={`w-5 h-5 ${isFav ? 'fill-current' : ''}`} />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           ) : (
             <div className="max-w-6xl mx-auto space-y-4">
               {/* Search & Filter Toolbar */}
@@ -1530,7 +1925,11 @@ export default function App() {
                     type="search"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="İstasyon, şehir veya tür ara…"
+                    placeholder={
+                      activeTab === 'favorites' || activeTab === 'recent'
+                        ? 'Radyo veya TV kanalı ara…'
+                        : 'İstasyon, şehir veya tür ara…'
+                    }
                     aria-label="İstasyon ara"
                     className="w-full min-h-[46px] pl-10 pr-10 rounded-2xl border border-stone-200/90 dark:border-white/[0.09] bg-white dark:bg-[#10131b] text-sm shadow-xs outline-none focus:border-rose-500 transition"
                   />
@@ -1689,21 +2088,220 @@ export default function App() {
                     Tekrar dene
                   </button>
                 </div>
+              ) : (activeTab === 'favorites' || activeTab === 'recent') ? (
+                mixedCollectionItems.length === 0 ? (
+                  <div className="rounded-2xl border border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#10131b] p-10 text-center space-y-2">
+                    <h2 className="text-base font-bold">
+                      {activeTab === 'favorites'
+                        ? 'Henüz favorin yok'
+                        : 'Henüz dinlediğin veya izlediğin yayın yok'}
+                    </h2>
+                    <p className="text-sm text-stone-500 dark:text-stone-400 max-w-md mx-auto">
+                      {activeTab === 'favorites'
+                        ? 'Bir radyo veya TV kanalının kalp simgesine dokunarak favorilerine ekleyebilirsin.'
+                        : 'Dinlediğin radyolar ve izlediğin TV kanalları hızlı erişim için burada listelenir.'}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+                    {mixedCollectionItems.map((entry) => {
+                      if (entry.kind === 'tv') {
+                        const channel = entry.channel;
+                        const isActive = currentTvChannel?.id === channel.id;
+                        const isFav = favoritesSet.has(entry.key);
+                        const metaLine = ['Canlı TV', channel.categoryLabel, channel.quality]
+                          .filter(Boolean)
+                          .join(' · ');
+
+                        return (
+                          <div
+                            key={entry.key}
+                            className={`group flex items-center gap-2.5 rounded-2xl p-3 border transition-colors ${
+                              isActive
+                                ? 'bg-rose-50/90 dark:bg-rose-500/[0.11] border-rose-500/50 shadow-xs'
+                                : 'bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08] hover:border-stone-300 dark:hover:border-white/20 shadow-xs'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => openTvChannel(channel)}
+                              className="flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer min-h-[52px]"
+                            >
+                              <div className="w-13 h-13 rounded-xl overflow-hidden ring-1 ring-black/5 dark:ring-white/10 shrink-0 flex items-center justify-center">
+                                <TvLogo channel={channel} className="p-0.5" />
+                              </div>
+
+                              <div className="flex-1 min-w-0">
+                                <div className="text-[15px] font-bold tracking-tight truncate">
+                                  {channel.name}
+                                </div>
+                                <div className="text-xs text-stone-500 dark:text-stone-400 mt-0.5 truncate tabular-nums">
+                                  {metaLine}
+                                </div>
+                              </div>
+
+                              <div
+                                aria-hidden="true"
+                                className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 text-rose-600 dark:text-rose-400 bg-rose-600/[0.07] dark:bg-rose-500/[0.12]"
+                              >
+                                <Tv className="w-3.5 h-3.5" />
+                              </div>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => toggleTvFavorite(channel)}
+                              aria-label={
+                                isFav
+                                  ? `${channel.name} favorilerden çıkar`
+                                  : `${channel.name} favorilere ekle`
+                              }
+                              className={`min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl transition cursor-pointer shrink-0 ${
+                                isFav
+                                  ? 'text-rose-600 dark:text-rose-400'
+                                  : 'text-stone-400 hover:text-stone-700 dark:hover:text-stone-200'
+                              }`}
+                            >
+                              <Heart className={`w-5 h-5 ${isFav ? 'fill-current' : ''}`} />
+                            </button>
+
+                            {activeTab === 'favorites' && (
+                              <div className="flex flex-col gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => moveFavorite(entry.key, -1)}
+                                  aria-label={`${channel.name} yukarı taşı`}
+                                  className="w-8 h-6 rounded-md bg-stone-100 dark:bg-white/10 hover:bg-stone-200 dark:hover:bg-white/20 flex items-center justify-center cursor-pointer"
+                                >
+                                  <ArrowUp className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => moveFavorite(entry.key, 1)}
+                                  aria-label={`${channel.name} aşağı taşı`}
+                                  className="w-8 h-6 rounded-md bg-stone-100 dark:bg-white/10 hover:bg-stone-200 dark:hover:bg-white/20 flex items-center justify-center cursor-pointer"
+                                >
+                                  <ArrowDown className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      }
+
+                      const station = entry.station;
+                      const isActive = currentStation?.stationuuid === station.stationuuid;
+                      const isFav = favoritesSet.has(station.stationuuid);
+                      const primaryTag = station.tags
+                        ? station.tags.split(',')[0].trim()
+                        : '';
+                      const metaParts = [
+                        primaryTag,
+                        station.bitrate ? `${station.bitrate} kbps` : '',
+                        station.state || '',
+                      ].filter(Boolean);
+                      const metaLine = metaParts.join(' · ') || 'Türkiye';
+
+                      return (
+                        <div
+                          key={station.stationuuid}
+                          className={`group flex items-center gap-2.5 rounded-2xl p-3 border transition-colors ${
+                            isActive
+                              ? 'bg-rose-50/90 dark:bg-rose-500/[0.11] border-rose-500/50 shadow-xs'
+                              : 'bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08] hover:border-stone-300 dark:hover:border-white/20 shadow-xs'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => playStation(station)}
+                            className="flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer min-h-[52px]"
+                          >
+                            <div className="w-13 h-13 rounded-xl overflow-hidden ring-1 ring-black/5 dark:ring-white/10 shrink-0 flex items-center justify-center">
+                              <StationLogo station={station} className="p-0.5" />
+                            </div>
+
+                            <div className="flex-1 min-w-0">
+                              <div className="text-[15px] font-bold tracking-tight truncate">
+                                {station.name}
+                              </div>
+                              <div className="text-xs text-stone-500 dark:text-stone-400 mt-0.5 truncate tabular-nums">
+                                {metaLine}
+                              </div>
+                            </div>
+
+                            <div
+                              aria-hidden="true"
+                              className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 text-rose-600 dark:text-rose-400 bg-rose-600/[0.07] dark:bg-rose-500/[0.12]"
+                            >
+                              {isActive && isPlaying && !isBuffering && !isReconnecting ? (
+                                <span className="flex items-end gap-0.5 h-3.5">
+                                  <span className="eq-bar w-0.5 h-2 rounded-full bg-rose-600 dark:bg-rose-400" />
+                                  <span
+                                    className="eq-bar w-0.5 h-3.5 rounded-full bg-rose-600 dark:bg-rose-400"
+                                    style={{ animationDelay: '-0.3s' }}
+                                  />
+                                  <span
+                                    className="eq-bar w-0.5 h-2.5 rounded-full bg-rose-600 dark:bg-rose-400"
+                                    style={{ animationDelay: '-0.6s' }}
+                                  />
+                                </span>
+                              ) : isActive && isPlaying ? (
+                                <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse" />
+                              ) : isActive ? (
+                                <Pause className="w-3.5 h-3.5 fill-current" />
+                              ) : (
+                                <Play className="w-3.5 h-3.5 fill-current ml-0.5 opacity-85 group-hover:opacity-100" />
+                              )}
+                            </div>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => toggleFavorite(station)}
+                            aria-label={
+                              isFav
+                                ? `${station.name} favorilerden çıkar`
+                                : `${station.name} favorilere ekle`
+                            }
+                            className={`min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl transition cursor-pointer shrink-0 ${
+                              isFav
+                                ? 'text-rose-600 dark:text-rose-400'
+                                : 'text-stone-400 hover:text-stone-700 dark:hover:text-stone-200'
+                            }`}
+                          >
+                            <Heart className={`w-5 h-5 ${isFav ? 'fill-current' : ''}`} />
+                          </button>
+
+                          {activeTab === 'favorites' && (
+                            <div className="flex flex-col gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => moveFavorite(station.stationuuid, -1)}
+                                aria-label={`${station.name} yukarı taşı`}
+                                className="w-8 h-6 rounded-md bg-stone-100 dark:bg-white/10 hover:bg-stone-200 dark:hover:bg-white/20 flex items-center justify-center cursor-pointer"
+                              >
+                                <ArrowUp className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => moveFavorite(station.stationuuid, 1)}
+                                aria-label={`${station.name} aşağı taşı`}
+                                className="w-8 h-6 rounded-md bg-stone-100 dark:bg-white/10 hover:bg-stone-200 dark:hover:bg-white/20 flex items-center justify-center cursor-pointer"
+                              >
+                                <ArrowDown className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )
               ) : filteredStations.length === 0 ? (
                 <div className="rounded-2xl border border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#10131b] p-10 text-center space-y-2">
-                  <h2 className="text-base font-bold">
-                    {activeTab === 'favorites'
-                      ? 'Henüz favorin yok'
-                      : activeTab === 'recent'
-                      ? 'Henüz dinlediğin istasyon yok'
-                      : 'İstasyon bulunamadı'}
-                  </h2>
+                  <h2 className="text-base font-bold">İstasyon bulunamadı</h2>
                   <p className="text-sm text-stone-500 dark:text-stone-400 max-w-md mx-auto">
-                    {activeTab === 'favorites'
-                      ? 'Bir istasyonun kalp simgesine dokunarak favorilerine ekleyebilirsin.'
-                      : activeTab === 'recent'
-                      ? 'Dinlediğin radyolar hızlı erişim için burada listelenir.'
-                      : 'Arama kelimeni, şehir seçimini veya müzik türünü değiştirmeyi dene.'}
+                    Arama kelimeni, şehir seçimini veya müzik türünü değiştirmeyi dene.
                   </p>
                 </div>
               ) : (
@@ -1808,27 +2406,6 @@ export default function App() {
                               >
                                 <Heart className={`w-5 h-5 ${isFav ? 'fill-current' : ''}`} />
                               </button>
-
-                              {activeTab === 'favorites' && (
-                                <div className="flex flex-col gap-1 shrink-0">
-                                  <button
-                                    type="button"
-                                    onClick={() => moveFavorite(station.stationuuid, -1)}
-                                    aria-label={`${station.name} yukarı taşı`}
-                                    className="w-8 h-6 rounded-md bg-stone-100 dark:bg-white/10 hover:bg-stone-200 dark:hover:bg-white/20 flex items-center justify-center cursor-pointer"
-                                  >
-                                    <ArrowUp className="w-3.5 h-3.5" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => moveFavorite(station.stationuuid, 1)}
-                                    aria-label={`${station.name} aşağı taşı`}
-                                    className="w-8 h-6 rounded-md bg-stone-100 dark:bg-white/10 hover:bg-stone-200 dark:hover:bg-white/20 flex items-center justify-center cursor-pointer"
-                                  >
-                                    <ArrowDown className="w-3.5 h-3.5" />
-                                  </button>
-                                </div>
-                              )}
                             </div>
                           );
                         })}
@@ -1974,6 +2551,7 @@ export default function App() {
         {(
           [
             { id: 'all', label: 'Ana sayfa', icon: Home },
+            { id: 'tv', label: 'Canlı TV', icon: Tv },
             { id: 'favorites', label: 'Favoriler', icon: Heart, badge: favorites.length },
             { id: 'recent', label: 'Son', icon: Clock },
             { id: 'settings', label: 'Ayarlar', icon: Settings },
@@ -1989,7 +2567,7 @@ export default function App() {
                 setActiveTab(tab.id);
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
-              className={`relative flex-1 h-full rounded-xl flex flex-col items-center justify-center gap-0.5 transition-all cursor-pointer active:scale-95 ${
+              className={`relative flex-1 min-w-0 h-full rounded-xl flex flex-col items-center justify-center gap-0.5 px-0.5 transition-all cursor-pointer active:scale-95 ${
                 active
                   ? 'text-rose-600 dark:text-rose-400 bg-rose-500/[0.10] dark:bg-rose-500/[0.18] font-bold'
                   : 'text-stone-500 dark:text-stone-400 hover:text-stone-800 dark:hover:text-stone-200 font-medium'
@@ -2003,11 +2581,25 @@ export default function App() {
                   </span>
                 )}
               </div>
-              <span className="text-[11px] leading-none tracking-tight">{tab.label}</span>
+              <span className="text-[10.5px] leading-none tracking-tight truncate max-w-full">
+                {tab.label}
+              </span>
             </button>
           );
         })}
       </nav>
+
+      {/* Live TV Overlay Player */}
+      <TvPlayer
+        channel={currentTvChannel}
+        channels={filteredTvChannels.length > 0 ? filteredTvChannels : tvChannels}
+        isFavorite={currentTvChannel ? favoritesSet.has(`tv:${currentTvChannel.id}`) : false}
+        onClose={() => setCurrentTvChannel(null)}
+        onSelectChannel={openTvChannel}
+        onPrev={() => stepTvChannel(-1)}
+        onNext={() => stepTvChannel(1)}
+        onToggleFavorite={() => toggleTvFavorite(currentTvChannel)}
+      />
 
       {/* Full Screen Player */}
       <FullScreenPlayer

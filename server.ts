@@ -89,6 +89,153 @@ async function fetchTurkishStations(): Promise<unknown[]> {
   throw new Error('Radio Browser API mirrors unreachable');
 }
 
+interface RawTvChannel {
+  id: string;
+  name: string;
+  url: string;
+  logo: string;
+  group: string;
+  quality: string;
+  geoBlocked?: boolean;
+  not247?: boolean;
+  alts?: string[];
+}
+
+let tvCache: { timestamp: number; data: RawTvChannel[] } | null = null;
+const TV_CACHE_TTL_MS = 15 * 60 * 1000;
+
+function parseExtinfAttr(line: string, attr: string): string {
+  const re = new RegExp(`${attr}="([^"]*)"`, 'i');
+  const m = re.exec(line);
+  return m ? m[1].trim() : '';
+}
+
+function qualityScore(q: string): number {
+  const m = /(\d{3,4})p/i.exec(q);
+  return m ? Number(m[1]) : 0;
+}
+
+function parseTurkishM3u(m3uText: string): RawTvChannel[] {
+  const lines = m3uText.split(/\r?\n/);
+  const rawList: RawTvChannel[] = [];
+  let pendingInfo = '';
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    if (line.startsWith('#EXTINF')) {
+      pendingInfo = line;
+      continue;
+    }
+    if (line.startsWith('#')) {
+      continue;
+    }
+    if (pendingInfo && /^https?:\/\//i.test(line)) {
+      const safeStream = isSafePublicUrl(line);
+      if (safeStream) {
+        const commaIdx = pendingInfo.lastIndexOf(',');
+        const rawTitle = commaIdx >= 0 ? pendingInfo.slice(commaIdx + 1).trim() : '';
+        const qualityMatch = /\((\d{3,4}p)\)/i.exec(rawTitle);
+        const quality = qualityMatch ? qualityMatch[1] : '';
+        const geoBlocked = /\[Geo-blocked\]/i.test(rawTitle);
+        const not247 = /\[Not 24\/7\]/i.test(rawTitle);
+        const cleanName = rawTitle
+          .replace(/\((\d{3,4}p|Turkiye|Türkiye)\)/gi, '')
+          .replace(/\[(Geo-blocked|Not 24\/7)\]/gi, '')
+          .replace(/\s+/g, ' ')
+          .trim();
+
+        const tvgId = parseExtinfAttr(pendingInfo, 'tvg-id');
+        const tvgLogo = parseExtinfAttr(pendingInfo, 'tvg-logo');
+        const groupTitle = parseExtinfAttr(pendingInfo, 'group-title') || 'General';
+        const safeLogo = tvgLogo && isSafePublicUrl(tvgLogo)
+          ? (tvgLogo.startsWith('http://') ? `/api/logo?url=${encodeURIComponent(tvgLogo)}` : tvgLogo)
+          : '';
+
+        if (cleanName) {
+          rawList.push({
+            id: tvgId || `tv-${rawList.length + 1}`,
+            name: cleanName,
+            url: safeStream.toString(),
+            logo: safeLogo,
+            group: groupTitle,
+            quality,
+            geoBlocked,
+            not247,
+          });
+        }
+      }
+      pendingInfo = '';
+    } else {
+      pendingInfo = '';
+    }
+  }
+
+  // Deduplicate by normalized name while preserving alternatives
+  const byName = new Map<string, RawTvChannel>();
+  for (const ch of rawList) {
+    const key = ch.name.toLowerCase().replace(/\s+(hd|sd|fhd|uhd|4k)$/i, '').replace(/[^a-z0-9çğıöşü]/gi, '');
+    if (!key) continue;
+    const prev = byName.get(key);
+    if (!prev) {
+      byName.set(key, { ...ch, alts: [] });
+    } else {
+      const chBetter =
+        qualityScore(ch.quality) > qualityScore(prev.quality) ||
+        (qualityScore(ch.quality) === qualityScore(prev.quality) &&
+          ch.url.startsWith('https://') &&
+          !prev.url.startsWith('https://'));
+
+      if (chBetter) {
+        const alts = Array.from(new Set([prev.url, ...(prev.alts || [])])).filter((u) => u !== ch.url).slice(0, 3);
+        byName.set(key, {
+          ...ch,
+          logo: ch.logo || prev.logo,
+          group: ch.group !== 'Undefined' ? ch.group : prev.group,
+          alts,
+        });
+      } else {
+        prev.logo = prev.logo || ch.logo;
+        const alts = Array.from(new Set([...(prev.alts || []), ch.url])).filter((u) => u !== prev.url).slice(0, 3);
+        prev.alts = alts;
+      }
+    }
+  }
+
+  return Array.from(byName.values()).sort((a, b) => a.name.localeCompare(b.name, 'tr'));
+}
+
+async function fetchTurkishTvChannels(): Promise<RawTvChannel[]> {
+  if (tvCache && Date.now() - tvCache.timestamp < TV_CACHE_TTL_MS) {
+    return tvCache.data;
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 12000);
+  try {
+    const response = await fetch('https://iptv-org.github.io/iptv/countries/tr.m3u', {
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'TurkiyeRadyolariPWA/1.0',
+        Accept: 'text/plain,*/*',
+      },
+    });
+    clearTimeout(timeout);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const text = await response.text();
+    const parsed = parseTurkishM3u(text);
+    if (parsed.length > 0) {
+      tvCache = { timestamp: Date.now(), data: parsed };
+      return parsed;
+    }
+    throw new Error('Empty TV list');
+  } catch (err) {
+    clearTimeout(timeout);
+    if (tvCache) return tvCache.data;
+    throw err;
+  }
+}
+
 async function readIcyTitle(streamUrl: URL): Promise<string | null> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 7000);
@@ -163,6 +310,121 @@ async function startServer() {
       res.json({ stations });
     } catch {
       res.status(502).json({ error: 'İstasyon listesi alınamadı' });
+    }
+  });
+
+  app.get('/api/tv', async (_req, res) => {
+    try {
+      const channels = await fetchTurkishTvChannels();
+      res.setHeader('Cache-Control', 'public, max-age=300');
+      res.json({ channels });
+    } catch {
+      res.status(502).json({ error: 'TV kanalları alınamadı' });
+    }
+  });
+
+  app.get('/api/hls', async (req, res) => {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url : '';
+    const safeUrl = isSafePublicUrl(rawUrl);
+    if (!safeUrl) {
+      res.status(400).send('Invalid HLS URL');
+      return;
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 12000);
+    req.on('close', () => {
+      clearTimeout(timeout);
+      controller.abort();
+    });
+
+    try {
+      const upstream = await fetch(safeUrl.toString(), {
+        signal: controller.signal,
+        redirect: 'follow',
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          Accept: '*/*',
+        },
+      });
+      clearTimeout(timeout);
+
+      const finalUrl = isSafePublicUrl(upstream.url || safeUrl.toString());
+      if (!finalUrl || !upstream.ok || !upstream.body) {
+        res.status(502).send('HLS upstream unavailable');
+        return;
+      }
+
+      const ct = (upstream.headers.get('content-type') || '').toLowerCase();
+      const isPlaylist =
+        ct.includes('mpegurl') ||
+        ct.includes('m3u') ||
+        /\.m3u8?(\?|$)/i.test(finalUrl.pathname);
+
+      if (isPlaylist) {
+        const text = await upstream.text();
+        if (text.length > 2 * 1024 * 1024) {
+          res.status(502).send('Playlist too large');
+          return;
+        }
+        const rewritten = text
+          .split(/\r?\n/)
+          .map((rawLine) => {
+            const line = rawLine.trim();
+            if (!line) return rawLine;
+            if (line.startsWith('#')) {
+              return rawLine.replace(/URI="([^"]+)"/gi, (full, relUri: string) => {
+                try {
+                  const abs = new URL(relUri, finalUrl).toString();
+                  if (!isSafePublicUrl(abs)) return full;
+                  return `URI="/api/hls?url=${encodeURIComponent(abs)}"`;
+                } catch {
+                  return full;
+                }
+              });
+            }
+            try {
+              const abs = new URL(line, finalUrl).toString();
+              if (!isSafePublicUrl(abs)) return rawLine;
+              return `/api/hls?url=${encodeURIComponent(abs)}`;
+            } catch {
+              return rawLine;
+            }
+          })
+          .join('\n');
+
+        res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.send(rewritten);
+        return;
+      }
+
+      res.setHeader('Content-Type', ct || 'video/mp2t');
+      res.setHeader('Cache-Control', 'public, max-age=30');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.flushHeaders?.();
+
+      const reader = upstream.body.getReader();
+      while (!controller.signal.aborted) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (value) {
+          const ok = res.write(value);
+          if (!ok) {
+            await new Promise<void>((resolve) => res.once('drain', resolve));
+          }
+        }
+      }
+      if (!res.writableEnded) res.end();
+    } catch {
+      clearTimeout(timeout);
+      if (!res.headersSent) {
+        res.status(502).send('HLS connection failed');
+      } else if (!res.writableEnded) {
+        res.end();
+      }
     }
   });
 

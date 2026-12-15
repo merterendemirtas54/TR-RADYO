@@ -1,4 +1,4 @@
-import type { CustomStationRecord, RadioStation } from '../types/radio';
+import type { CustomStationRecord, RadioStation, RawTvChannel, TvChannel } from '../types/radio';
 
 export const PROVINCES = [
   'Adana', 'Adıyaman', 'Afyonkarahisar', 'Ağrı', 'Aksaray', 'Amasya', 'Ankara', 'Antalya',
@@ -483,3 +483,123 @@ export function formatDuration(seconds: number): string {
   if (m > 0) return `${m} dk`;
   return `${seconds} sn`;
 }
+
+export const TV_CATEGORIES = [
+  { id: 'all', label: 'Tüm kanallar' },
+  { id: 'genel', label: 'Ulusal & Genel' },
+  { id: 'haber', label: 'Haber' },
+  { id: 'spor', label: 'Spor' },
+  { id: 'sinema', label: 'Dizi & Sinema' },
+  { id: 'belgesel', label: 'Belgesel' },
+  { id: 'cocuk', label: 'Çocuk' },
+  { id: 'muzik', label: 'Müzik' },
+  { id: 'ekonomi', label: 'Ekonomi' },
+  { id: 'eglence', label: 'Eğlence & Kültür' },
+  { id: 'dini', label: 'Dini' },
+] as const;
+
+export function mapTvGroupToCategory(rawGroup: string): { category: string; categoryLabel: string } {
+  const tokens = String(rawGroup || '')
+    .toLowerCase()
+    .split(/[;,]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  for (const t of tokens) {
+    if (t === 'news') return { category: 'haber', categoryLabel: 'Haber' };
+    if (t === 'sports') return { category: 'spor', categoryLabel: 'Spor' };
+    if (t === 'documentary') return { category: 'belgesel', categoryLabel: 'Belgesel' };
+    if (t === 'kids' || t === 'animation') return { category: 'cocuk', categoryLabel: 'Çocuk' };
+    if (t === 'movies' || t === 'series') return { category: 'sinema', categoryLabel: 'Dizi & Sinema' };
+    if (t === 'music') return { category: 'muzik', categoryLabel: 'Müzik' };
+    if (t === 'business') return { category: 'ekonomi', categoryLabel: 'Ekonomi' };
+    if (t === 'religious') return { category: 'dini', categoryLabel: 'Dini' };
+    if (
+      t === 'entertainment' ||
+      t === 'lifestyle' ||
+      t === 'culture' ||
+      t === 'education' ||
+      t === 'travel' ||
+      t === 'outdoor'
+    ) {
+      return { category: 'eglence', categoryLabel: 'Eğlence & Kültür' };
+    }
+  }
+  return { category: 'genel', categoryLabel: 'Ulusal & Genel' };
+}
+
+export function normalizeTvChannels(rawChannels: Partial<RawTvChannel>[]): TvChannel[] {
+  const out: TvChannel[] = [];
+  const seen = new Set<string>();
+  for (const c of rawChannels) {
+    const id = String(c.id || '').trim();
+    const name = String(c.name || '').trim();
+    const url = String(c.url || '').trim();
+    if (!id || !name || !/^https?:\/\//i.test(url)) continue;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const { category, categoryLabel } = mapTvGroupToCategory(String(c.group || ''));
+    const rawLogo = String(c.logo || '').trim();
+    const logo = rawLogo.startsWith('http://')
+      ? `/api/logo?url=${encodeURIComponent(rawLogo)}`
+      : rawLogo;
+    out.push({
+      id,
+      name,
+      url,
+      logo,
+      category,
+      categoryLabel,
+      quality: String(c.quality || ''),
+      geoBlocked: Boolean(c.geoBlocked),
+      not247: Boolean(c.not247),
+      alts: Array.isArray(c.alts) ? c.alts.filter((u): u is string => typeof u === 'string') : [],
+    });
+  }
+  return out;
+}
+
+export function parseTvM3uFallback(m3uText: string): RawTvChannel[] {
+  const lines = m3uText.split(/\r?\n/);
+  const list: RawTvChannel[] = [];
+  let pending = '';
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line) continue;
+    if (line.startsWith('#EXTINF')) {
+      pending = line;
+      continue;
+    }
+    if (line.startsWith('#')) continue;
+    if (pending && /^https?:\/\//i.test(line)) {
+      const commaIdx = pending.lastIndexOf(',');
+      const titleRaw = commaIdx >= 0 ? pending.slice(commaIdx + 1).trim() : '';
+      const qMatch = /\((\d{3,4}p)\)/i.exec(titleRaw);
+      const cleanName = titleRaw
+        .replace(/\((\d{3,4}p|Turkiye|Türkiye)\)/gi, '')
+        .replace(/\[(Geo-blocked|Not 24\/7)\]/gi, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const idMatch = /tvg-id="([^"]*)"/i.exec(pending);
+      const logoMatch = /tvg-logo="([^"]*)"/i.exec(pending);
+      const groupMatch = /group-title="([^"]*)"/i.exec(pending);
+      if (cleanName) {
+        list.push({
+          id: idMatch?.[1]?.trim() || `tv-${list.length + 1}`,
+          name: cleanName,
+          url: line,
+          logo: logoMatch?.[1]?.trim() || '',
+          group: groupMatch?.[1]?.trim() || 'General',
+          quality: qMatch?.[1] || '',
+          geoBlocked: /\[Geo-blocked\]/i.test(titleRaw),
+          not247: /\[Not 24\/7\]/i.test(titleRaw),
+        });
+      }
+      pending = '';
+    } else {
+      pending = '';
+    }
+  }
+  return list;
+}
+
