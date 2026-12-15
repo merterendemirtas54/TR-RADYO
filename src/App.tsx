@@ -700,7 +700,7 @@ export default function App() {
         : [];
       navigator.mediaSession.metadata = new MediaMetadata({
         title: station.name || 'Radyo',
-        artist: song || 'Canlı yayın · Türkiye Radyoları',
+        artist: song || 'Canlı yayın · TV&RADYO TR',
         album: station.state || 'Türkiye',
         artwork,
       });
@@ -1554,7 +1554,7 @@ export default function App() {
                 </div>
                 <div className="min-w-0">
                   <h1 className="text-[17px] font-extrabold tracking-tight truncate">
-                    Türkiye Radyoları
+                    TV&RADYO TR
                   </h1>
                   <p className="text-xs text-stone-500 dark:text-stone-400 font-mono-num">
                     {stations.length > 0
@@ -1700,7 +1700,7 @@ export default function App() {
               </div>
               <div className="min-w-0">
                 <h1 className="text-xl font-extrabold tracking-tight truncate">
-                  Türkiye Radyoları
+                  TV&RADYO TR
                 </h1>
                 <p className="text-xs text-stone-500 dark:text-stone-400 font-mono-num">
                   {stations.length > 0

@@ -87,7 +87,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <div>
         <h2 className="text-2xl font-extrabold tracking-tight">Ayarlar</h2>
         <p className="text-sm text-stone-500 dark:text-stone-400 mt-1">
-          Türkiye Radyoları · Bulut eşitleme, ses, görünüm ve veri yönetimi
+          TV&RADYO TR · Bulut eşitleme, ses, görünüm ve veri yönetimi
         </p>
       </div>
 

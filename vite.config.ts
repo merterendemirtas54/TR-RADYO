@@ -15,9 +15,9 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: '/',
-          name: 'Türkiye Radyoları',
-          short_name: 'Radyo TR',
-          description: 'Türkiye\'deki canlı radyo istasyonlarını dinle, favorilerini kaydet, uyku zamanlayıcısı ve alarm kur.',
+          name: 'TV&RADYO TR',
+          short_name: 'TV&RADYO TR',
+          description: 'Türkiye\'deki canlı TV kanallarını ve radyo istasyonlarını dinle, favorilerini kaydet, uyku zamanlayıcısı ve alarm kur.',
           lang: 'tr',
           theme_color: '#090b10',
           background_color: '#090b10',
