@@ -20,6 +20,7 @@ interface YouTubePlayerProps {
   isFavorite: boolean;
   onClose: () => void;
   onSelectVideo: (video: YouTubeVideo) => void;
+  onOpenChannel?: (target: string, titleHint?: string, avatarHint?: string) => void;
   onPrev: () => void;
   onNext: () => void;
   onToggleFavorite: () => void;
@@ -31,6 +32,7 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({
   isFavorite,
   onClose,
   onSelectVideo,
+  onOpenChannel,
   onPrev,
   onNext,
   onToggleFavorite,
@@ -81,12 +83,13 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({
 
   const activeTitle = details?.title || video.title;
   const activeChannel = details?.channel || video.channel;
+  const activeChannelId = details?.channelId || video.channelId;
   const activeAvatar = details?.channelAvatar || video.channelAvatar;
   const activeViews = details?.views || video.views;
   const activePublished = details?.published || video.published;
   const activeSubs = details?.subscribers;
   const activeDesc = details?.description;
-  const embedBlocked = details ? details.embeddable === false : false;
+  const embedHintBlocked = details ? details.embeddable === false : false;
 
   const embedHost = useNoCookie ? 'https://www.youtube-nocookie.com' : 'https://www.youtube.com';
   const embedSrc = `${embedHost}/embed/${encodeURIComponent(
@@ -158,48 +161,45 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({
           {/* Left Column: Video Frame + Metadata + Controls */}
           <div className="space-y-3.5 min-w-0">
             <div className="relative w-full aspect-video rounded-2xl overflow-hidden bg-black ring-1 ring-white/12 shadow-2xl">
-              {embedBlocked ? (
-                <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-stone-950 gap-3">
-                  <div className="w-12 h-12 rounded-2xl bg-red-500/15 text-red-400 flex items-center justify-center">
-                    <ShieldAlert className="w-6 h-6" />
-                  </div>
-                  <p className="text-sm sm:text-base font-semibold max-w-md text-stone-100">
-                    Bu video, yayıncısı tarafından uygulama içi oynatmaya kapatılmış.
-                  </p>
-                  <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
-                    <a
-                      href={externalWatchUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="min-h-[44px] px-4 rounded-xl bg-red-600 hover:bg-red-500 text-white text-sm font-semibold inline-flex items-center gap-2 transition"
-                    >
-                      <ExternalLink className="w-4 h-4" />
-                      <span>YouTube&apos;da aç</span>
-                    </a>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (related[0]) onSelectVideo(related[0]);
-                        else onNext();
-                      }}
-                      className="min-h-[44px] px-4 rounded-xl bg-white/10 hover:bg-white/20 text-white text-sm font-semibold cursor-pointer transition"
-                    >
-                      Sonraki video
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <iframe
-                  key={`${video.id}-${useNoCookie ? 'nc' : 'yt'}-${reloadNonce}`}
-                  src={embedSrc}
-                  title={activeTitle}
-                  referrerPolicy="strict-origin-when-cross-origin"
-                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                  allowFullScreen
-                  className="w-full h-full border-0"
-                />
-              )}
+              <iframe
+                key={`${video.id}-${useNoCookie ? 'nc' : 'yt'}-${reloadNonce}`}
+                src={embedSrc}
+                title={activeTitle}
+                referrerPolicy="strict-origin-when-cross-origin"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                allowFullScreen
+                className="w-full h-full border-0"
+              />
             </div>
+
+            {embedHintBlocked && (
+              <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 px-3.5 py-2.5 text-xs text-amber-100">
+                <div className="flex items-center gap-2 min-w-0">
+                  <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span className="truncate sm:whitespace-normal">
+                    Video oynatılmazsa alternatif oynatıcıyı deneyebilir veya doğrudan YouTube&apos;da açabilirsin.
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setUseNoCookie((v) => !v)}
+                    className="min-h-[34px] px-3 rounded-lg bg-white/15 hover:bg-white/25 font-semibold cursor-pointer transition"
+                  >
+                    Alternatif dene
+                  </button>
+                  <a
+                    href={externalWatchUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[34px] px-3 rounded-lg bg-red-600 hover:bg-red-500 text-white font-semibold inline-flex items-center gap-1.5 transition"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>YouTube&apos;da aç</span>
+                  </a>
+                </div>
+              </div>
+            )}
 
             {/* Playback & Navigation Bar */}
             <div className="flex flex-wrap items-center justify-between gap-2 bg-white/[0.05] border border-white/[0.08] rounded-2xl px-3 py-2">
@@ -260,7 +260,21 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({
               </h1>
 
               <div className="flex items-center justify-between gap-3 flex-wrap">
-                <div className="flex items-center gap-3 min-w-0">
+                <button
+                  type="button"
+                  disabled={!activeChannelId || !onOpenChannel}
+                  onClick={() => {
+                    if (activeChannelId && onOpenChannel) {
+                      onOpenChannel(activeChannelId, activeChannel, activeAvatar);
+                      onClose();
+                    }
+                  }}
+                  className={`flex items-center gap-3 min-w-0 text-left rounded-xl p-1 -m-1 transition ${
+                    activeChannelId && onOpenChannel
+                      ? 'hover:bg-white/[0.07] cursor-pointer'
+                      : 'cursor-default'
+                  }`}
+                >
                   <div
                     className="w-10 h-10 rounded-full overflow-hidden shrink-0 flex items-center justify-center text-xs font-bold text-white"
                     style={{ backgroundColor: channelBg }}
@@ -277,14 +291,21 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({
                     )}
                   </div>
                   <div className="min-w-0">
-                    <div className="text-sm font-bold truncate">{activeChannel}</div>
+                    <div className="text-sm font-bold truncate flex items-center gap-1.5">
+                      <span className="truncate">{activeChannel}</span>
+                      {activeChannelId && onOpenChannel && (
+                        <span className="text-[11px] font-semibold text-red-400 shrink-0">
+                          Kanala git ›
+                        </span>
+                      )}
+                    </div>
                     {(activeSubs || activeViews || activePublished) && (
                       <div className="text-xs text-stone-400 truncate tabular-nums">
                         {[activeSubs, activeViews, activePublished].filter(Boolean).join(' · ')}
                       </div>
                     )}
                   </div>
-                </div>
+                </button>
               </div>
 
               {activeDesc && (

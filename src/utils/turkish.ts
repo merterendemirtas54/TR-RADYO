@@ -640,3 +640,27 @@ export function extractYouTubeVideoId(input: string): string | null {
   }
   return null;
 }
+
+export function extractYouTubeChannelTarget(input: string): string | null {
+  const trimmed = String(input || '').trim();
+  if (!trimmed) return null;
+  if (/^@[\p{L}\p{N}_.-]{2,80}$/u.test(trimmed)) return trimmed;
+  if (/^UC[a-zA-Z0-9_-]{22}$/.test(trimmed)) return trimmed;
+  if (!/youtube\.com/i.test(trimmed)) return null;
+  try {
+    const u = new URL(trimmed.startsWith('http') ? trimmed : `https://${trimmed}`);
+    const host = u.hostname.toLowerCase().replace(/^www\.|^m\./, '');
+    if (host !== 'youtube.com') return null;
+    const parts = u.pathname.split('/').filter(Boolean);
+    if (parts.length === 0) return null;
+    if (parts[0].startsWith('@') && /^@[\p{L}\p{N}_.-]{2,80}$/u.test(decodeURIComponent(parts[0]))) {
+      return decodeURIComponent(parts[0]);
+    }
+    if (parts[0] === 'channel' && parts[1] && /^UC[a-zA-Z0-9_-]{22}$/.test(parts[1])) {
+      return parts[1];
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}

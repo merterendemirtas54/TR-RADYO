@@ -25,18 +25,38 @@ export interface YouTubeVideo {
   id: string;
   title: string;
   channel: string;
+  channelId?: string;
   channelAvatar?: string;
   thumbnail: string;
   duration?: string;
   views?: string;
   published?: string;
   isLive?: boolean;
+  isShort?: boolean;
 }
 
 export interface YouTubeVideoDetails extends YouTubeVideo {
   subscribers?: string;
   description?: string;
   embeddable: boolean;
+}
+
+export interface YouTubeChannelItem {
+  id: string;
+  title: string;
+  handle?: string;
+  avatar: string;
+  subscribers?: string;
+  description?: string;
+  verified?: boolean;
+  url?: string;
+}
+
+export type YouTubeChannelTab = 'videos' | 'streams' | 'shorts';
+
+export interface YouTubeChannelDetails extends YouTubeChannelItem {
+  banner?: string;
+  videoCount?: string;
 }
 
 export interface RawTvChannel {

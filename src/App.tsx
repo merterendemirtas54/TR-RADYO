@@ -2,8 +2,10 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlarmClock,
   ArrowDown,
+  ArrowLeft,
   ArrowUp,
   Car,
+  CheckCircle2,
   Clock,
   Heart,
   ListMusic,
@@ -16,6 +18,7 @@ import {
   Settings,
   Shuffle,
   Tv,
+  Users,
   Volume2,
   VolumeX,
   X,
@@ -51,9 +54,13 @@ import type {
   TabId,
   ThemeMode,
   TvChannel,
+  YouTubeChannelDetails,
+  YouTubeChannelItem,
+  YouTubeChannelTab,
   YouTubeVideo,
 } from './types/radio';
 import {
+  extractYouTubeChannelTarget,
   extractYouTubeVideoId,
   GENRES,
   getLogoSources,
@@ -175,9 +182,14 @@ export default function App() {
 
   // YouTube state
   const [ytVideos, setYtVideos] = useState<YouTubeVideo[]>([]);
+  const [ytChannels, setYtChannels] = useState<YouTubeChannelItem[]>([]);
+  const [ytSearchContinuation, setYtSearchContinuation] = useState<string | null>(null);
   const [ytLoading, setYtLoading] = useState(false);
+  const [ytLoadingMore, setYtLoadingMore] = useState(false);
   const [ytError, setYtError] = useState<string | null>(null);
   const [activeYtCategory, setActiveYtCategory] = useState<string>('all');
+  const [ytSearchType, setYtSearchType] = useState<'all' | 'videos' | 'channels' | 'live'>('all');
+  const [ytSearchSort, setYtSearchSort] = useState<'relevance' | 'date' | 'views'>('relevance');
   const [ytSearchInput, setYtSearchInput] = useState('');
   const [ytSubmittedQuery, setYtSubmittedQuery] = useState('');
   const [ytSuggestions, setYtSuggestions] = useState<string[]>([]);
@@ -188,6 +200,17 @@ export default function App() {
   const [ytSavedVideos, setYtSavedVideos] = useState<Record<string, YouTubeVideo>>(() =>
     readJsonStorage<Record<string, YouTubeVideo>>('radyo_yt_saved', {})
   );
+  const [ytSubscribedChannels, setYtSubscribedChannels] = useState<YouTubeChannelItem[]>(() =>
+    readJsonStorage<YouTubeChannelItem[]>('radyo_yt_channels', [])
+  );
+  const [ytActiveChannelTarget, setYtActiveChannelTarget] = useState<string | null>(null);
+  const [ytChannelTab, setYtChannelTab] = useState<YouTubeChannelTab>('videos');
+  const [ytChannelDetails, setYtChannelDetails] = useState<YouTubeChannelDetails | null>(null);
+  const [ytChannelVideos, setYtChannelVideos] = useState<YouTubeVideo[]>([]);
+  const [ytChannelContinuation, setYtChannelContinuation] = useState<string | null>(null);
+  const [ytChannelLoading, setYtChannelLoading] = useState(false);
+  const [ytChannelLoadingMore, setYtChannelLoadingMore] = useState(false);
+  const [ytChannelError, setYtChannelError] = useState<string | null>(null);
   const [currentYtVideo, setCurrentYtVideo] = useState<YouTubeVideo | null>(null);
   const [ytLoadedOnce, setYtLoadedOnce] = useState(false);
 
@@ -527,13 +550,15 @@ export default function App() {
     };
   }, []);
 
-  // Load YouTube videos when YouTube tab is opened or search/category changes
+  // Load YouTube videos/channels when YouTube tab is opened or search/category/filter changes
   useEffect(() => {
     if (activeTab !== 'youtube' && !ytLoadedOnce) return;
+    if (ytActiveChannelTarget) return;
     let cancelled = false;
     setYtLoadedOnce(true);
     setYtLoading(true);
     setYtError(null);
+    setYtSearchContinuation(null);
 
     const params = new URLSearchParams();
     if (ytSubmittedQuery.trim()) {
@@ -541,24 +566,80 @@ export default function App() {
     } else {
       params.set('category', activeYtCategory);
     }
+    if (ytSearchType !== 'all') params.set('type', ytSearchType);
+    if (ytSearchSort !== 'relevance') params.set('sort', ytSearchSort);
 
     fetch(`/api/youtube/search?${params.toString()}`)
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error('yt-fetch-failed'))))
-      .then((json: { videos?: YouTubeVideo[] }) => {
-        if (cancelled) return;
-        setYtVideos(Array.isArray(json.videos) ? json.videos : []);
-        setYtLoading(false);
-      })
+      .then(
+        (json: {
+          videos?: YouTubeVideo[];
+          channels?: YouTubeChannelItem[];
+          continuation?: string;
+        }) => {
+          if (cancelled) return;
+          setYtVideos(Array.isArray(json.videos) ? json.videos : []);
+          setYtChannels(Array.isArray(json.channels) ? json.channels : []);
+          setYtSearchContinuation(json.continuation || null);
+          setYtLoading(false);
+        }
+      )
       .catch(() => {
         if (cancelled) return;
-        setYtError('YouTube videoları yüklenemedi. İnternet bağlantını kontrol et.');
+        setYtError('YouTube içerikleri yüklenemedi. İnternet bağlantını kontrol et.');
         setYtLoading(false);
       });
 
     return () => {
       cancelled = true;
     };
-  }, [activeTab, activeYtCategory, ytSubmittedQuery, ytLoadedOnce]);
+  }, [
+    activeTab,
+    activeYtCategory,
+    ytSubmittedQuery,
+    ytSearchType,
+    ytSearchSort,
+    ytLoadedOnce,
+    ytActiveChannelTarget,
+  ]);
+
+  // Load YouTube channel page when a channel is opened
+  useEffect(() => {
+    if (!ytActiveChannelTarget) return;
+    let cancelled = false;
+    setYtChannelLoading(true);
+    setYtChannelError(null);
+    setYtChannelContinuation(null);
+
+    const params = new URLSearchParams({
+      target: ytActiveChannelTarget,
+      tab: ytChannelTab,
+    });
+    fetch(`/api/youtube/channel?${params.toString()}`)
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error('yt-channel-failed'))))
+      .then(
+        (json: {
+          channel?: YouTubeChannelDetails;
+          videos?: YouTubeVideo[];
+          continuation?: string;
+        }) => {
+          if (cancelled) return;
+          if (json.channel) setYtChannelDetails(json.channel);
+          setYtChannelVideos(Array.isArray(json.videos) ? json.videos : []);
+          setYtChannelContinuation(json.continuation || null);
+          setYtChannelLoading(false);
+        }
+      )
+      .catch(() => {
+        if (cancelled) return;
+        setYtChannelError('Kanal videoları yüklenemedi.');
+        setYtChannelLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [ytActiveChannelTarget, ytChannelTab]);
 
   // Debounced YouTube search autocomplete suggestions
   useEffect(() => {
@@ -1037,15 +1118,119 @@ export default function App() {
     [saveYtVideoMeta]
   );
 
+  const openYtChannel = useCallback(
+    (target: string, titleHint?: string, avatarHint?: string) => {
+      const clean = target.trim();
+      if (!clean) return;
+      setActiveTab('youtube');
+      setYtChannelTab('videos');
+      setYtChannelVideos([]);
+      setYtChannelContinuation(null);
+      setYtChannelError(null);
+      setYtChannelDetails((prev) =>
+        prev && (prev.id === clean || prev.handle === clean)
+          ? prev
+          : {
+              id: clean,
+              title: titleHint || clean,
+              handle: clean.startsWith('@') ? clean : undefined,
+              avatar: avatarHint || '',
+            }
+      );
+      setYtActiveChannelTarget(clean);
+    },
+    []
+  );
+
+  const toggleSubscribeYtChannel = useCallback(
+    (channel: YouTubeChannelItem) => {
+      setYtSubscribedChannels((prev) => {
+        const exists = prev.some((c) => c.id === channel.id);
+        const next = exists
+          ? prev.filter((c) => c.id !== channel.id)
+          : [channel, ...prev.filter((c) => c.id !== channel.id)].slice(0, 60);
+        writeJsonStorage('radyo_yt_channels', next);
+        showToast(exists ? `${channel.title} takiplerden çıkarıldı` : `${channel.title} takip edildi`);
+        return next;
+      });
+    },
+    [showToast]
+  );
+
+  const loadMoreYtSearch = useCallback(async () => {
+    if (!ytSearchContinuation || ytLoadingMore) return;
+    setYtLoadingMore(true);
+    try {
+      const res = await fetch(
+        `/api/youtube/search?continuation=${encodeURIComponent(ytSearchContinuation)}`
+      );
+      if (!res.ok) throw new Error('yt-more-failed');
+      const json = (await res.json()) as {
+        videos?: YouTubeVideo[];
+        channels?: YouTubeChannelItem[];
+        continuation?: string;
+      };
+      if (Array.isArray(json.videos) && json.videos.length > 0) {
+        setYtVideos((prev) => {
+          const seen = new Set(prev.map((v) => v.id));
+          return [...prev, ...json.videos!.filter((v) => !seen.has(v.id))];
+        });
+      }
+      if (Array.isArray(json.channels) && json.channels.length > 0) {
+        setYtChannels((prev) => {
+          const seen = new Set(prev.map((c) => c.id));
+          return [...prev, ...json.channels!.filter((c) => !seen.has(c.id))];
+        });
+      }
+      setYtSearchContinuation(json.continuation || null);
+    } catch {
+      showToast('Daha fazla sonuç yüklenemedi');
+    } finally {
+      setYtLoadingMore(false);
+    }
+  }, [ytSearchContinuation, ytLoadingMore, showToast]);
+
+  const loadMoreYtChannel = useCallback(async () => {
+    if (!ytChannelContinuation || ytChannelLoadingMore) return;
+    setYtChannelLoadingMore(true);
+    try {
+      const params = new URLSearchParams({ continuation: ytChannelContinuation });
+      if (ytChannelDetails?.title) params.set('name', ytChannelDetails.title);
+      if (ytChannelDetails?.id && /^UC[a-zA-Z0-9_-]{22}$/.test(ytChannelDetails.id)) {
+        params.set('channelId', ytChannelDetails.id);
+      }
+      if (ytChannelDetails?.avatar) params.set('avatar', ytChannelDetails.avatar);
+
+      const res = await fetch(`/api/youtube/channel?${params.toString()}`);
+      if (!res.ok) throw new Error('yt-channel-more-failed');
+      const json = (await res.json()) as {
+        videos?: YouTubeVideo[];
+        continuation?: string;
+      };
+      if (Array.isArray(json.videos) && json.videos.length > 0) {
+        setYtChannelVideos((prev) => {
+          const seen = new Set(prev.map((v) => v.id));
+          return [...prev, ...json.videos!.filter((v) => !seen.has(v.id))];
+        });
+      }
+      setYtChannelContinuation(json.continuation || null);
+    } catch {
+      showToast('Daha fazla video yüklenemedi');
+    } finally {
+      setYtChannelLoadingMore(false);
+    }
+  }, [ytChannelContinuation, ytChannelLoadingMore, ytChannelDetails, showToast]);
+
   const stepYtVideo = useCallback(
     (dir: -1 | 1) => {
-      if (ytVideos.length === 0) return;
-      let idx = currentYtVideo ? ytVideos.findIndex((v) => v.id === currentYtVideo.id) : -1;
+      const pool = ytActiveChannelTarget && ytChannelVideos.length > 0 ? ytChannelVideos : ytVideos;
+      if (pool.length === 0) return;
+      let idx = currentYtVideo ? pool.findIndex((v) => v.id === currentYtVideo.id) : -1;
       if (idx === -1) idx = dir > 0 ? -1 : 0;
-      const next = ytVideos[(idx + dir + ytVideos.length) % ytVideos.length];
+      const next = pool[(idx + dir + pool.length) % pool.length];
       if (next) openYtVideo(next);
     },
-    [ytVideos, currentYtVideo, openYtVideo]
+    [ytActiveChannelTarget, ytChannelVideos, ytVideos, currentYtVideo, openYtVideo]
   );
 
   const submitYtSearch = useCallback(
@@ -1062,6 +1247,12 @@ export default function App() {
         });
         return;
       }
+      const channelTarget = extractYouTubeChannelTarget(term);
+      if (channelTarget) {
+        openYtChannel(channelTarget);
+        return;
+      }
+      setYtActiveChannelTarget(null);
       setYtSearchInput(term);
       setYtSubmittedQuery(term);
       if (term) {
@@ -1075,7 +1266,7 @@ export default function App() {
         });
       }
     },
-    [openYtVideo]
+    [openYtVideo, openYtChannel]
   );
 
   const handleShareYt = useCallback(
@@ -2254,8 +2445,8 @@ export default function App() {
                       setYtSearchInput(e.target.value);
                       setYtSuggestOpen(true);
                     }}
-                    placeholder="YouTube'da ara veya video linki yapıştır…"
-                    aria-label="YouTube video ara"
+                    placeholder="Video, kanal adı veya @kanal ara, link yapıştır…"
+                    aria-label="YouTube video veya kanal ara"
                     className="w-full min-h-[46px] pl-10 pr-10 rounded-2xl border border-stone-200/90 dark:border-white/[0.09] bg-white dark:bg-[#10131b] text-sm shadow-xs outline-none focus:border-red-500 transition"
                   />
                   {(ytSearchInput || ytSubmittedQuery) && (
@@ -2312,164 +2503,617 @@ export default function App() {
                 </button>
               </form>
 
-              {/* YouTube Category Chips */}
-              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
-                {YOUTUBE_CATEGORIES.map((cat) => {
-                  const active = !ytSubmittedQuery && activeYtCategory === cat.id;
-                  return (
+              {/* Channel Browser View vs Search/Feed View */}
+              {ytActiveChannelTarget ? (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between gap-2">
                     <button
-                      key={cat.id}
                       type="button"
-                      onClick={() => {
-                        setYtSubmittedQuery('');
-                        setYtSearchInput('');
-                        setActiveYtCategory(cat.id);
-                      }}
-                      className={`shrink-0 min-h-[38px] px-4 rounded-xl text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
-                        active
-                          ? 'bg-red-600 text-white shadow-sm shadow-red-600/25'
-                          : 'bg-white dark:bg-[#10131b] border border-stone-200/90 dark:border-white/[0.08] text-stone-600 dark:text-stone-300 hover:border-stone-300 dark:hover:border-white/20'
-                      }`}
+                      onClick={() => setYtActiveChannelTarget(null)}
+                      className="min-h-[40px] px-3.5 rounded-xl bg-white dark:bg-[#10131b] border border-stone-200/90 dark:border-white/[0.08] text-xs font-semibold inline-flex items-center gap-2 hover:border-stone-300 dark:hover:border-white/20 cursor-pointer transition"
                     >
-                      {cat.label}
+                      <ArrowLeft className="w-4 h-4" />
+                      <span>Aramaya / Akışa dön</span>
                     </button>
-                  );
-                })}
-              </div>
+                  </div>
 
-              {/* YouTube Video Grid / Loading / Error / Empty */}
-              {ytLoading ? (
-                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 pt-1">
-                  {Array.from({ length: 9 }).map((_, idx) => (
-                    <div key={idx} className="space-y-2.5">
-                      <div className="aspect-video rounded-2xl bg-stone-200/75 dark:bg-white/[0.05] animate-pulse" />
-                      <div className="flex gap-2.5">
-                        <div className="w-9 h-9 rounded-full bg-stone-200/75 dark:bg-white/[0.05] animate-pulse shrink-0" />
-                        <div className="flex-1 space-y-1.5">
+                  {/* Channel Header Card */}
+                  {ytChannelDetails && (
+                    <div className="rounded-2xl overflow-hidden border border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#10131b] shadow-xs">
+                      {ytChannelDetails.banner && (
+                        <div className="w-full h-28 sm:h-40 bg-stone-900 overflow-hidden">
+                          <img
+                            src={ytChannelDetails.banner}
+                            alt={`${ytChannelDetails.title} kapak`}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                        </div>
+                      )}
+                      <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                        <div className="flex items-center gap-3.5 min-w-0">
+                          <div
+                            className="w-16 h-16 sm:w-20 sm:h-20 rounded-full overflow-hidden shrink-0 ring-2 ring-white/20 flex items-center justify-center text-lg font-bold text-white"
+                            style={{ backgroundColor: getStationColor(ytChannelDetails.title) }}
+                          >
+                            {ytChannelDetails.avatar ? (
+                              <img
+                                src={ytChannelDetails.avatar}
+                                alt={ytChannelDetails.title}
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <span>{getStationMonogram(ytChannelDetails.title)}</span>
+                            )}
+                          </div>
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex items-center gap-1.5">
+                              <h2 className="text-lg sm:text-xl font-extrabold tracking-tight truncate">
+                                {ytChannelDetails.title}
+                              </h2>
+                              {ytChannelDetails.verified && (
+                                <CheckCircle2 className="w-4 h-4 text-red-500 shrink-0" />
+                              )}
+                            </div>
+                            <div className="text-xs text-stone-500 dark:text-stone-400 truncate tabular-nums">
+                              {[
+                                ytChannelDetails.handle,
+                                ytChannelDetails.subscribers,
+                                ytChannelDetails.videoCount,
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </div>
+                            {ytChannelDetails.description && (
+                              <p className="text-xs text-stone-500 dark:text-stone-400 line-clamp-2 max-w-2xl">
+                                {ytChannelDetails.description}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+
+                        {(() => {
+                          const isSub = ytSubscribedChannels.some(
+                            (c) => c.id === ytChannelDetails.id
+                          );
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => toggleSubscribeYtChannel(ytChannelDetails)}
+                              className={`min-h-[42px] px-4 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer transition ${
+                                isSub
+                                  ? 'bg-stone-200 dark:bg-white/15 text-stone-800 dark:text-white'
+                                  : 'bg-red-600 hover:bg-red-500 text-white shadow-sm shadow-red-600/25'
+                              }`}
+                            >
+                              <Users className="w-4 h-4" />
+                              <span>{isSub ? 'Takip ediliyor' : 'Kanalı takip et'}</span>
+                            </button>
+                          );
+                        })()}
+                      </div>
+
+                      {/* Channel Tabs */}
+                      <div className="flex items-center gap-1.5 px-4 pb-3 border-t border-stone-100 dark:border-white/[0.06] pt-3 overflow-x-auto no-scrollbar">
+                        {(
+                          [
+                            { id: 'videos', label: 'Videolar' },
+                            { id: 'streams', label: 'Canlı Yayınlar' },
+                            { id: 'shorts', label: 'Shorts' },
+                          ] as { id: YouTubeChannelTab; label: string }[]
+                        ).map((t) => (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={() => setYtChannelTab(t.id)}
+                            className={`shrink-0 min-h-[36px] px-4 rounded-xl text-xs font-semibold cursor-pointer transition ${
+                              ytChannelTab === t.id
+                                ? 'bg-red-600 text-white shadow-xs'
+                                : 'bg-stone-100 dark:bg-white/[0.06] text-stone-600 dark:text-stone-300 hover:bg-stone-200 dark:hover:bg-white/[0.12]'
+                            }`}
+                          >
+                            {t.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Channel Video Grid */}
+                  {ytChannelLoading ? (
+                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 pt-1">
+                      {Array.from({ length: 6 }).map((_, idx) => (
+                        <div key={idx} className="space-y-2.5">
+                          <div className="aspect-video rounded-2xl bg-stone-200/75 dark:bg-white/[0.05] animate-pulse" />
                           <div className="h-4 rounded bg-stone-200/75 dark:bg-white/[0.05] animate-pulse w-5/6" />
                           <div className="h-3 rounded bg-stone-200/75 dark:bg-white/[0.05] animate-pulse w-1/2" />
                         </div>
-                      </div>
+                      ))}
                     </div>
-                  ))}
-                </div>
-              ) : ytError ? (
-                <div className="rounded-2xl border border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#10131b] p-8 text-center">
-                  <p className="font-semibold text-stone-800 dark:text-stone-200">{ytError}</p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setYtLoadedOnce(false);
-                    }}
-                    className="mt-4 min-h-[44px] px-5 rounded-xl bg-red-600 text-white text-sm font-semibold cursor-pointer"
-                  >
-                    Tekrar dene
-                  </button>
-                </div>
-              ) : ytVideos.length === 0 ? (
-                <div className="rounded-2xl border border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#10131b] p-10 text-center space-y-2">
-                  <h2 className="text-base font-bold">Video bulunamadı</h2>
-                  <p className="text-sm text-stone-500 dark:text-stone-400 max-w-md mx-auto">
-                    Farklı bir arama kelimesi dene veya kategori seç.
-                  </p>
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-                  {ytVideos.map((video) => {
-                    const isActive = currentYtVideo?.id === video.id;
-                    const isFav = favoritesSet.has(`yt:${video.id}`);
-                    const metaLine = [video.channel, video.views, video.published]
-                      .filter(Boolean)
-                      .join(' · ');
-
-                    return (
-                      <div
-                        key={video.id}
-                        className={`group rounded-2xl overflow-hidden border transition-colors flex flex-col ${
-                          isActive
-                            ? 'bg-rose-50/90 dark:bg-rose-500/[0.11] border-red-500/50 shadow-xs'
-                            : 'bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08] hover:border-stone-300 dark:hover:border-white/20 shadow-xs'
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => openYtVideo(video)}
-                          className="relative w-full aspect-video bg-stone-900 overflow-hidden cursor-pointer block"
-                        >
-                          <img
-                            src={video.thumbnail}
-                            alt={video.title}
-                            referrerPolicy="no-referrer"
-                            loading="lazy"
-                            className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-200"
-                          />
-                          {video.isLive ? (
-                            <span className="absolute bottom-2 right-2 bg-red-600 text-white text-[11px] font-bold px-2 py-0.5 rounded-md shadow-xs">
-                              CANLI
-                            </span>
-                          ) : (
-                            video.duration && (
-                              <span className="absolute bottom-2 right-2 bg-black/80 text-white text-[11px] font-semibold px-1.5 py-0.5 rounded-md tabular-nums">
-                                {video.duration}
-                              </span>
-                            )
-                          )}
-                        </button>
-
-                        <div className="p-3 flex items-start gap-2.5">
-                          <button
-                            type="button"
-                            onClick={() => openYtVideo(video)}
-                            className="flex items-start gap-2.5 flex-1 min-w-0 text-left cursor-pointer"
-                          >
+                  ) : ytChannelError ? (
+                    <div className="rounded-2xl border border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#10131b] p-8 text-center">
+                      <p className="font-semibold">{ytChannelError}</p>
+                    </div>
+                  ) : ytChannelVideos.length === 0 ? (
+                    <div className="rounded-2xl border border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#10131b] p-10 text-center space-y-1.5">
+                      <h3 className="text-base font-bold">Bu sekmede içerik yok</h3>
+                      <p className="text-sm text-stone-500 dark:text-stone-400">
+                        Kanalın Videolar, Canlı Yayınlar veya Shorts sekmelerine göz atabilirsin.
+                      </p>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                        {ytChannelVideos.map((video) => {
+                          const isActive = currentYtVideo?.id === video.id;
+                          const isFav = favoritesSet.has(`yt:${video.id}`);
+                          const metaLine = [video.views, video.published].filter(Boolean).join(' · ');
+                          return (
                             <div
-                              className="w-9 h-9 rounded-full overflow-hidden shrink-0 flex items-center justify-center text-[11px] font-bold text-white mt-0.5"
-                              style={{ backgroundColor: getStationColor(video.channel) }}
+                              key={video.id}
+                              className={`group rounded-2xl overflow-hidden border transition-colors flex flex-col ${
+                                isActive
+                                  ? 'bg-rose-50/90 dark:bg-rose-500/[0.11] border-red-500/50 shadow-xs'
+                                  : 'bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08] hover:border-stone-300 dark:hover:border-white/20 shadow-xs'
+                              }`}
                             >
-                              {video.channelAvatar ? (
+                              <button
+                                type="button"
+                                onClick={() => openYtVideo(video)}
+                                className="relative w-full aspect-video bg-stone-900 overflow-hidden cursor-pointer block"
+                              >
                                 <img
-                                  src={video.channelAvatar}
-                                  alt={video.channel}
+                                  src={video.thumbnail}
+                                  alt={video.title}
                                   referrerPolicy="no-referrer"
                                   loading="lazy"
+                                  className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-200"
+                                />
+                                {video.isLive ? (
+                                  <span className="absolute bottom-2 right-2 bg-red-600 text-white text-[11px] font-bold px-2 py-0.5 rounded-md shadow-xs">
+                                    CANLI
+                                  </span>
+                                ) : (
+                                  video.duration && (
+                                    <span className="absolute bottom-2 right-2 bg-black/80 text-white text-[11px] font-semibold px-1.5 py-0.5 rounded-md tabular-nums">
+                                      {video.duration}
+                                    </span>
+                                  )
+                                )}
+                              </button>
+                              <div className="p-3 flex items-start gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => openYtVideo(video)}
+                                  className="flex-1 min-w-0 text-left cursor-pointer"
+                                >
+                                  <h3 className="text-[14px] font-bold tracking-tight leading-snug line-clamp-2">
+                                    {video.title}
+                                  </h3>
+                                  {metaLine && (
+                                    <div className="text-xs text-stone-500 dark:text-stone-400 mt-1 truncate tabular-nums">
+                                      {metaLine}
+                                    </div>
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleYtFavorite(video)}
+                                  aria-label={
+                                    isFav
+                                      ? `${video.title} favorilerden çıkar`
+                                      : `${video.title} favorilere ekle`
+                                  }
+                                  className={`min-w-[40px] min-h-[40px] -mr-1 -mt-1 flex items-center justify-center rounded-xl transition cursor-pointer shrink-0 ${
+                                    isFav
+                                      ? 'text-rose-600 dark:text-rose-400'
+                                      : 'text-stone-400 hover:text-stone-700 dark:hover:text-stone-200'
+                                  }`}
+                                >
+                                  <Heart className={`w-5 h-5 ${isFav ? 'fill-current' : ''}`} />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {ytChannelContinuation && (
+                        <div className="flex justify-center pt-2">
+                          <button
+                            type="button"
+                            onClick={loadMoreYtChannel}
+                            disabled={ytChannelLoadingMore}
+                            className="min-h-[44px] px-6 rounded-2xl bg-white dark:bg-[#10131b] border border-stone-200/90 dark:border-white/[0.10] hover:border-red-500/60 text-sm font-semibold cursor-pointer transition disabled:opacity-60"
+                          >
+                            {ytChannelLoadingMore ? 'Yükleniyor…' : 'Daha fazla video yükle'}
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              ) : (
+                <>
+                  {/* Followed Channels Quick Strip */}
+                  {ytSubscribedChannels.length > 0 && !ytSubmittedQuery && (
+                    <section className="space-y-2">
+                      <div className="flex items-center justify-between px-0.5">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-stone-400 dark:text-stone-500">
+                          Takip Edilen Kanallar
+                        </span>
+                        <span className="text-xs text-stone-400 dark:text-stone-500 font-mono-num">
+                          {ytSubscribedChannels.length} kanal
+                        </span>
+                      </div>
+                      <div className="flex items-stretch gap-2.5 overflow-x-auto no-scrollbar pb-1">
+                        {ytSubscribedChannels.map((ch) => (
+                          <button
+                            key={ch.id}
+                            type="button"
+                            onClick={() => openYtChannel(ch.id, ch.title, ch.avatar)}
+                            className="shrink-0 w-[100px] rounded-2xl p-2.5 bg-white dark:bg-[#10131b] border border-stone-200/90 dark:border-white/[0.08] hover:border-red-500/50 text-center cursor-pointer transition flex flex-col items-center gap-1.5"
+                          >
+                            <div
+                              className="w-11 h-11 rounded-full overflow-hidden flex items-center justify-center text-xs font-bold text-white shrink-0"
+                              style={{ backgroundColor: getStationColor(ch.title) }}
+                            >
+                              {ch.avatar ? (
+                                <img
+                                  src={ch.avatar}
+                                  alt={ch.title}
+                                  referrerPolicy="no-referrer"
                                   className="w-full h-full object-cover"
                                 />
                               ) : (
-                                <span>{getStationMonogram(video.channel)}</span>
+                                <span>{getStationMonogram(ch.title)}</span>
                               )}
                             </div>
-
-                            <div className="flex-1 min-w-0">
-                              <h3 className="text-[14px] font-bold tracking-tight leading-snug line-clamp-2">
-                                {video.title}
-                              </h3>
-                              <div className="text-xs text-stone-500 dark:text-stone-400 mt-1 line-clamp-1 tabular-nums">
-                                {metaLine}
-                              </div>
-                            </div>
+                            <span className="text-[11px] font-bold line-clamp-1 w-full">
+                              {ch.title}
+                            </span>
                           </button>
+                        ))}
+                      </div>
+                    </section>
+                  )}
 
+                  {/* Search Type & Sort Bar */}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                      {(
+                        [
+                          { id: 'all', label: 'Tümü' },
+                          { id: 'videos', label: 'Videolar' },
+                          { id: 'channels', label: 'Kanallar' },
+                          { id: 'live', label: 'Canlı' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setYtSearchType(opt.id)}
+                          className={`shrink-0 min-h-[34px] px-3 rounded-xl text-xs font-semibold cursor-pointer transition ${
+                            ytSearchType === opt.id
+                              ? 'bg-stone-900 dark:bg-white text-white dark:text-stone-900'
+                              : 'bg-white dark:bg-[#10131b] border border-stone-200/90 dark:border-white/[0.08] text-stone-600 dark:text-stone-300'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {ytSearchType !== 'channels' && (
+                      <select
+                        aria-label="YouTube sıralama"
+                        value={ytSearchSort}
+                        onChange={(e) =>
+                          setYtSearchSort(e.target.value as 'relevance' | 'date' | 'views')
+                        }
+                        className="min-h-[34px] px-3 rounded-xl border border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#10131b] text-xs font-semibold outline-none cursor-pointer"
+                      >
+                        <option value="relevance">İlgi düzeyi</option>
+                        <option value="date">En yeni</option>
+                        <option value="views">En çok izlenen</option>
+                      </select>
+                    )}
+                  </div>
+
+                  {/* YouTube Category Chips */}
+                  <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                    {YOUTUBE_CATEGORIES.map((cat) => {
+                      const active = !ytSubmittedQuery && activeYtCategory === cat.id;
+                      return (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          onClick={() => {
+                            setYtSubmittedQuery('');
+                            setYtSearchInput('');
+                            setActiveYtCategory(cat.id);
+                          }}
+                          className={`shrink-0 min-h-[38px] px-4 rounded-xl text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                            active
+                              ? 'bg-red-600 text-white shadow-sm shadow-red-600/25'
+                              : 'bg-white dark:bg-[#10131b] border border-stone-200/90 dark:border-white/[0.08] text-stone-600 dark:text-stone-300 hover:border-stone-300 dark:hover:border-white/20'
+                          }`}
+                        >
+                          {cat.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* YouTube Results / Loading / Error / Empty */}
+                  {ytLoading ? (
+                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 pt-1">
+                      {Array.from({ length: 9 }).map((_, idx) => (
+                        <div key={idx} className="space-y-2.5">
+                          <div className="aspect-video rounded-2xl bg-stone-200/75 dark:bg-white/[0.05] animate-pulse" />
+                          <div className="flex gap-2.5">
+                            <div className="w-9 h-9 rounded-full bg-stone-200/75 dark:bg-white/[0.05] animate-pulse shrink-0" />
+                            <div className="flex-1 space-y-1.5">
+                              <div className="h-4 rounded bg-stone-200/75 dark:bg-white/[0.05] animate-pulse w-5/6" />
+                              <div className="h-3 rounded bg-stone-200/75 dark:bg-white/[0.05] animate-pulse w-1/2" />
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : ytError ? (
+                    <div className="rounded-2xl border border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#10131b] p-8 text-center">
+                      <p className="font-semibold text-stone-800 dark:text-stone-200">{ytError}</p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setYtLoadedOnce(false);
+                        }}
+                        className="mt-4 min-h-[44px] px-5 rounded-xl bg-red-600 text-white text-sm font-semibold cursor-pointer"
+                      >
+                        Tekrar dene
+                      </button>
+                    </div>
+                  ) : ytVideos.length === 0 && ytChannels.length === 0 ? (
+                    <div className="rounded-2xl border border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#10131b] p-10 text-center space-y-2">
+                      <h2 className="text-base font-bold">Sonuç bulunamadı</h2>
+                      <p className="text-sm text-stone-500 dark:text-stone-400 max-w-md mx-auto">
+                        Farklı bir arama kelimesi dene veya Kanallar / Videolar filtresini değiştir.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-5">
+                      {/* Matching Channels */}
+                      {ytChannels.length > 0 && (
+                        <section className="space-y-2.5">
+                          <div className="flex items-center justify-between px-0.5">
+                            <span className="text-[11px] font-bold uppercase tracking-wider text-stone-400 dark:text-stone-500">
+                              Kanallar
+                            </span>
+                            <span className="text-xs text-stone-400 dark:text-stone-500 font-mono-num">
+                              {ytChannels.length} kanal
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                            {ytChannels.map((ch) => {
+                              const isSub = ytSubscribedChannels.some((s) => s.id === ch.id);
+                              const subMeta = [ch.handle, ch.subscribers].filter(Boolean).join(' · ');
+                              return (
+                                <div
+                                  key={ch.id}
+                                  className="rounded-2xl p-3 bg-white dark:bg-[#10131b] border border-stone-200/90 dark:border-white/[0.08] hover:border-red-500/40 shadow-xs flex items-center gap-3 transition"
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => openYtChannel(ch.id, ch.title, ch.avatar)}
+                                    className="flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer"
+                                  >
+                                    <div
+                                      className="w-13 h-13 rounded-full overflow-hidden shrink-0 flex items-center justify-center text-sm font-bold text-white"
+                                      style={{ backgroundColor: getStationColor(ch.title) }}
+                                    >
+                                      {ch.avatar ? (
+                                        <img
+                                          src={ch.avatar}
+                                          alt={ch.title}
+                                          referrerPolicy="no-referrer"
+                                          loading="lazy"
+                                          className="w-full h-full object-cover"
+                                        />
+                                      ) : (
+                                        <span>{getStationMonogram(ch.title)}</span>
+                                      )}
+                                    </div>
+                                    <div className="flex-1 min-w-0">
+                                      <div className="flex items-center gap-1.5">
+                                        <span className="text-[14px] font-bold truncate">
+                                          {ch.title}
+                                        </span>
+                                        {ch.verified && (
+                                          <CheckCircle2 className="w-3.5 h-3.5 text-red-500 shrink-0" />
+                                        )}
+                                      </div>
+                                      {subMeta && (
+                                        <div className="text-xs text-stone-500 dark:text-stone-400 truncate mt-0.5 tabular-nums">
+                                          {subMeta}
+                                        </div>
+                                      )}
+                                      {ch.description && (
+                                        <div className="text-[11px] text-stone-400 dark:text-stone-500 line-clamp-1 mt-0.5">
+                                          {ch.description}
+                                        </div>
+                                      )}
+                                    </div>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleSubscribeYtChannel(ch)}
+                                    className={`min-h-[36px] px-3 rounded-xl text-xs font-semibold shrink-0 cursor-pointer transition ${
+                                      isSub
+                                        ? 'bg-stone-200 dark:bg-white/15 text-stone-700 dark:text-white'
+                                        : 'bg-red-600 hover:bg-red-500 text-white'
+                                    }`}
+                                  >
+                                    {isSub ? 'Takipte' : 'Takip et'}
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </section>
+                      )}
+
+                      {/* Video Grid */}
+                      {ytVideos.length > 0 && (
+                        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                          {ytVideos.map((video) => {
+                            const isActive = currentYtVideo?.id === video.id;
+                            const isFav = favoritesSet.has(`yt:${video.id}`);
+                            const metaLine = [video.channel, video.views, video.published]
+                              .filter(Boolean)
+                              .join(' · ');
+
+                            return (
+                              <div
+                                key={video.id}
+                                className={`group rounded-2xl overflow-hidden border transition-colors flex flex-col ${
+                                  isActive
+                                    ? 'bg-rose-50/90 dark:bg-rose-500/[0.11] border-red-500/50 shadow-xs'
+                                    : 'bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08] hover:border-stone-300 dark:hover:border-white/20 shadow-xs'
+                                }`}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => openYtVideo(video)}
+                                  className="relative w-full aspect-video bg-stone-900 overflow-hidden cursor-pointer block"
+                                >
+                                  <img
+                                    src={video.thumbnail}
+                                    alt={video.title}
+                                    referrerPolicy="no-referrer"
+                                    loading="lazy"
+                                    className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-200"
+                                  />
+                                  {video.isLive ? (
+                                    <span className="absolute bottom-2 right-2 bg-red-600 text-white text-[11px] font-bold px-2 py-0.5 rounded-md shadow-xs">
+                                      CANLI
+                                    </span>
+                                  ) : (
+                                    video.duration && (
+                                      <span className="absolute bottom-2 right-2 bg-black/80 text-white text-[11px] font-semibold px-1.5 py-0.5 rounded-md tabular-nums">
+                                        {video.duration}
+                                      </span>
+                                    )
+                                  )}
+                                </button>
+
+                                <div className="p-3 flex items-start gap-2.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (video.channelId) {
+                                        openYtChannel(
+                                          video.channelId,
+                                          video.channel,
+                                          video.channelAvatar
+                                        );
+                                      } else {
+                                        openYtVideo(video);
+                                      }
+                                    }}
+                                    title={
+                                      video.channelId
+                                        ? `${video.channel} kanalına git`
+                                        : video.channel
+                                    }
+                                    className="w-9 h-9 rounded-full overflow-hidden shrink-0 flex items-center justify-center text-[11px] font-bold text-white mt-0.5 cursor-pointer"
+                                    style={{ backgroundColor: getStationColor(video.channel) }}
+                                  >
+                                    {video.channelAvatar ? (
+                                      <img
+                                        src={video.channelAvatar}
+                                        alt={video.channel}
+                                        referrerPolicy="no-referrer"
+                                        loading="lazy"
+                                        className="w-full h-full object-cover"
+                                      />
+                                    ) : (
+                                      <span>{getStationMonogram(video.channel)}</span>
+                                    )}
+                                  </button>
+
+                                  <div className="flex-1 min-w-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => openYtVideo(video)}
+                                      className="text-left w-full cursor-pointer"
+                                    >
+                                      <h3 className="text-[14px] font-bold tracking-tight leading-snug line-clamp-2">
+                                        {video.title}
+                                      </h3>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (video.channelId) {
+                                          openYtChannel(
+                                            video.channelId,
+                                            video.channel,
+                                            video.channelAvatar
+                                          );
+                                        } else {
+                                          openYtVideo(video);
+                                        }
+                                      }}
+                                      className={`text-left text-xs text-stone-500 dark:text-stone-400 mt-1 line-clamp-1 tabular-nums ${
+                                        video.channelId
+                                          ? 'hover:text-red-500 dark:hover:text-red-400 cursor-pointer'
+                                          : 'cursor-default'
+                                      }`}
+                                    >
+                                      {metaLine}
+                                    </button>
+                                  </div>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleYtFavorite(video)}
+                                    aria-label={
+                                      isFav
+                                        ? `${video.title} favorilerden çıkar`
+                                        : `${video.title} favorilere ekle`
+                                    }
+                                    className={`min-w-[44px] min-h-[44px] -mr-1.5 -mt-1 flex items-center justify-center rounded-xl transition cursor-pointer shrink-0 ${
+                                      isFav
+                                        ? 'text-rose-600 dark:text-rose-400'
+                                        : 'text-stone-400 hover:text-stone-700 dark:hover:text-stone-200'
+                                    }`}
+                                  >
+                                    <Heart className={`w-5 h-5 ${isFav ? 'fill-current' : ''}`} />
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {ytSearchContinuation && (
+                        <div className="flex justify-center pt-1">
                           <button
                             type="button"
-                            onClick={() => toggleYtFavorite(video)}
-                            aria-label={
-                              isFav
-                                ? `${video.title} favorilerden çıkar`
-                                : `${video.title} favorilere ekle`
-                            }
-                            className={`min-w-[44px] min-h-[44px] -mr-1.5 -mt-1 flex items-center justify-center rounded-xl transition cursor-pointer shrink-0 ${
-                              isFav
-                                ? 'text-rose-600 dark:text-rose-400'
-                                : 'text-stone-400 hover:text-stone-700 dark:hover:text-stone-200'
-                            }`}
+                            onClick={loadMoreYtSearch}
+                            disabled={ytLoadingMore}
+                            className="min-h-[44px] px-6 rounded-2xl bg-white dark:bg-[#10131b] border border-stone-200/90 dark:border-white/[0.10] hover:border-red-500/60 text-sm font-semibold cursor-pointer transition disabled:opacity-60"
                           >
-                            <Heart className={`w-5 h-5 ${isFav ? 'fill-current' : ''}`} />
+                            {ytLoadingMore ? 'Yükleniyor…' : 'Daha fazla yükle'}
                           </button>
                         </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                      )}
+                    </div>
+                  )}
+                </>
               )}
             </div>
           ) : (
@@ -2569,14 +3213,17 @@ export default function App() {
                   <div className="flex items-stretch gap-2.5 overflow-x-auto no-scrollbar snap-x pb-1">
                     {carPresetStations.map((preset) => {
                       const active = currentStation?.stationuuid === preset.stationuuid;
+                      const playingHere = active && isPlaying;
                       return (
                         <button
                           key={`quick-${preset.stationuuid}`}
                           type="button"
                           onClick={() => playStation(preset)}
                           className={`w-[126px] sm:w-[138px] shrink-0 snap-start rounded-2xl p-3 border text-left transition cursor-pointer flex flex-col justify-between gap-2.5 active:scale-[0.98] ${
-                            active
+                            playingHere
                               ? 'bg-rose-600 text-white border-rose-500 shadow-md shadow-rose-600/25'
+                              : active
+                              ? 'bg-white dark:bg-[#10131b] border-rose-500/35 dark:border-rose-400/30 shadow-xs'
                               : 'bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08] hover:border-stone-300 dark:hover:border-white/20 shadow-xs'
                           }`}
                         >
@@ -2591,12 +3238,12 @@ export default function App() {
                             <span
                               aria-hidden="true"
                               className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
-                                active
+                                playingHere
                                   ? 'bg-white/20 text-white'
                                   : 'bg-stone-100 dark:bg-white/[0.06] text-stone-500 dark:text-stone-300'
                               }`}
                             >
-                              {active && isPlaying ? (
+                              {playingHere ? (
                                 <Pause className="w-3.5 h-3.5 fill-current" />
                               ) : (
                                 <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
@@ -2609,7 +3256,7 @@ export default function App() {
                             </div>
                             <div
                               className={`text-[11px] truncate mt-0.5 ${
-                                active
+                                playingHere
                                   ? 'text-rose-100'
                                   : 'text-stone-500 dark:text-stone-400'
                               }`}
@@ -2837,6 +3484,7 @@ export default function App() {
 
                       const station = entry.station;
                       const isActive = currentStation?.stationuuid === station.stationuuid;
+                      const isPlayingHere = isActive && isPlaying;
                       const isFav = favoritesSet.has(station.stationuuid);
                       const primaryTag = station.tags
                         ? station.tags.split(',')[0].trim()
@@ -2852,8 +3500,10 @@ export default function App() {
                         <div
                           key={station.stationuuid}
                           className={`group flex items-center gap-2.5 rounded-2xl p-3 border transition-colors ${
-                            isActive
+                            isPlayingHere
                               ? 'bg-rose-50/90 dark:bg-rose-500/[0.11] border-rose-500/50 shadow-xs'
+                              : isActive
+                              ? 'bg-white dark:bg-[#10131b] border-rose-500/30 dark:border-rose-400/25 shadow-xs'
                               : 'bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08] hover:border-stone-300 dark:hover:border-white/20 shadow-xs'
                           }`}
                         >
@@ -2879,7 +3529,7 @@ export default function App() {
                               aria-hidden="true"
                               className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 text-rose-600 dark:text-rose-400 bg-rose-600/[0.07] dark:bg-rose-500/[0.12]"
                             >
-                              {isActive && isPlaying && !isBuffering && !isReconnecting ? (
+                              {isPlayingHere && !isBuffering && !isReconnecting ? (
                                 <span className="flex items-end gap-0.5 h-3.5">
                                   <span className="eq-bar w-0.5 h-2 rounded-full bg-rose-600 dark:bg-rose-400" />
                                   <span
@@ -2891,10 +3541,8 @@ export default function App() {
                                     style={{ animationDelay: '-0.6s' }}
                                   />
                                 </span>
-                              ) : isActive && isPlaying ? (
+                              ) : isPlayingHere ? (
                                 <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse" />
-                              ) : isActive ? (
-                                <Pause className="w-3.5 h-3.5 fill-current" />
                               ) : (
                                 <Play className="w-3.5 h-3.5 fill-current ml-0.5 opacity-85 group-hover:opacity-100" />
                               )}
@@ -2969,6 +3617,7 @@ export default function App() {
                       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
                         {group.items.map((station) => {
                           const isActive = currentStation?.stationuuid === station.stationuuid;
+                          const isPlayingHere = isActive && isPlaying;
                           const isFav = favoritesSet.has(station.stationuuid);
                           const primaryTag = station.tags
                             ? station.tags.split(',')[0].trim()
@@ -2984,8 +3633,10 @@ export default function App() {
                             <div
                               key={station.stationuuid}
                               className={`group flex items-center gap-2.5 rounded-2xl p-3 border transition-colors ${
-                                isActive
+                                isPlayingHere
                                   ? 'bg-rose-50/90 dark:bg-rose-500/[0.11] border-rose-500/50 shadow-xs'
+                                  : isActive
+                                  ? 'bg-white dark:bg-[#10131b] border-rose-500/30 dark:border-rose-400/25 shadow-xs'
                                   : 'bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08] hover:border-stone-300 dark:hover:border-white/20 shadow-xs'
                               }`}
                             >
@@ -3014,7 +3665,7 @@ export default function App() {
                                   aria-hidden="true"
                                   className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 text-rose-600 dark:text-rose-400 bg-rose-600/[0.07] dark:bg-rose-500/[0.12]"
                                 >
-                                  {isActive && isPlaying && !isBuffering && !isReconnecting ? (
+                                  {isPlayingHere && !isBuffering && !isReconnecting ? (
                                     <span className="flex items-end gap-0.5 h-3.5">
                                       <span className="eq-bar w-0.5 h-2 rounded-full bg-rose-600 dark:bg-rose-400" />
                                       <span
@@ -3026,10 +3677,8 @@ export default function App() {
                                         style={{ animationDelay: '-0.6s' }}
                                       />
                                     </span>
-                                  ) : isActive && isPlaying ? (
+                                  ) : isPlayingHere ? (
                                     <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse" />
-                                  ) : isActive ? (
-                                    <Pause className="w-3.5 h-3.5 fill-current" />
                                   ) : (
                                     <Play className="w-3.5 h-3.5 fill-current ml-0.5 opacity-85 group-hover:opacity-100" />
                                   )}
@@ -3373,6 +4022,7 @@ export default function App() {
         isFavorite={currentYtVideo ? favoritesSet.has(`yt:${currentYtVideo.id}`) : false}
         onClose={() => setCurrentYtVideo(null)}
         onSelectVideo={openYtVideo}
+        onOpenChannel={openYtChannel}
         onPrev={() => stepYtVideo(-1)}
         onNext={() => stepYtVideo(1)}
         onToggleFavorite={() => toggleYtFavorite(currentYtVideo)}

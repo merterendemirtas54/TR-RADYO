@@ -240,12 +240,30 @@ interface YouTubeVideoItem {
   id: string;
   title: string;
   channel: string;
+  channelId?: string;
   channelAvatar?: string;
   thumbnail: string;
   duration?: string;
   views?: string;
   published?: string;
   isLive?: boolean;
+  isShort?: boolean;
+}
+
+interface YouTubeChannelItem {
+  id: string;
+  title: string;
+  handle?: string;
+  avatar: string;
+  subscribers?: string;
+  description?: string;
+  verified?: boolean;
+  url?: string;
+}
+
+interface YouTubeChannelDetails extends YouTubeChannelItem {
+  banner?: string;
+  videoCount?: string;
 }
 
 const YOUTUBE_CATEGORY_CONFIG: Record<string, { query: string; liveOnly?: boolean }> = {
@@ -261,7 +279,14 @@ const YOUTUBE_CATEGORY_CONFIG: Record<string, { query: string; liveOnly?: boolea
   teknoloji: { query: 'teknoloji inceleme türkçe' },
 };
 
-const ytSearchCache = new Map<string, { timestamp: number; videos: YouTubeVideoItem[] }>();
+const ytSearchCache = new Map<
+  string,
+  { timestamp: number; videos: YouTubeVideoItem[]; channels: YouTubeChannelItem[]; continuation?: string }
+>();
+const ytChannelCache = new Map<
+  string,
+  { timestamp: number; channel: YouTubeChannelDetails; videos: YouTubeVideoItem[]; continuation?: string }
+>();
 const YT_CACHE_TTL_MS = 5 * 60 * 1000;
 const YT_HEADERS = {
   'User-Agent':
@@ -284,8 +309,8 @@ function sanitizeYtImageUrl(raw: unknown): string {
   }
 }
 
-function extractYtInitialData(html: string): Record<string, unknown> | null {
-  const marker = 'var ytInitialData = ';
+function extractYtJsonVar(html: string, varName: string): Record<string, unknown> | null {
+  const marker = `var ${varName} = `;
   const idx = html.indexOf(marker);
   if (idx === -1) return null;
   const start = idx + marker.length;
@@ -298,6 +323,10 @@ function extractYtInitialData(html: string): Record<string, unknown> | null {
   }
 }
 
+function extractYtInitialData(html: string): Record<string, unknown> | null {
+  return extractYtJsonVar(html, 'ytInitialData');
+}
+
 function ytRunsText(node: unknown): string {
   if (!node || typeof node !== 'object') return '';
   const n = node as { simpleText?: unknown; content?: unknown; runs?: Array<{ text?: string }> };
@@ -307,12 +336,33 @@ function ytRunsText(node: unknown): string {
   return '';
 }
 
-function parseYtSearchRenderer(v: Record<string, unknown>): YouTubeVideoItem | null {
+function ytBrowseIdFromRuns(node: unknown): string | undefined {
+  if (!node || typeof node !== 'object') return undefined;
+  const runs = (node as { runs?: Array<{ navigationEndpoint?: { browseEndpoint?: { browseId?: string } } }> }).runs;
+  if (!Array.isArray(runs)) return undefined;
+  for (const r of runs) {
+    const id = r.navigationEndpoint?.browseEndpoint?.browseId;
+    if (id && /^UC[a-zA-Z0-9_-]{22}$/.test(id)) return id;
+  }
+  return undefined;
+}
+
+function parseYtSearchRenderer(
+  v: Record<string, unknown>,
+  fallbackChannel?: string,
+  fallbackChannelId?: string,
+  fallbackAvatar?: string
+): YouTubeVideoItem | null {
   const id = String(v.videoId || '');
   if (!/^[a-zA-Z0-9_-]{11}$/.test(id)) return null;
   const title = ytRunsText(v.title).trim();
   if (!title) return null;
-  const channel = ytRunsText(v.ownerText) || ytRunsText(v.longBylineText) || 'YouTube';
+  const channel = ytRunsText(v.ownerText) || ytRunsText(v.longBylineText) || ytRunsText(v.shortBylineText) || fallbackChannel || 'YouTube';
+  const channelId =
+    ytBrowseIdFromRuns(v.ownerText) ||
+    ytBrowseIdFromRuns(v.longBylineText) ||
+    ytBrowseIdFromRuns(v.shortBylineText) ||
+    fallbackChannelId;
   const duration = ytRunsText(v.lengthText).trim() || undefined;
   const badges = Array.isArray(v.badges) ? (v.badges as Array<Record<string, unknown>>) : [];
   const badgeLive = badges.some((b) => {
@@ -327,7 +377,7 @@ function parseYtSearchRenderer(v: Record<string, unknown>): YouTubeVideoItem | n
     const st = (o.thumbnailOverlayTimeStatusRenderer as { style?: string } | undefined)?.style;
     return st === 'LIVE';
   });
-  const isLive = Boolean(badgeLive || overlayLive || !duration);
+  const isLive = Boolean(badgeLive || overlayLive || (!duration && !v.lengthText && !fallbackChannel));
   const views = ytRunsText(v.shortViewCountText) || ytRunsText(v.viewCountText) || undefined;
   const published = ytRunsText(v.publishedTimeText) || undefined;
 
@@ -341,12 +391,14 @@ function parseYtSearchRenderer(v: Record<string, unknown>): YouTubeVideoItem | n
         | { channelThumbnailWithLinkRenderer?: { thumbnail?: { thumbnails?: Array<{ url?: string }> } } }
         | undefined
     )?.channelThumbnailWithLinkRenderer?.thumbnail?.thumbnails || [];
-  const channelAvatar = sanitizeYtImageUrl(avatarThumbs[avatarThumbs.length - 1]?.url) || undefined;
+  const channelAvatar =
+    sanitizeYtImageUrl(avatarThumbs[avatarThumbs.length - 1]?.url) || fallbackAvatar || undefined;
 
   return {
     id,
     title,
     channel,
+    channelId,
     channelAvatar,
     thumbnail,
     duration,
@@ -356,7 +408,110 @@ function parseYtSearchRenderer(v: Record<string, unknown>): YouTubeVideoItem | n
   };
 }
 
-function parseYtLockupViewModel(l: Record<string, unknown>): YouTubeVideoItem | null {
+function parseYtChannelRenderer(c: Record<string, unknown>): YouTubeChannelItem | null {
+  const id = String(c.channelId || '');
+  if (!/^UC[a-zA-Z0-9_-]{22}$/.test(id)) return null;
+  const title = ytRunsText(c.title).trim();
+  if (!title) return null;
+
+  const subA = ytRunsText(c.subscriberCountText).trim();
+  const subB = ytRunsText(c.videoCountText).trim();
+  let handle: string | undefined;
+  let subscribers: string | undefined;
+
+  if (subA.startsWith('@')) {
+    handle = subA;
+  } else if (subA) {
+    subscribers = subA;
+  }
+  if (subB) {
+    if (/abone|subscriber/i.test(subB)) subscribers = subB;
+    else if (!subscribers) subscribers = subB;
+  }
+  const canonicalUrl = String(
+    (c.navigationEndpoint as { browseEndpoint?: { canonicalBaseUrl?: string } } | undefined)
+      ?.browseEndpoint?.canonicalBaseUrl || ''
+  ).trim();
+  if (!handle && canonicalUrl.startsWith('/@')) {
+    try {
+      handle = decodeURIComponent(canonicalUrl.slice(1));
+    } catch {
+      handle = canonicalUrl.slice(1);
+    }
+  }
+
+  const thumbs = (c.thumbnail as { thumbnails?: Array<{ url?: string }> } | undefined)?.thumbnails || [];
+  const avatar = sanitizeYtImageUrl(thumbs[thumbs.length - 1]?.url);
+  const description = ytRunsText(c.descriptionSnippet).trim() || undefined;
+  const badges = Array.isArray(c.ownerBadges) ? (c.ownerBadges as Array<Record<string, unknown>>) : [];
+  const verified = badges.some((b) => {
+    const style = String((b.metadataBadgeRenderer as { style?: string } | undefined)?.style || '');
+    return style.includes('VERIFIED') || style.includes('ARTIST');
+  });
+
+  return {
+    id,
+    title,
+    handle,
+    avatar,
+    subscribers,
+    description,
+    verified,
+    url: canonicalUrl ? `https://www.youtube.com${canonicalUrl}` : `https://www.youtube.com/channel/${id}`,
+  };
+}
+
+function parseYtShortsLockup(
+  s: Record<string, unknown>,
+  fallbackChannel?: string,
+  fallbackChannelId?: string,
+  fallbackAvatar?: string
+): YouTubeVideoItem | null {
+  const reel = (
+    s.onTap as
+      | { innertubeCommand?: { reelWatchEndpoint?: { videoId?: string; thumbnail?: { thumbnails?: Array<{ url?: string }> } } } }
+      | undefined
+  )?.innertubeCommand?.reelWatchEndpoint;
+  const entityId = String(s.entityId || '').replace(/^shorts-shelf-item-/, '');
+  const id = String(reel?.videoId || entityId);
+  if (!/^[a-zA-Z0-9_-]{11}$/.test(id)) return null;
+
+  const overlayMeta = s.overlayMetadata as
+    | { primaryText?: unknown; secondaryText?: unknown }
+    | undefined;
+  let title = ytRunsText(overlayMeta?.primaryText).trim();
+  let views = ytRunsText(overlayMeta?.secondaryText).trim() || undefined;
+  if (!title) {
+    const acc = String(s.accessibilityText || '')
+      .replace(/\s*-\s*kısa videoyu oynat$/i, '')
+      .replace(/\s*-\s*play Short$/i, '')
+      .trim();
+    title = acc || 'YouTube Shorts';
+  }
+
+  const thumbs = reel?.thumbnail?.thumbnails || [];
+  const thumbnail =
+    sanitizeYtImageUrl(thumbs[thumbs.length - 1]?.url) || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
+
+  return {
+    id,
+    title,
+    channel: fallbackChannel || 'YouTube Shorts',
+    channelId: fallbackChannelId,
+    channelAvatar: fallbackAvatar,
+    thumbnail,
+    duration: 'Shorts',
+    views,
+    isShort: true,
+  };
+}
+
+function parseYtLockupViewModel(
+  l: Record<string, unknown>,
+  fallbackChannel?: string,
+  fallbackChannelId?: string,
+  fallbackAvatar?: string
+): YouTubeVideoItem | null {
   const id = String(l.contentId || '');
   if (!/^[a-zA-Z0-9_-]{11}$/.test(id)) return null;
   const meta = (l.metadata as { lockupMetadataViewModel?: Record<string, unknown> } | undefined)
@@ -368,14 +523,30 @@ function parseYtLockupViewModel(l: Record<string, unknown>): YouTubeVideoItem | 
   const rows =
     (
       meta.metadata as
-        | { contentMetadataViewModel?: { metadataRows?: Array<{ metadataParts?: Array<{ text?: { content?: string } }> }> } }
+        | {
+            contentMetadataViewModel?: {
+              metadataRows?: Array<{ metadataParts?: Array<{ text?: { content?: string } }> }>;
+            };
+          }
         | undefined
     )?.contentMetadataViewModel?.metadataRows || [];
 
-  const channel = rows[0]?.metadataParts?.[0]?.text?.content?.trim() || 'YouTube';
-  const row1Parts = rows[1]?.metadataParts || [];
-  const views = row1Parts[0]?.text?.content?.trim() || undefined;
-  const published = row1Parts[1]?.text?.content?.trim() || undefined;
+  const row0Text = rows[0]?.metadataParts?.[0]?.text?.content?.trim() || '';
+  const row0IsStats = /\bgörüntüleme\b|\bviews?\b/i.test(row0Text);
+
+  let channel = fallbackChannel || 'YouTube';
+  let views: string | undefined;
+  let published: string | undefined;
+
+  if (row0IsStats) {
+    views = row0Text || undefined;
+    published = rows[0]?.metadataParts?.[1]?.text?.content?.trim() || undefined;
+  } else {
+    channel = row0Text || fallbackChannel || 'YouTube';
+    const row1Parts = rows[1]?.metadataParts || [];
+    views = row1Parts[0]?.text?.content?.trim() || undefined;
+    published = row1Parts[1]?.text?.content?.trim() || undefined;
+  }
 
   const thumbSources =
     (
@@ -401,18 +572,29 @@ function parseYtLockupViewModel(l: Record<string, unknown>): YouTubeVideoItem | 
   const duration = badge?.text?.trim() || undefined;
   const isLive = Boolean(badge?.badgeStyle?.includes('LIVE') || /canl[ıi]|live/i.test(duration || ''));
 
-  const avatarSources =
-    (
-      meta.image as
-        | { decoratedAvatarViewModel?: { avatar?: { avatarViewModel?: { image?: { sources?: Array<{ url?: string }> } } } } }
-        | undefined
-    )?.decoratedAvatarViewModel?.avatar?.avatarViewModel?.image?.sources || [];
-  const channelAvatar = sanitizeYtImageUrl(avatarSources[avatarSources.length - 1]?.url) || undefined;
+  const avatarObj = (
+    meta.image as
+      | {
+          decoratedAvatarViewModel?: {
+            avatar?: { avatarViewModel?: { image?: { sources?: Array<{ url?: string }> } } };
+            rendererContext?: { commandContext?: { onTap?: { innertubeCommand?: { browseEndpoint?: { browseId?: string } } } } };
+          };
+        }
+      | undefined
+  )?.decoratedAvatarViewModel;
+  const avatarSources = avatarObj?.avatar?.avatarViewModel?.image?.sources || [];
+  const channelAvatar = sanitizeYtImageUrl(avatarSources[avatarSources.length - 1]?.url) || fallbackAvatar || undefined;
+  const extractedChannelId =
+    avatarObj?.rendererContext?.commandContext?.onTap?.innertubeCommand?.browseEndpoint?.browseId;
+  const channelId =
+    (extractedChannelId && /^UC[a-zA-Z0-9_-]{22}$/.test(extractedChannelId) ? extractedChannelId : undefined) ||
+    fallbackChannelId;
 
   return {
     id,
     title,
     channel,
+    channelId,
     channelAvatar,
     thumbnail,
     duration: isLive ? undefined : duration,
@@ -422,11 +604,137 @@ function parseYtLockupViewModel(l: Record<string, unknown>): YouTubeVideoItem | 
   };
 }
 
-async function fetchYouTubeSearch(queryText: string, liveOnly = false): Promise<YouTubeVideoItem[]> {
-  const cacheKey = `${liveOnly ? 'live:' : ''}${queryText.toLowerCase()}`;
+function collectSearchRenderers(
+  nodes: Array<Record<string, unknown>>,
+  videos: YouTubeVideoItem[],
+  channels: YouTubeChannelItem[],
+  seenVideos: Set<string>,
+  seenChannels: Set<string>
+): string | undefined {
+  let continuation: string | undefined;
+
+  const visitItem = (item: Record<string, unknown>) => {
+    if (item.videoRenderer) {
+      const parsed = parseYtSearchRenderer(item.videoRenderer as Record<string, unknown>);
+      if (parsed && !seenVideos.has(parsed.id)) {
+        seenVideos.add(parsed.id);
+        videos.push(parsed);
+      }
+    } else if (item.channelRenderer) {
+      const parsed = parseYtChannelRenderer(item.channelRenderer as Record<string, unknown>);
+      if (parsed && !seenChannels.has(parsed.id)) {
+        seenChannels.add(parsed.id);
+        channels.push(parsed);
+      }
+    } else if (item.lockupViewModel) {
+      const parsed = parseYtLockupViewModel(item.lockupViewModel as Record<string, unknown>);
+      if (parsed && !seenVideos.has(parsed.id)) {
+        seenVideos.add(parsed.id);
+        videos.push(parsed);
+      }
+    } else if (item.shortsLockupViewModel) {
+      const parsed = parseYtShortsLockup(item.shortsLockupViewModel as Record<string, unknown>);
+      if (parsed && !seenVideos.has(parsed.id)) {
+        seenVideos.add(parsed.id);
+        videos.push(parsed);
+      }
+    } else if (item.shelfRenderer) {
+      const shelfContent = (item.shelfRenderer as { content?: Record<string, unknown> }).content;
+      const shelfItems =
+        (shelfContent?.verticalListRenderer as { items?: Array<Record<string, unknown>> } | undefined)?.items ||
+        (shelfContent?.horizontalListRenderer as { items?: Array<Record<string, unknown>> } | undefined)?.items ||
+        [];
+      for (const sItem of shelfItems) visitItem(sItem);
+    } else if (item.gridShelfViewModel) {
+      const shelfItems =
+        (item.gridShelfViewModel as { contents?: Array<Record<string, unknown>> }).contents || [];
+      for (const sItem of shelfItems) visitItem(sItem);
+    }
+  };
+
+  for (const node of nodes) {
+    if (node.continuationItemRenderer) {
+      const token = (
+        node.continuationItemRenderer as {
+          continuationEndpoint?: { continuationCommand?: { token?: string } };
+        }
+      ).continuationEndpoint?.continuationCommand?.token;
+      if (token) continuation = token;
+      continue;
+    }
+    if (node.itemSectionRenderer) {
+      const items =
+        (node.itemSectionRenderer as { contents?: Array<Record<string, unknown>> }).contents || [];
+      for (const item of items) visitItem(item);
+    } else {
+      visitItem(node);
+    }
+  }
+
+  return continuation;
+}
+
+function getSearchSp(type: string, sort: string, liveOnly: boolean): string | null {
+  if (type === 'channels') return 'EgIQAg%3D%3D';
+  if (type === 'live' || liveOnly) return 'EgJAAQ%3D%3D';
+  if (type === 'videos') {
+    if (sort === 'date') return 'CAISAhAB';
+    if (sort === 'views') return 'CAMSAhAB';
+    return 'EgIQAQ%3D%3D';
+  }
+  if (sort === 'date') return 'CAI%3D';
+  if (sort === 'views') return 'CAM%3D';
+  return null;
+}
+
+async function fetchYouTubeSearch(
+  queryText: string,
+  options: { type?: string; sort?: string; liveOnly?: boolean; continuation?: string } = {}
+): Promise<{ videos: YouTubeVideoItem[]; channels: YouTubeChannelItem[]; continuation?: string }> {
+  const { type = 'all', sort = 'relevance', liveOnly = false, continuation } = options;
+
+  if (continuation) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 12000);
+    try {
+      const response = await fetch('https://www.youtube.com/youtubei/v1/search?prettyPrint=false', {
+        method: 'POST',
+        signal: controller.signal,
+        headers: { ...YT_HEADERS, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          context: { client: { clientName: 'WEB', clientVersion: '2.20250101.00.00', hl: 'tr', gl: 'TR' } },
+          continuation,
+        }),
+      });
+      clearTimeout(timeout);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const json = (await response.json()) as {
+        onResponseReceivedCommands?: Array<{
+          appendContinuationItemsAction?: { continuationItems?: Array<Record<string, unknown>> };
+        }>;
+      };
+      const items = json.onResponseReceivedCommands?.[0]?.appendContinuationItemsAction?.continuationItems || [];
+      const videos: YouTubeVideoItem[] = [];
+      const channels: YouTubeChannelItem[] = [];
+      const nextContinuation = collectSearchRenderers(
+        items,
+        videos,
+        channels,
+        new Set<string>(),
+        new Set<string>()
+      );
+      return { videos, channels, continuation: nextContinuation };
+    } catch (err) {
+      clearTimeout(timeout);
+      throw err;
+    }
+  }
+
+  const sp = getSearchSp(type, sort, liveOnly);
+  const cacheKey = `${type}:${sort}:${liveOnly ? '1' : '0'}:${queryText.toLowerCase()}`;
   const cached = ytSearchCache.get(cacheKey);
   if (cached && Date.now() - cached.timestamp < YT_CACHE_TTL_MS) {
-    return cached.videos;
+    return { videos: cached.videos, channels: cached.channels, continuation: cached.continuation };
   }
 
   const params = new URLSearchParams({
@@ -434,10 +742,10 @@ async function fetchYouTubeSearch(queryText: string, liveOnly = false): Promise<
     gl: 'TR',
     hl: 'tr',
   });
-  if (liveOnly) {
-    params.set('sp', 'EgJAAQ%3D%3D');
+  let url = `https://www.youtube.com/results?${params.toString()}`;
+  if (sp) {
+    url += `&sp=${sp}`;
   }
-  const url = `https://www.youtube.com/results?${params.toString().replace('sp=EgJAAQ%253D%253D', 'sp=EgJAAQ%3D%3D')}`;
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 12000);
@@ -462,30 +770,314 @@ async function fetchYouTubeSearch(queryText: string, liveOnly = false): Promise<
       )?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents || [];
 
     const videos: YouTubeVideoItem[] = [];
-    const seen = new Set<string>();
-    for (const sec of contents) {
-      const items =
-        (sec.itemSectionRenderer as { contents?: Array<Record<string, unknown>> } | undefined)?.contents || [];
-      for (const item of items) {
-        if (item.videoRenderer) {
-          const parsed = parseYtSearchRenderer(item.videoRenderer as Record<string, unknown>);
-          if (parsed && !seen.has(parsed.id)) {
-            seen.add(parsed.id);
-            videos.push(parsed);
-          }
-        }
-      }
-    }
+    const channels: YouTubeChannelItem[] = [];
+    const nextContinuation = collectSearchRenderers(
+      contents,
+      videos,
+      channels,
+      new Set<string>(),
+      new Set<string>()
+    );
 
     if (ytSearchCache.size > 100) {
       const oldestKey = ytSearchCache.keys().next().value;
       if (oldestKey) ytSearchCache.delete(oldestKey);
     }
-    ytSearchCache.set(cacheKey, { timestamp: Date.now(), videos });
-    return videos;
+    ytSearchCache.set(cacheKey, {
+      timestamp: Date.now(),
+      videos,
+      channels,
+      continuation: nextContinuation,
+    });
+    return { videos, channels, continuation: nextContinuation };
   } catch (err) {
     clearTimeout(timeout);
-    if (cached) return cached.videos;
+    if (cached) {
+      return { videos: cached.videos, channels: cached.channels, continuation: cached.continuation };
+    }
+    throw err;
+  }
+}
+
+function collectChannelGridItems(
+  grid: Array<Record<string, unknown>>,
+  channelName?: string,
+  channelId?: string,
+  channelAvatar?: string
+): { videos: YouTubeVideoItem[]; continuation?: string } {
+  const videos: YouTubeVideoItem[] = [];
+  const seen = new Set<string>();
+  let continuation: string | undefined;
+
+  for (const entry of grid) {
+    if (entry.continuationItemRenderer) {
+      const token = (
+        entry.continuationItemRenderer as {
+          continuationEndpoint?: { continuationCommand?: { token?: string } };
+        }
+      ).continuationEndpoint?.continuationCommand?.token;
+      if (token) continuation = token;
+      continue;
+    }
+    const content = (entry.richItemRenderer as { content?: Record<string, unknown> } | undefined)?.content || entry;
+    let parsed: YouTubeVideoItem | null = null;
+    if (content.lockupViewModel) {
+      parsed = parseYtLockupViewModel(
+        content.lockupViewModel as Record<string, unknown>,
+        channelName,
+        channelId,
+        channelAvatar
+      );
+    } else if (content.videoRenderer) {
+      parsed = parseYtSearchRenderer(
+        content.videoRenderer as Record<string, unknown>,
+        channelName,
+        channelId,
+        channelAvatar
+      );
+    } else if (content.gridVideoRenderer) {
+      parsed = parseYtSearchRenderer(
+        content.gridVideoRenderer as Record<string, unknown>,
+        channelName,
+        channelId,
+        channelAvatar
+      );
+    } else if (content.shortsLockupViewModel) {
+      parsed = parseYtShortsLockup(
+        content.shortsLockupViewModel as Record<string, unknown>,
+        channelName,
+        channelId,
+        channelAvatar
+      );
+    }
+    if (parsed && !seen.has(parsed.id)) {
+      seen.add(parsed.id);
+      videos.push(parsed);
+    }
+  }
+
+  return { videos, continuation };
+}
+
+async function fetchYouTubeChannel(options: {
+  target?: string;
+  tab?: 'videos' | 'streams' | 'shorts';
+  continuation?: string;
+  channelNameHint?: string;
+  channelIdHint?: string;
+  channelAvatarHint?: string;
+}): Promise<{ channel?: YouTubeChannelDetails; videos: YouTubeVideoItem[]; continuation?: string }> {
+  const { target = '', tab = 'videos', continuation, channelNameHint, channelIdHint, channelAvatarHint } = options;
+
+  if (continuation) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 12000);
+    try {
+      const response = await fetch('https://www.youtube.com/youtubei/v1/browse?prettyPrint=false', {
+        method: 'POST',
+        signal: controller.signal,
+        headers: { ...YT_HEADERS, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          context: { client: { clientName: 'WEB', clientVersion: '2.20250101.00.00', hl: 'tr', gl: 'TR' } },
+          continuation,
+        }),
+      });
+      clearTimeout(timeout);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const json = (await response.json()) as {
+        onResponseReceivedActions?: Array<{
+          appendContinuationItemsAction?: { continuationItems?: Array<Record<string, unknown>> };
+        }>;
+      };
+      const items = json.onResponseReceivedActions?.[0]?.appendContinuationItemsAction?.continuationItems || [];
+      return collectChannelGridItems(items, channelNameHint, channelIdHint, channelAvatarHint);
+    } catch (err) {
+      clearTimeout(timeout);
+      throw err;
+    }
+  }
+
+  const cacheKey = `${target.toLowerCase()}:${tab}`;
+  const cached = ytChannelCache.get(cacheKey);
+  if (cached && Date.now() - cached.timestamp < YT_CACHE_TTL_MS) {
+    return { channel: cached.channel, videos: cached.videos, continuation: cached.continuation };
+  }
+
+  const basePath = target.startsWith('@')
+    ? `/${encodeURIComponent(target)}`
+    : `/channel/${encodeURIComponent(target)}`;
+  const url = `https://www.youtube.com${basePath}/${tab}?gl=TR&hl=tr`;
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 12000);
+  try {
+    const response = await fetch(url, {
+      signal: controller.signal,
+      headers: YT_HEADERS,
+    });
+    clearTimeout(timeout);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const html = await response.text();
+    const data = extractYtInitialData(html);
+    if (!data) throw new Error('ytInitialData missing');
+
+    const metaChannel = (
+      data.metadata as { channelMetadataRenderer?: Record<string, unknown> } | undefined
+    )?.channelMetadataRenderer;
+    const pageHeader = (
+      data.header as {
+        pageHeaderRenderer?: {
+          pageTitle?: string;
+          content?: { pageHeaderViewModel?: Record<string, unknown> };
+        };
+      } | undefined
+    )?.pageHeaderRenderer;
+    const phvm = pageHeader?.content?.pageHeaderViewModel;
+    const c4Header = (data.header as { c4TabbedHeaderRenderer?: Record<string, unknown> } | undefined)
+      ?.c4TabbedHeaderRenderer;
+
+    const resolvedId =
+      String(metaChannel?.externalId || c4Header?.channelId || (target.startsWith('UC') ? target : '')).trim() ||
+      target;
+    const title =
+      ytRunsText((phvm?.title as { dynamicTextViewModel?: { text?: unknown } } | undefined)?.dynamicTextViewModel?.text).trim() ||
+      pageHeader?.pageTitle?.trim() ||
+      String(metaChannel?.title || c4Header?.title || target).trim();
+
+    const metaRows =
+      (
+        phvm?.metadata as
+          | {
+              contentMetadataViewModel?: {
+                metadataRows?: Array<{
+                  metadataParts?: Array<{ text?: { content?: string }; accessibilityLabel?: string }>;
+                }>;
+              };
+            }
+          | undefined
+      )?.contentMetadataViewModel?.metadataRows || [];
+
+    let handle: string | undefined = target.startsWith('@') ? target : undefined;
+    let subscribers: string | undefined;
+    let videoCount: string | undefined;
+
+    for (const row of metaRows) {
+      for (const part of row.metadataParts || []) {
+        const txt = String(part.text?.content || '').trim();
+        const acc = String(part.accessibilityLabel || '').trim();
+        if (txt.startsWith('@')) handle = txt;
+        if (acc && /abone|subscriber/i.test(acc)) {
+          const subMatch = /^(.+?(?:abone|subscribers?))\b/i.exec(acc);
+          const vidMatch = /,\s*([^,]*?video\w*)/i.exec(acc);
+          if (subMatch) subscribers = subMatch[1].trim();
+          if (vidMatch) videoCount = vidMatch[1].trim();
+        } else if (/abone|subscriber/i.test(txt)) {
+          subscribers = txt;
+        } else if (/video/i.test(txt)) {
+          videoCount = txt;
+        }
+      }
+    }
+
+    const avatarSources =
+      (
+        phvm?.image as
+          | {
+              decoratedAvatarViewModel?: {
+                avatar?: { avatarViewModel?: { image?: { sources?: Array<{ url?: string }> } } };
+              };
+            }
+          | undefined
+      )?.decoratedAvatarViewModel?.avatar?.avatarViewModel?.image?.sources ||
+      (metaChannel?.avatar as { thumbnails?: Array<{ url?: string }> } | undefined)?.thumbnails ||
+      [];
+    const avatar = sanitizeYtImageUrl(avatarSources[avatarSources.length - 1]?.url);
+
+    const bannerSources =
+      (
+        phvm?.banner as
+          | { imageBannerViewModel?: { image?: { sources?: Array<{ url?: string }> } } }
+          | undefined
+      )?.imageBannerViewModel?.image?.sources || [];
+    const banner = sanitizeYtImageUrl(bannerSources[bannerSources.length - 1]?.url) || undefined;
+
+    const description =
+      String(
+        (phvm?.description as { descriptionPreviewViewModel?: { description?: { content?: string } } } | undefined)
+          ?.descriptionPreviewViewModel?.description?.content ||
+          metaChannel?.description ||
+          ''
+      ).trim() || undefined;
+
+    const attachmentRuns =
+      (
+        phvm?.title as {
+          dynamicTextViewModel?: {
+            text?: {
+              attachmentRuns?: Array<{
+                element?: { type?: { imageType?: { image?: { sources?: Array<{ clientResource?: { imageName?: string } }> } } } };
+              }>;
+            };
+          };
+        } | undefined
+      )?.dynamicTextViewModel?.text?.attachmentRuns || [];
+    const verified = attachmentRuns.some(
+      (r) => r.element?.type?.imageType?.image?.sources?.[0]?.clientResource?.imageName?.includes('CHECK')
+    );
+
+    const channelDetails: YouTubeChannelDetails = {
+      id: resolvedId,
+      title,
+      handle,
+      avatar,
+      banner,
+      subscribers,
+      videoCount,
+      description,
+      verified,
+      url: String(metaChannel?.channelUrl || `https://www.youtube.com/channel/${resolvedId}`),
+    };
+
+    const tabs =
+      (
+        data.contents as {
+          twoColumnBrowseResultsRenderer?: {
+            tabs?: Array<{ tabRenderer?: { selected?: boolean; content?: Record<string, unknown> } }>;
+          };
+        }
+      )?.twoColumnBrowseResultsRenderer?.tabs || [];
+    const activeTab = tabs.find((t) => t.tabRenderer?.selected)?.tabRenderer;
+    const grid =
+      (
+        activeTab?.content?.richGridRenderer as
+          | { contents?: Array<Record<string, unknown>> }
+          | undefined
+      )?.contents || [];
+
+    const { videos, continuation: nextContinuation } = collectChannelGridItems(
+      grid,
+      channelDetails.title,
+      channelDetails.id,
+      channelDetails.avatar
+    );
+
+    if (ytChannelCache.size > 60) {
+      const oldestKey = ytChannelCache.keys().next().value;
+      if (oldestKey) ytChannelCache.delete(oldestKey);
+    }
+    ytChannelCache.set(cacheKey, {
+      timestamp: Date.now(),
+      channel: channelDetails,
+      videos,
+      continuation: nextContinuation,
+    });
+
+    return { channel: channelDetails, videos, continuation: nextContinuation };
+  } catch (err) {
+    clearTimeout(timeout);
+    if (cached) {
+      return { channel: cached.channel, videos: cached.videos, continuation: cached.continuation };
+    }
     throw err;
   }
 }
@@ -505,10 +1097,14 @@ async function fetchYouTubeWatchDetails(videoId: string) {
     ]);
     clearTimeout(timeout);
 
-    const embeddable = oembedRes ? oembedRes.ok : true;
+    const oembedOk = oembedRes ? oembedRes.ok : true;
     const oembedData =
       oembedRes && oembedRes.ok
-        ? ((await oembedRes.json().catch(() => null)) as { title?: string; author_name?: string } | null)
+        ? ((await oembedRes.json().catch(() => null)) as {
+            title?: string;
+            author_name?: string;
+            author_url?: string;
+          } | null)
         : null;
 
     if (!watchRes.ok) {
@@ -518,13 +1114,19 @@ async function fetchYouTubeWatchDetails(videoId: string) {
           title: oembedData?.title || 'YouTube Videosu',
           channel: oembedData?.author_name || 'YouTube',
           thumbnail: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-          embeddable,
+          embeddable: oembedOk,
         },
         related: [] as YouTubeVideoItem[],
       };
     }
 
     const html = await watchRes.text();
+    const playerResp = extractYtJsonVar(html, 'ytInitialPlayerResponse') as
+      | { playabilityStatus?: { playableInEmbed?: boolean; status?: string } }
+      | null;
+    const playableInEmbed = playerResp?.playabilityStatus?.playableInEmbed;
+    const embeddable = typeof playableInEmbed === 'boolean' ? playableInEmbed : oembedOk;
+
     const data = extractYtInitialData(html);
     const twoCol = data?.contents as
       | {
@@ -542,6 +1144,13 @@ async function fetchYouTubeWatchDetails(videoId: string) {
     const owner = (sInfo?.owner as { videoOwnerRenderer?: Record<string, unknown> } | undefined)?.videoOwnerRenderer;
     const avatarThumbs =
       (owner?.thumbnail as { thumbnails?: Array<{ url?: string }> } | undefined)?.thumbnails || [];
+    const ownerBrowseId = (
+      owner?.navigationEndpoint as { browseEndpoint?: { browseId?: string } } | undefined
+    )?.browseEndpoint?.browseId;
+    const channelId =
+      ownerBrowseId && /^UC[a-zA-Z0-9_-]{22}$/.test(ownerBrowseId)
+        ? ownerBrowseId
+        : ytBrowseIdFromRuns(owner?.title);
 
     const title = ytRunsText(pInfo?.title).trim() || oembedData?.title || 'YouTube Videosu';
     const views =
@@ -589,6 +1198,7 @@ async function fetchYouTubeWatchDetails(videoId: string) {
         id: videoId,
         title,
         channel,
+        channelId,
         channelAvatar,
         thumbnail: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
         views,
@@ -597,7 +1207,7 @@ async function fetchYouTubeWatchDetails(videoId: string) {
         description,
         embeddable,
       },
-      related: related.slice(0, 20),
+      related: related.slice(0, 24),
     };
   } catch (err) {
     clearTimeout(timeout);
@@ -800,17 +1410,83 @@ async function startServer() {
   app.get('/api/youtube/search', async (req, res) => {
     const rawQuery = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 120) : '';
     const rawCat = typeof req.query.category === 'string' ? req.query.category.trim().toLowerCase() : 'all';
+    const rawType = typeof req.query.type === 'string' ? req.query.type.trim().toLowerCase() : 'all';
+    const rawSort = typeof req.query.sort === 'string' ? req.query.sort.trim().toLowerCase() : 'relevance';
+    const continuation = typeof req.query.continuation === 'string' ? req.query.continuation.trim() : '';
+
+    if (continuation && !/^[a-zA-Z0-9%_=+/.-]{10,4000}$/.test(continuation)) {
+      res.status(400).json({ error: 'Geçersiz devam belirteci' });
+      return;
+    }
+
+    const type = ['all', 'videos', 'channels', 'live'].includes(rawType) ? rawType : 'all';
+    const sort = ['relevance', 'date', 'views'].includes(rawSort) ? rawSort : 'relevance';
     const catConfig = YOUTUBE_CATEGORY_CONFIG[rawCat] || YOUTUBE_CATEGORY_CONFIG.all;
 
     const searchQuery = rawQuery || catConfig.query;
     const liveOnly = !rawQuery && Boolean(catConfig.liveOnly);
 
     try {
-      const videos = await fetchYouTubeSearch(searchQuery, liveOnly);
+      const result = await fetchYouTubeSearch(searchQuery, {
+        type,
+        sort,
+        liveOnly,
+        continuation: continuation || undefined,
+      });
       res.setHeader('Cache-Control', 'public, max-age=180');
-      res.json({ videos });
+      res.json(result);
     } catch {
       res.status(502).json({ error: 'YouTube videoları yüklenemedi' });
+    }
+  });
+
+  app.get('/api/youtube/channel', async (req, res) => {
+    const rawTarget = typeof req.query.target === 'string' ? req.query.target.trim().slice(0, 100) : '';
+    const rawTab = typeof req.query.tab === 'string' ? req.query.tab.trim().toLowerCase() : 'videos';
+    const continuation = typeof req.query.continuation === 'string' ? req.query.continuation.trim() : '';
+    const channelNameHint = typeof req.query.name === 'string' ? req.query.name.trim().slice(0, 120) : undefined;
+    const channelIdHint =
+      typeof req.query.channelId === 'string' && /^UC[a-zA-Z0-9_-]{22}$/.test(req.query.channelId.trim())
+        ? req.query.channelId.trim()
+        : undefined;
+    const channelAvatarHint = sanitizeYtImageUrl(req.query.avatar) || undefined;
+
+    if (continuation) {
+      if (!/^[a-zA-Z0-9%_=+/.-]{10,4000}$/.test(continuation)) {
+        res.status(400).json({ error: 'Geçersiz devam belirteci' });
+        return;
+      }
+      try {
+        const result = await fetchYouTubeChannel({
+          continuation,
+          channelNameHint,
+          channelIdHint,
+          channelAvatarHint,
+        });
+        res.setHeader('Cache-Control', 'public, max-age=180');
+        res.json(result);
+      } catch {
+        res.status(502).json({ error: 'Kanal videoları devamı yüklenemedi' });
+      }
+      return;
+    }
+
+    const validChannelId = /^UC[a-zA-Z0-9_-]{22}$/.test(rawTarget);
+    const validHandle = /^@[\p{L}\p{N}_.-]{2,80}$/u.test(rawTarget);
+    if (!validChannelId && !validHandle) {
+      res.status(400).json({ error: 'Geçersiz YouTube kanal kimliği' });
+      return;
+    }
+
+    const tab: 'videos' | 'streams' | 'shorts' =
+      rawTab === 'streams' || rawTab === 'shorts' ? rawTab : 'videos';
+
+    try {
+      const result = await fetchYouTubeChannel({ target: rawTarget, tab });
+      res.setHeader('Cache-Control', 'public, max-age=180');
+      res.json(result);
+    } catch {
+      res.status(502).json({ error: 'Kanal bilgileri yüklenemedi' });
     }
   });
 
