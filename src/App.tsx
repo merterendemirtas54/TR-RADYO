@@ -6,7 +6,6 @@ import {
   Car,
   Clock,
   Heart,
-  Home,
   ListMusic,
   Moon,
   Pause,
@@ -1569,7 +1568,7 @@ export default function App() {
             <nav className="space-y-1" aria-label="Ana menü">
               {(
                 [
-                  { id: 'all', label: 'Ana sayfa', icon: Home },
+                  { id: 'all', label: 'Radyolar', icon: Radio },
                   { id: 'tv', label: 'Canlı TV', icon: Tv, badge: tvChannels.length },
                   { id: 'favorites', label: 'Favoriler', icon: Heart, badge: favorites.length },
                   { id: 'recent', label: 'Son dinlenenler', icon: Clock },
@@ -2550,7 +2549,7 @@ export default function App() {
       >
         {(
           [
-            { id: 'all', label: 'Ana sayfa', icon: Home },
+            { id: 'all', label: 'Radyolar', icon: Radio },
             { id: 'tv', label: 'Canlı TV', icon: Tv },
             { id: 'favorites', label: 'Favoriler', icon: Heart, badge: favorites.length },
             { id: 'recent', label: 'Son', icon: Clock },
