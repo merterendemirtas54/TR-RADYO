@@ -188,7 +188,7 @@ export default function App() {
   const [ytLoadingMore, setYtLoadingMore] = useState(false);
   const [ytError, setYtError] = useState<string | null>(null);
   const [activeYtCategory, setActiveYtCategory] = useState<string>('all');
-  const [ytSearchType, setYtSearchType] = useState<'all' | 'videos' | 'channels' | 'live'>('all');
+  const [ytSearchType, setYtSearchType] = useState<'all' | 'videos' | 'channels' | 'live' | 'shorts'>('all');
   const [ytSearchSort, setYtSearchSort] = useState<'relevance' | 'date' | 'views'>('relevance');
   const [ytSearchInput, setYtSearchInput] = useState('');
   const [ytSubmittedQuery, setYtSubmittedQuery] = useState('');
@@ -1161,9 +1161,11 @@ export default function App() {
     if (!ytSearchContinuation || ytLoadingMore) return;
     setYtLoadingMore(true);
     try {
-      const res = await fetch(
-        `/api/youtube/search?continuation=${encodeURIComponent(ytSearchContinuation)}`
-      );
+      const params = new URLSearchParams({
+        continuation: ytSearchContinuation,
+        type: ytSearchType,
+      });
+      const res = await fetch(`/api/youtube/search?${params.toString()}`);
       if (!res.ok) throw new Error('yt-more-failed');
       const json = (await res.json()) as {
         videos?: YouTubeVideo[];
@@ -1188,7 +1190,7 @@ export default function App() {
     } finally {
       setYtLoadingMore(false);
     }
-  }, [ytSearchContinuation, ytLoadingMore, showToast]);
+  }, [ytSearchContinuation, ytLoadingMore, ytSearchType, showToast]);
 
   const loadMoreYtChannel = useCallback(async () => {
     if (!ytChannelContinuation || ytChannelLoadingMore) return;
@@ -2788,6 +2790,7 @@ export default function App() {
                           { id: 'videos', label: 'Videolar' },
                           { id: 'channels', label: 'Kanallar' },
                           { id: 'live', label: 'Canlı' },
+                          { id: 'shorts', label: 'Shorts' },
                         ] as const
                       ).map((opt) => (
                         <button

@@ -267,7 +267,7 @@ interface YouTubeChannelDetails extends YouTubeChannelItem {
 }
 
 const YOUTUBE_CATEGORY_CONFIG: Record<string, { query: string; liveOnly?: boolean }> = {
-  all: { query: 'türkiye popüler videolar' },
+  all: { query: 'türkiye yeni videolar' },
   muzik: { query: 'türkçe müzik klipleri' },
   canli: { query: 'türkiye canlı yayın', liveOnly: true },
   haber: { query: 'son dakika haber türkiye' },
@@ -281,7 +281,13 @@ const YOUTUBE_CATEGORY_CONFIG: Record<string, { query: string; liveOnly?: boolea
 
 const ytSearchCache = new Map<
   string,
-  { timestamp: number; videos: YouTubeVideoItem[]; channels: YouTubeChannelItem[]; continuation?: string }
+  {
+    timestamp: number;
+    videos: YouTubeVideoItem[];
+    channels: YouTubeChannelItem[];
+    shorts: YouTubeVideoItem[];
+    continuation?: string;
+  }
 >();
 const ytChannelCache = new Map<
   string,
@@ -377,7 +383,13 @@ function parseYtSearchRenderer(
     const st = (o.thumbnailOverlayTimeStatusRenderer as { style?: string } | undefined)?.style;
     return st === 'LIVE';
   });
-  const isLive = Boolean(badgeLive || overlayLive || (!duration && !v.lengthText && !fallbackChannel));
+  const navUrl = String(
+    (
+      v.navigationEndpoint as { commandMetadata?: { webCommandMetadata?: { url?: string } } } | undefined
+    )?.commandMetadata?.webCommandMetadata?.url || ''
+  );
+  const isShort = navUrl.includes('/shorts/');
+  const isLive = Boolean(!isShort && (badgeLive || overlayLive || (!duration && !v.lengthText && !fallbackChannel)));
   const views = ytRunsText(v.shortViewCountText) || ytRunsText(v.viewCountText) || undefined;
   const published = ytRunsText(v.publishedTimeText) || undefined;
 
@@ -401,10 +413,11 @@ function parseYtSearchRenderer(
     channelId,
     channelAvatar,
     thumbnail,
-    duration,
+    duration: isShort ? 'Shorts' : duration,
     views,
     published,
     isLive,
+    isShort: isShort || undefined,
   };
 }
 
@@ -608,18 +621,29 @@ function collectSearchRenderers(
   nodes: Array<Record<string, unknown>>,
   videos: YouTubeVideoItem[],
   channels: YouTubeChannelItem[],
+  shorts: YouTubeVideoItem[],
   seenVideos: Set<string>,
-  seenChannels: Set<string>
+  seenChannels: Set<string>,
+  seenShorts: Set<string>
 ): string | undefined {
   let continuation: string | undefined;
 
+  const pushVideo = (parsed: YouTubeVideoItem | null) => {
+    if (!parsed) return;
+    if (parsed.isShort) {
+      if (!seenShorts.has(parsed.id)) {
+        seenShorts.add(parsed.id);
+        shorts.push(parsed);
+      }
+    } else if (!seenVideos.has(parsed.id)) {
+      seenVideos.add(parsed.id);
+      videos.push(parsed);
+    }
+  };
+
   const visitItem = (item: Record<string, unknown>) => {
     if (item.videoRenderer) {
-      const parsed = parseYtSearchRenderer(item.videoRenderer as Record<string, unknown>);
-      if (parsed && !seenVideos.has(parsed.id)) {
-        seenVideos.add(parsed.id);
-        videos.push(parsed);
-      }
+      pushVideo(parseYtSearchRenderer(item.videoRenderer as Record<string, unknown>));
     } else if (item.channelRenderer) {
       const parsed = parseYtChannelRenderer(item.channelRenderer as Record<string, unknown>);
       if (parsed && !seenChannels.has(parsed.id)) {
@@ -627,17 +651,9 @@ function collectSearchRenderers(
         channels.push(parsed);
       }
     } else if (item.lockupViewModel) {
-      const parsed = parseYtLockupViewModel(item.lockupViewModel as Record<string, unknown>);
-      if (parsed && !seenVideos.has(parsed.id)) {
-        seenVideos.add(parsed.id);
-        videos.push(parsed);
-      }
+      pushVideo(parseYtLockupViewModel(item.lockupViewModel as Record<string, unknown>));
     } else if (item.shortsLockupViewModel) {
-      const parsed = parseYtShortsLockup(item.shortsLockupViewModel as Record<string, unknown>);
-      if (parsed && !seenVideos.has(parsed.id)) {
-        seenVideos.add(parsed.id);
-        videos.push(parsed);
-      }
+      pushVideo(parseYtShortsLockup(item.shortsLockupViewModel as Record<string, unknown>));
     } else if (item.shelfRenderer) {
       const shelfContent = (item.shelfRenderer as { content?: Record<string, unknown> }).content;
       const shelfItems =
@@ -689,9 +705,26 @@ function getSearchSp(type: string, sort: string, liveOnly: boolean): string | nu
 
 async function fetchYouTubeSearch(
   queryText: string,
-  options: { type?: string; sort?: string; liveOnly?: boolean; continuation?: string } = {}
-): Promise<{ videos: YouTubeVideoItem[]; channels: YouTubeChannelItem[]; continuation?: string }> {
-  const { type = 'all', sort = 'relevance', liveOnly = false, continuation } = options;
+  options: {
+    type?: string;
+    sort?: string;
+    liveOnly?: boolean;
+    hasUserQuery?: boolean;
+    continuation?: string;
+  } = {}
+): Promise<{
+  videos: YouTubeVideoItem[];
+  channels: YouTubeChannelItem[];
+  shorts: YouTubeVideoItem[];
+  continuation?: string;
+}> {
+  const {
+    type = 'all',
+    sort = 'relevance',
+    liveOnly = false,
+    hasUserQuery = false,
+    continuation,
+  } = options;
 
   if (continuation) {
     const controller = new AbortController();
@@ -716,29 +749,45 @@ async function fetchYouTubeSearch(
       const items = json.onResponseReceivedCommands?.[0]?.appendContinuationItemsAction?.continuationItems || [];
       const videos: YouTubeVideoItem[] = [];
       const channels: YouTubeChannelItem[] = [];
+      const shorts: YouTubeVideoItem[] = [];
       const nextContinuation = collectSearchRenderers(
         items,
         videos,
         channels,
+        shorts,
+        new Set<string>(),
         new Set<string>(),
         new Set<string>()
       );
-      return { videos, channels, continuation: nextContinuation };
+      return {
+        videos: type === 'shorts' ? shorts : videos,
+        channels: type === 'shorts' ? [] : channels,
+        shorts,
+        continuation: nextContinuation,
+      };
     } catch (err) {
       clearTimeout(timeout);
       throw err;
     }
   }
 
-  const sp = getSearchSp(type, sort, liveOnly);
-  const cacheKey = `${type}:${sort}:${liveOnly ? '1' : '0'}:${queryText.toLowerCase()}`;
+  const effectiveQuery =
+    type === 'shorts' && !/\bshorts\b/i.test(queryText) ? `${queryText} #shorts` : queryText;
+  const spType = !hasUserQuery && type === 'all' && !liveOnly ? 'videos' : type;
+  const sp = getSearchSp(spType, sort, liveOnly);
+  const cacheKey = `${type}:${spType}:${sort}:${liveOnly ? '1' : '0'}:${effectiveQuery.toLowerCase()}`;
   const cached = ytSearchCache.get(cacheKey);
   if (cached && Date.now() - cached.timestamp < YT_CACHE_TTL_MS) {
-    return { videos: cached.videos, channels: cached.channels, continuation: cached.continuation };
+    return {
+      videos: type === 'shorts' ? cached.shorts : cached.videos,
+      channels: type === 'shorts' ? [] : cached.channels,
+      shorts: cached.shorts,
+      continuation: cached.continuation,
+    };
   }
 
   const params = new URLSearchParams({
-    search_query: queryText,
+    search_query: effectiveQuery,
     gl: 'TR',
     hl: 'tr',
   });
@@ -771,10 +820,13 @@ async function fetchYouTubeSearch(
 
     const videos: YouTubeVideoItem[] = [];
     const channels: YouTubeChannelItem[] = [];
+    const shorts: YouTubeVideoItem[] = [];
     const nextContinuation = collectSearchRenderers(
       contents,
       videos,
       channels,
+      shorts,
+      new Set<string>(),
       new Set<string>(),
       new Set<string>()
     );
@@ -787,13 +839,24 @@ async function fetchYouTubeSearch(
       timestamp: Date.now(),
       videos,
       channels,
+      shorts,
       continuation: nextContinuation,
     });
-    return { videos, channels, continuation: nextContinuation };
+    return {
+      videos: type === 'shorts' ? shorts : videos,
+      channels: type === 'shorts' ? [] : channels,
+      shorts,
+      continuation: nextContinuation,
+    };
   } catch (err) {
     clearTimeout(timeout);
     if (cached) {
-      return { videos: cached.videos, channels: cached.channels, continuation: cached.continuation };
+      return {
+        videos: type === 'shorts' ? cached.shorts : cached.videos,
+        channels: type === 'shorts' ? [] : cached.channels,
+        shorts: cached.shorts,
+        continuation: cached.continuation,
+      };
     }
     throw err;
   }
@@ -1419,7 +1482,7 @@ async function startServer() {
       return;
     }
 
-    const type = ['all', 'videos', 'channels', 'live'].includes(rawType) ? rawType : 'all';
+    const type = ['all', 'videos', 'channels', 'live', 'shorts'].includes(rawType) ? rawType : 'all';
     const sort = ['relevance', 'date', 'views'].includes(rawSort) ? rawSort : 'relevance';
     const catConfig = YOUTUBE_CATEGORY_CONFIG[rawCat] || YOUTUBE_CATEGORY_CONFIG.all;
 
@@ -1431,6 +1494,7 @@ async function startServer() {
         type,
         sort,
         liveOnly,
+        hasUserQuery: Boolean(rawQuery),
         continuation: continuation || undefined,
       });
       res.setHeader('Cache-Control', 'public, max-age=180');
