@@ -13,6 +13,7 @@ import {
   LogOut,
   Moon,
   PlusCircle,
+  Sliders,
   Trash2,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
@@ -44,6 +45,7 @@ interface SettingsViewProps {
   onOpenStats: () => void;
   onOpenBackup: () => void;
   onClearCache: () => void;
+  onOpenEqualizer: () => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -70,6 +72,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onOpenStats,
   onOpenBackup,
   onClearCache,
+  onOpenEqualizer,
 }) => {
   const syncLabel =
     syncState === 'synced'
@@ -191,6 +194,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           Dinleme ve Ses
         </h3>
         <div className="rounded-2xl bg-white dark:bg-[#10131b] border border-stone-200/90 dark:border-white/[0.08] divide-y divide-slate-100 dark:divide-white/5 overflow-hidden">
+
+          <button
+            type="button"
+            onClick={onOpenEqualizer}
+            className="w-full flex items-center justify-between px-4 py-3.5 min-h-[52px] hover:bg-slate-50 dark:hover:bg-white/5 transition cursor-pointer text-left"
+          >
+            <span className="flex items-center gap-3 text-[15px] font-medium">
+              <Sliders className="w-4 h-4 text-rose-500" />
+              <span>Ses ekolayzırı & modlar</span>
+            </span>
+            <span className="flex items-center gap-1 text-sm text-stone-500 dark:text-stone-400">
+              <span className="text-xs">Pop, Rock, Bass vb.</span>
+              <ChevronRight className="w-4 h-4" />
+            </span>
+          </button>
 
           <button
             type="button"

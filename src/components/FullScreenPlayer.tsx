@@ -14,6 +14,7 @@ import {
   Share2,
   SkipBack,
   SkipForward,
+  Sliders,
 } from 'lucide-react';
 import type { RadioStation } from '../types/radio';
 import { getStationHue } from '../utils/turkish';
@@ -38,6 +39,7 @@ interface FullScreenPlayerProps {
   onOpenSleep: () => void;
   onOpenCarMode: () => void;
   onOpenSongHistory: () => void;
+  onOpenEqualizer?: () => void;
 }
 
 const VIZ_BARS = Array.from({ length: 24 }, (_, i) => ({
@@ -64,6 +66,7 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = ({
   onOpenSleep,
   onOpenCarMode,
   onOpenSongHistory,
+  onOpenEqualizer,
 }) => {
   const touchStart = useRef<{ x: number; y: number } | null>(null);
   const [copiedSong, setCopiedSong] = useState(false);
@@ -140,6 +143,14 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = ({
             className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full hover:bg-slate-200/70 dark:hover:bg-white/10 transition-colors cursor-pointer"
           >
             <ListMusic className="w-5 h-5" />
+          </button>
+          <button
+            type="button"
+            onClick={onOpenEqualizer}
+            aria-label="Ses ekolayzırı"
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full hover:bg-slate-200/70 dark:hover:bg-white/10 transition-colors cursor-pointer"
+          >
+            <Sliders className="w-5 h-5" />
           </button>
         </div>
       </div>
@@ -300,6 +311,15 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = ({
             }`}
           >
             <Moon className="w-5 h-5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenEqualizer}
+            aria-label="Ses ekolayzırı"
+            className="min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center bg-stone-200/80 dark:bg-white/10 text-stone-700 dark:text-white transition cursor-pointer"
+          >
+            <Sliders className="w-5 h-5" />
           </button>
         </div>
       </div>

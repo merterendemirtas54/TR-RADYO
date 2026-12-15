@@ -7,6 +7,7 @@ import {
   Car,
   CheckCircle2,
   Clock,
+  Flame,
   Heart,
   ListMusic,
   Moon,
@@ -17,6 +18,7 @@ import {
   Search,
   Settings,
   Shuffle,
+  Sliders,
   Tv,
   Users,
   Volume2,
@@ -24,6 +26,7 @@ import {
   X,
   Youtube,
 } from 'lucide-react';
+import { EqualizerModal } from './components/EqualizerModal';
 import { CarMode } from './components/CarMode';
 import { FullScreenPlayer } from './components/FullScreenPlayer';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -261,6 +264,122 @@ export default function App() {
   const [nowPlayingSongs, setNowPlayingSongs] = useState<Record<string, string>>({});
   const [fullPlayerOpen, setFullPlayerOpen] = useState(false);
   const [carModeOpen, setCarModeOpen] = useState(false);
+
+  // Equalizer state & Web Audio API
+  const [eqOpen, setEqOpen] = useState(false);
+  const [eqPreset, setEqPreset] = useState<string>(() => {
+    try {
+      return localStorage.getItem('radyo_eq_preset') || 'normal';
+    } catch {
+      return 'normal';
+    }
+  });
+  const [eqGains, setEqGains] = useState<number[]>(() => {
+    return readJsonStorage<number[]>('radyo_eq_gains', [0, 0, 0, 0, 0]);
+  });
+
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const sourceNodeRef = useRef<MediaElementAudioSourceNode | null>(null);
+  const filtersRef = useRef<BiquadFilterNode[]>([]);
+
+  const initWebAudio = useCallback(() => {
+    if (audioCtxRef.current || !audioRef.current) return;
+    try {
+      const AudioContextClass =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!AudioContextClass) return;
+      const ctx = new AudioContextClass();
+      audioCtxRef.current = ctx;
+      const source = ctx.createMediaElementSource(audioRef.current);
+      sourceNodeRef.current = source;
+
+      const freqs = [60, 230, 910, 3600, 14000];
+      const nodes: BiquadFilterNode[] = freqs.map((f, i) => {
+        const filter = ctx.createBiquadFilter();
+        filter.type = i === 0 ? 'lowshelf' : i === freqs.length - 1 ? 'highshelf' : 'peaking';
+        filter.frequency.value = f;
+        filter.gain.value = eqGains[i] || 0;
+        return filter;
+      });
+
+      filtersRef.current = nodes;
+
+      let lastNode: AudioNode = source;
+      for (const node of nodes) {
+        lastNode.connect(node);
+        lastNode = node;
+      }
+      lastNode.connect(ctx.destination);
+    } catch (e) {
+      console.error('Web Audio init:', e);
+    }
+  }, [eqGains]);
+
+  useEffect(() => {
+    if (audioCtxRef.current && filtersRef.current.length === 5) {
+      filtersRef.current.forEach((filter, idx) => {
+        if (filter && filter.gain) {
+          filter.gain.value = eqGains[idx] || 0;
+        }
+      });
+    }
+  }, [eqGains]);
+
+  const handleOpenEqualizer = useCallback(() => {
+    initWebAudio();
+    if (audioCtxRef.current?.state === 'suspended') {
+      audioCtxRef.current.resume().catch(() => {});
+    }
+    setEqOpen(true);
+  }, [initWebAudio]);
+
+  const handleSelectEqPreset = (presetId: string) => {
+    setEqPreset(presetId);
+    try {
+      localStorage.setItem('radyo_eq_preset', presetId);
+    } catch {
+      // ignore
+    }
+    const presetsMap: Record<string, number[]> = {
+      normal: [0, 0, 0, 0, 0],
+      pop: [3, 1, -1, 2, 4],
+      rock: [5, 3, -2, 2, 4],
+      jazz: [3, 2, 1, 3, 2],
+      bass: [7, 5, 0, -2, -1],
+      vocal: [-2, 1, 6, 4, 1],
+    };
+    if (presetsMap[presetId]) {
+      setEqGains(presetsMap[presetId]);
+      writeJsonStorage('radyo_eq_gains', presetsMap[presetId]);
+    }
+  };
+
+  const handleEqGainChange = (index: number, val: number) => {
+    setEqGains((prev) => {
+      const next = [...prev];
+      next[index] = val;
+      writeJsonStorage('radyo_eq_gains', next);
+      return next;
+    });
+    setEqPreset('custom');
+    try {
+      localStorage.setItem('radyo_eq_preset', 'custom');
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleEqReset = () => {
+    setEqPreset('normal');
+    setEqGains([0, 0, 0, 0, 0]);
+    try {
+      localStorage.setItem('radyo_eq_preset', 'normal');
+    } catch {
+      // ignore
+    }
+    writeJsonStorage('radyo_eq_gains', [0, 0, 0, 0, 0]);
+  };
 
   // Sleep timer
   const [sleepEnd, setSleepEnd] = useState<number>(0);
@@ -2080,6 +2199,7 @@ export default function App() {
                   { id: 'all', label: 'Radyolar', icon: Radio },
                   { id: 'tv', label: 'Canlı TV', icon: Tv, badge: tvChannels.length },
                   { id: 'youtube', label: 'YouTube', icon: Youtube },
+                  { id: 'trending', label: 'Trendler', icon: Flame },
                   { id: 'favorites', label: 'Favoriler', icon: Heart, badge: favorites.length },
                   { id: 'recent', label: 'Son dinlenenler', icon: Clock },
                   { id: 'settings', label: 'Ayarlar', icon: Settings },
@@ -2265,6 +2385,7 @@ export default function App() {
               onOpenAddRadio={() => setAddRadioOpen(true)}
               onOpenStats={() => setStatsSheetOpen(true)}
               onOpenBackup={() => setBackupSheetOpen(true)}
+              onOpenEqualizer={handleOpenEqualizer}
               onClearCache={() => {
                 try {
                   localStorage.removeItem('radyo_cache');
@@ -2275,6 +2396,107 @@ export default function App() {
                 showToast('Liste önbelleği temizlendi');
               }}
             />
+          ) : activeTab === 'trending' ? (
+            <div className="max-w-6xl mx-auto space-y-6">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="text-xl font-extrabold tracking-tight flex items-center gap-2">
+                    <Flame className="w-6 h-6 text-rose-600 dark:text-rose-400" />
+                    <span>Türkiye Trendler & En Çok Dinlenenler</span>
+                  </h2>
+                  <p className="text-xs text-stone-500 dark:text-stone-400 mt-0.5">
+                    Anlık en çok dinlenen radyo istasyonları ve popüler canlı TV yayınları
+                  </p>
+                </div>
+              </div>
+
+              {/* Trending Radio Stations */}
+              <div className="space-y-3">
+                <h3 className="text-sm font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+                  🔥 Trend Radyolar (Canlı)
+                </h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+                  {stations
+                    .slice(0, 12)
+                    .sort((a, b) => (b.clickcount || 0) - (a.clickcount || 0))
+                    .map((station, idx) => {
+                      const isActive = currentStation?.stationuuid === station.stationuuid;
+                      const isPlayingHere = isActive && isPlaying;
+                      return (
+                        <div
+                          key={`trend-rad-${station.stationuuid}`}
+                          className={`flex items-center gap-3 rounded-2xl p-3 border transition ${
+                            isPlayingHere
+                              ? 'bg-rose-50 dark:bg-rose-500/[0.12] border-rose-500/50'
+                              : 'bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08] hover:border-stone-300 dark:hover:border-white/20'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => playStation(station)}
+                            className="flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer"
+                          >
+                            <div className="relative w-12 h-12 rounded-xl overflow-hidden shrink-0 flex items-center justify-center bg-stone-100 dark:bg-white/10">
+                              <StationLogo station={station} className="p-0.5" />
+                              <span className="absolute -top-1 -left-1 w-5 h-5 rounded-br-lg bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center shadow-xs">
+                                #{idx + 1}
+                              </span>
+                            </div>
+                            <div className="flex-1 min-w-0">
+                              <div className="text-sm font-bold truncate">{station.name}</div>
+                              <div className="text-xs text-stone-500 dark:text-stone-400 truncate mt-0.5">
+                                {station.state || 'Türkiye'} · {station.clickcount ? `${station.clickcount} dinleme` : 'Popüler'}
+                              </div>
+                            </div>
+                            <div className="w-8 h-8 rounded-full bg-rose-600/10 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                              {isPlayingHere ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current ml-0.5" />}
+                            </div>
+                          </button>
+                        </div>
+                      );
+                    })}
+                </div>
+              </div>
+
+              {/* Trending TV Channels */}
+              <div className="space-y-3 pt-4">
+                <h3 className="text-sm font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+                  📺 Popüler Canlı TV Kanalları
+                </h3>
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6 gap-3">
+                  {tvChannels.slice(0, 12).map((channel, idx) => {
+                    const isActive = currentTvChannel?.id === channel.id;
+                    return (
+                      <button
+                        key={`trend-tv-${channel.id}`}
+                        type="button"
+                        onClick={() => openTvChannel(channel)}
+                        className={`group rounded-2xl p-3 border text-left transition flex flex-col justify-between gap-3 cursor-pointer ${
+                          isActive
+                            ? 'bg-rose-50 dark:bg-rose-500/[0.12] border-rose-500/50 shadow-sm'
+                            : 'bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08] hover:border-stone-300 dark:hover:border-white/20'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <div className="w-10 h-10 rounded-xl overflow-hidden bg-stone-100 dark:bg-white/10 flex items-center justify-center p-1">
+                            <TvLogo channel={channel} />
+                          </div>
+                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-stone-100 dark:bg-white/10 text-stone-600 dark:text-stone-300">
+                            #{idx + 1}
+                          </span>
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold truncate group-hover:text-rose-600 dark:group-hover:text-rose-400 transition">
+                            {channel.name}
+                          </div>
+                          <div className="text-[10px] text-stone-400 truncate mt-0.5">{channel.categoryLabel}</div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
           ) : activeTab === 'tv' ? (
             <div className="max-w-6xl mx-auto space-y-4">
               {/* TV Search Bar */}
@@ -3825,6 +4047,15 @@ export default function App() {
 
           <button
             type="button"
+            onClick={handleOpenEqualizer}
+            aria-label="Ses ekolayzırı"
+            className="min-w-[42px] min-h-[42px] rounded-full bg-stone-200/50 dark:bg-white/10 hover:bg-stone-200/80 dark:hover:bg-white/20 flex items-center justify-center transition cursor-pointer shrink-0 text-stone-600 dark:text-stone-300"
+          >
+            <Sliders className="w-5 h-5" />
+          </button>
+
+          <button
+            type="button"
             onClick={togglePlay}
             aria-label={isPlaying ? 'Duraklat' : 'Oynat'}
             className="min-w-[48px] min-h-[48px] rounded-full bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center shadow-lg shadow-rose-600/35 active:scale-95 transition cursor-pointer shrink-0"
@@ -3968,6 +4199,7 @@ export default function App() {
             { id: 'all', label: 'Radyolar', icon: Radio },
             { id: 'tv', label: 'Canlı TV', icon: Tv },
             { id: 'youtube', label: 'YouTube', icon: Youtube },
+            { id: 'trending', label: 'Trendler', icon: Flame },
             { id: 'favorites', label: 'Favoriler', icon: Heart, badge: favorites.length },
             { id: 'recent', label: 'Son', icon: Clock },
             { id: 'settings', label: 'Ayarlar', icon: Settings },
@@ -4052,6 +4284,7 @@ export default function App() {
         onOpenSleep={() => setSleepSheetOpen(true)}
         onOpenCarMode={() => setCarModeOpen(true)}
         onOpenSongHistory={() => setSongHistoryOpen(true)}
+        onOpenEqualizer={handleOpenEqualizer}
       />
 
       {/* Car / Driving Mode */}
@@ -4157,6 +4390,17 @@ export default function App() {
           }
           showToast('Şarkı geçmişi temizlendi');
         }}
+      />
+
+      {/* Equalizer Modal */}
+      <EqualizerModal
+        open={eqOpen}
+        onClose={() => setEqOpen(false)}
+        preset={eqPreset}
+        onSelectPreset={handleSelectEqPreset}
+        gains={eqGains}
+        onChangeGain={handleEqGainChange}
+        onReset={handleEqReset}
       />
 
       {/* Toast Notification */}
