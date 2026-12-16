@@ -17,9 +17,22 @@ export interface RadioStation {
   _song?: string;
 }
 
-export type TabId = 'all' | 'tv' | 'youtube' | 'trending' | 'favorites' | 'recent' | 'settings';
+export type TabId = 'all' | 'tv' | 'youtube' | 'favorites' | 'recent' | 'settings';
 export type SortMode = 'az' | 'pop' | 'q';
-export type ThemeMode = 'auto' | 'light' | 'dark';
+export type ThemeMode = 'auto' | 'schedule' | 'light' | 'dark';
+export type AccentColor = 'rose' | 'blue' | 'emerald' | 'amber' | 'violet';
+export type EqPresetId = 'normal' | 'pop' | 'rock' | 'classic' | 'jazz' | 'bass' | 'vocal' | 'custom';
+
+export interface ThemeSchedule {
+  darkStart: string;
+  darkEnd: string;
+}
+
+export interface FavoriteFolder {
+  id: string;
+  name: string;
+  itemKeys: string[];
+}
 
 export interface YouTubeVideo {
   id: string;
@@ -87,6 +100,10 @@ export interface TvChannel {
 export interface AlarmConfig {
   time: string;
   uuid: string;
+  kind?: 'radio' | 'tv';
+  label?: string;
+  fadeIn?: boolean;
+  repeat?: 'once' | 'daily';
   fired: string;
 }
 

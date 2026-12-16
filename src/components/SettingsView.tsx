@@ -17,13 +17,26 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
-import type { AlarmConfig, SortMode, ThemeMode } from '../types/radio';
+import type {
+  AccentColor,
+  AlarmConfig,
+  EqPresetId,
+  SortMode,
+  ThemeMode,
+  ThemeSchedule,
+} from '../types/radio';
 import type { CloudSyncState } from '../hooks/useCloudSync';
+import { EQ_PRESETS } from './EqualizerModal';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface SettingsViewProps {
   themeMode: ThemeMode;
   onThemeChange: (mode: ThemeMode) => void;
+  themeSchedule: ThemeSchedule;
+  onThemeScheduleChange: (schedule: ThemeSchedule) => void;
+  accentColor: AccentColor;
+  onAccentChange: (color: AccentColor) => void;
+  eqPreset: EqPresetId;
   sortMode: SortMode;
   onSortChange: (mode: SortMode) => void;
   selectedCity: string;
@@ -48,9 +61,22 @@ interface SettingsViewProps {
   onOpenEqualizer: () => void;
 }
 
+const ACCENT_PALETTES: { id: AccentColor; label: string; swatch: string }[] = [
+  { id: 'rose', label: 'Gül', swatch: '#e11d48' },
+  { id: 'blue', label: 'Neon Mavi', swatch: '#0284c7' },
+  { id: 'emerald', label: 'Zümrüt', swatch: '#059669' },
+  { id: 'amber', label: 'Kehribar', swatch: '#d97706' },
+  { id: 'violet', label: 'Mor', swatch: '#7c3aed' },
+];
+
 export const SettingsView: React.FC<SettingsViewProps> = ({
   themeMode,
   onThemeChange,
+  themeSchedule,
+  onThemeScheduleChange,
+  accentColor,
+  onAccentChange,
+  eqPreset,
   sortMode,
   onSortChange,
   selectedCity,
@@ -159,31 +185,92 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {/* Görünüm */}
       <section>
         <h3 className="text-xs font-bold tracking-wider uppercase text-stone-500 dark:text-stone-400 px-1 mb-2">
-          Görünüm
+          Görünüm ve Kişiselleştirme
         </h3>
-        <div className="rounded-2xl bg-white dark:bg-[#10131b] border border-stone-200/90 dark:border-white/[0.08] p-4">
-          <div className="text-sm font-semibold mb-3">Tema</div>
-          <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-white/5">
-            {(
-              [
-                ['auto', 'Otomatik'],
-                ['light', 'Açık'],
-                ['dark', 'Koyu'],
-              ] as [ThemeMode, string][]
-            ).map(([mode, label]) => (
-              <button
-                key={mode}
-                type="button"
-                onClick={() => onThemeChange(mode)}
-                className={`min-h-[40px] rounded-lg text-sm font-semibold transition cursor-pointer ${
-                  themeMode === mode
-                    ? 'bg-rose-600 text-white shadow-sm'
-                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
+        <div className="rounded-2xl bg-white dark:bg-[#10131b] border border-stone-200/90 dark:border-white/[0.08] p-4 space-y-4">
+          <div>
+            <div className="text-sm font-semibold mb-2.5">Tema Modu</div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-white/5">
+              {(
+                [
+                  ['auto', 'Otomatik'],
+                  ['schedule', 'Saatlik'],
+                  ['light', 'Açık'],
+                  ['dark', 'Koyu'],
+                ] as [ThemeMode, string][]
+              ).map(([mode, label]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => onThemeChange(mode)}
+                  className={`min-h-[40px] rounded-lg text-sm font-semibold transition cursor-pointer ${
+                    themeMode === mode
+                      ? 'bg-rose-600 text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {themeMode === 'schedule' && (
+              <div className="mt-3 pt-3 border-t border-slate-100 dark:border-white/[0.06] grid grid-cols-2 gap-3">
+                <label className="block">
+                  <span className="text-xs font-semibold text-stone-500 dark:text-stone-400">
+                    Koyu mod başlangıç
+                  </span>
+                  <input
+                    type="time"
+                    value={themeSchedule.darkStart}
+                    onChange={(e) =>
+                      onThemeScheduleChange({ ...themeSchedule, darkStart: e.target.value || '19:00' })
+                    }
+                    className="mt-1 w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 px-3 text-sm font-semibold tabular-nums outline-none focus:border-rose-500"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-xs font-semibold text-stone-500 dark:text-stone-400">
+                    Koyu mod bitiş
+                  </span>
+                  <input
+                    type="time"
+                    value={themeSchedule.darkEnd}
+                    onChange={(e) =>
+                      onThemeScheduleChange({ ...themeSchedule, darkEnd: e.target.value || '07:00' })
+                    }
+                    className="mt-1 w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 px-3 text-sm font-semibold tabular-nums outline-none focus:border-rose-500"
+                  />
+                </label>
+              </div>
+            )}
+          </div>
+
+          <div className="pt-3 border-t border-slate-100 dark:border-white/[0.06]">
+            <div className="text-sm font-semibold mb-2.5">Tema Rengi</div>
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+              {ACCENT_PALETTES.map((palette) => {
+                const active = accentColor === palette.id;
+                return (
+                  <button
+                    key={palette.id}
+                    type="button"
+                    onClick={() => onAccentChange(palette.id)}
+                    className={`min-h-[42px] px-3 rounded-xl border text-xs font-bold flex items-center gap-2 transition cursor-pointer ${
+                      active
+                        ? 'border-rose-500 bg-rose-500/10 text-rose-700 dark:text-rose-300'
+                        : 'border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/[0.03] text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.07]'
+                    }`}
+                  >
+                    <span
+                      className="w-4 h-4 rounded-full shrink-0 ring-1 ring-black/15"
+                      style={{ backgroundColor: palette.swatch }}
+                    />
+                    <span className="truncate">{palette.label}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
       </section>
@@ -205,7 +292,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <span>Ses ekolayzırı & modlar</span>
             </span>
             <span className="flex items-center gap-1 text-sm text-stone-500 dark:text-stone-400">
-              <span className="text-xs">Pop, Rock, Bass vb.</span>
+              <span className="text-xs">
+                {EQ_PRESETS.find((p) => p.id === eqPreset)?.name || 'Normal'}
+              </span>
               <ChevronRight className="w-4 h-4" />
             </span>
           </button>

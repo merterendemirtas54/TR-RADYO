@@ -1,18 +1,25 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   Copy,
   ExternalLink,
+  FolderPlus,
   Music2,
+  Radio,
+  Search,
   Trash2,
+  Tv,
+  Volume2,
   X,
 } from 'lucide-react';
 import type {
   AlarmConfig,
   CustomStationRecord,
+  FavoriteFolder,
   ListeningStats,
   RadioStation,
   SongHistoryEntry,
+  TvChannel,
 } from '../types/radio';
 import { formatDuration, PROVINCES } from '../utils/turkish';
 
@@ -78,6 +85,8 @@ interface SleepTimerSheetProps {
   open: boolean;
   onClose: () => void;
   activeSleepEnd: number;
+  fadeOut: boolean;
+  onToggleFadeOut: (val: boolean) => void;
   onSetSleep: (minutes: number) => void;
 }
 
@@ -85,6 +94,8 @@ export const SleepTimerSheet: React.FC<SleepTimerSheetProps> = ({
   open,
   onClose,
   activeSleepEnd,
+  fadeOut,
+  onToggleFadeOut,
   onSetSleep,
 }) => {
   const [customMode, setCustomMode] = useState(false);
@@ -108,64 +119,89 @@ export const SleepTimerSheet: React.FC<SleepTimerSheetProps> = ({
       open={open}
       onClose={onClose}
       title="Uyku zamanlayıcısı"
-      subtitle="Süre dolunca yayın otomatik olarak durur."
+      subtitle="Süre dolunca radyo, TV veya YouTube yayını otomatik durur."
     >
-      <div className="grid grid-cols-2 gap-2.5">
-        {[15, 30, 60, 90].map((min) => (
-          <button
-            key={min}
-            type="button"
-            onClick={() => {
-              onSetSleep(min);
-              onClose();
-            }}
-            className="min-h-[48px] rounded-2xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 hover:bg-slate-100 dark:hover:bg-white/10 font-semibold text-sm transition cursor-pointer"
+      <div className="space-y-3">
+        <button
+          type="button"
+          onClick={() => onToggleFadeOut(!fadeOut)}
+          className="w-full flex items-center justify-between gap-3 px-4 py-3 rounded-2xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 text-left cursor-pointer"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Volume2 className="w-4 h-4 text-rose-500 shrink-0" />
+            <div className="min-w-0">
+              <div className="text-sm font-semibold">Yumuşak kapanış</div>
+              <div className="text-xs text-slate-500 dark:text-slate-400">
+                Son 15 saniyede sesi kademeli kısar
+              </div>
+            </div>
+          </div>
+          <span
+            className={`w-11 h-6 rounded-full p-0.5 transition-colors shrink-0 flex items-center ${
+              fadeOut ? 'bg-rose-600 justify-end' : 'bg-slate-300 dark:bg-white/20 justify-start'
+            }`}
           >
-            {min} dakika
-          </button>
-        ))}
+            <span className="w-5 h-5 rounded-full bg-white shadow-xs" />
+          </span>
+        </button>
 
-        {!customMode ? (
-          <button
-            type="button"
-            onClick={() => setCustomMode(true)}
-            className="col-span-2 min-h-[48px] rounded-2xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 hover:bg-slate-100 dark:hover:bg-white/10 font-semibold text-sm transition cursor-pointer"
-          >
-            Özel süre belirle…
-          </button>
-        ) : (
-          <form onSubmit={handleCustomSubmit} className="col-span-2 flex gap-2">
-            <input
-              type="number"
-              min={1}
-              max={720}
-              value={customMinutes}
-              onChange={(e) => setCustomMinutes(e.target.value)}
-              placeholder="Dakika (1–720)"
-              className="flex-1 min-h-[48px] rounded-2xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 px-4 text-sm outline-none focus:border-rose-500 tabular-nums"
-              autoFocus
-            />
+        <div className="grid grid-cols-2 gap-2.5">
+          {[15, 30, 45, 60, 90, 120].map((min) => (
             <button
-              type="submit"
-              className="min-h-[48px] px-5 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white font-semibold text-sm cursor-pointer"
+              key={min}
+              type="button"
+              onClick={() => {
+                onSetSleep(min);
+                onClose();
+              }}
+              className="min-h-[48px] rounded-2xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 hover:bg-slate-100 dark:hover:bg-white/10 font-semibold text-sm transition cursor-pointer"
             >
-              Başlat
+              {min} dakika
             </button>
-          </form>
-        )}
+          ))}
 
-        {activeSleepEnd > 0 && (
-          <button
-            type="button"
-            onClick={() => {
-              onSetSleep(0);
-              onClose();
-            }}
-            className="col-span-2 min-h-[48px] rounded-2xl border border-rose-200 dark:border-rose-500/30 text-rose-600 dark:text-rose-400 font-semibold text-sm hover:bg-rose-50 dark:hover:bg-rose-500/10 transition cursor-pointer"
-          >
-            Zamanlayıcıyı iptal et
-          </button>
-        )}
+          {!customMode ? (
+            <button
+              type="button"
+              onClick={() => setCustomMode(true)}
+              className="col-span-2 min-h-[48px] rounded-2xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 hover:bg-slate-100 dark:hover:bg-white/10 font-semibold text-sm transition cursor-pointer"
+            >
+              Özel süre belirle…
+            </button>
+          ) : (
+            <form onSubmit={handleCustomSubmit} className="col-span-2 flex gap-2">
+              <input
+                type="number"
+                min={1}
+                max={720}
+                value={customMinutes}
+                onChange={(e) => setCustomMinutes(e.target.value)}
+                placeholder="Dakika (1–720)"
+                className="flex-1 min-h-[48px] rounded-2xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 px-4 text-sm outline-none focus:border-rose-500 tabular-nums"
+                autoFocus
+              />
+              <button
+                type="submit"
+                className="min-h-[48px] px-5 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white font-semibold text-sm cursor-pointer"
+              >
+                Başlat
+              </button>
+            </form>
+          )}
+
+          {activeSleepEnd > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                onSetSleep(0);
+                onClose();
+              }}
+              className="col-span-2 min-h-[48px] rounded-2xl border border-rose-200 dark:border-rose-500/30 text-rose-600 dark:text-rose-400 font-semibold text-sm hover:bg-rose-50 dark:hover:bg-rose-500/10 transition cursor-pointer"
+            >
+              Zamanlayıcıyı iptal et
+            </button>
+          )}
+        </div>
       </div>
     </SheetShell>
   );
@@ -176,9 +212,20 @@ interface AlarmSheetProps {
   open: boolean;
   onClose: () => void;
   alarm: AlarmConfig | null;
-  alarmStationName: string | null;
+  alarmTargetLabel: string | null;
   currentStation: RadioStation | null;
-  onSaveAlarm: (time: string) => void;
+  lastTvChannel: TvChannel | null;
+  stations: RadioStation[];
+  tvChannels: TvChannel[];
+  favorites: string[];
+  onSaveAlarm: (config: {
+    time: string;
+    uuid: string;
+    kind: 'radio' | 'tv';
+    label: string;
+    fadeIn: boolean;
+    repeat: 'once' | 'daily';
+  }) => void;
   onClearAlarm: () => void;
 }
 
@@ -186,47 +233,400 @@ export const AlarmSheet: React.FC<AlarmSheetProps> = ({
   open,
   onClose,
   alarm,
-  alarmStationName,
+  alarmTargetLabel,
   currentStation,
+  lastTvChannel,
+  stations,
+  tvChannels,
+  favorites,
   onSaveAlarm,
   onClearAlarm,
 }) => {
   const [time, setTime] = useState(alarm?.time || '07:00');
+  const [kind, setKind] = useState<'radio' | 'tv'>(alarm?.kind === 'tv' ? 'tv' : 'radio');
+  const [selectedId, setSelectedId] = useState<string>('');
+  const [selectedLabel, setSelectedLabel] = useState<string>('');
+  const [fadeIn, setFadeIn] = useState<boolean>(alarm?.fadeIn !== false);
+  const [repeat, setRepeat] = useState<'once' | 'daily'>(alarm?.repeat === 'once' ? 'once' : 'daily');
+  const [pickerQuery, setPickerQuery] = useState('');
 
   useEffect(() => {
-    if (open && alarm?.time) setTime(alarm.time);
-  }, [open, alarm]);
+    if (!open) return;
+    setTime(alarm?.time || '07:00');
+    const nextKind: 'radio' | 'tv' = alarm?.kind === 'tv' ? 'tv' : 'radio';
+    setKind(nextKind);
+    setFadeIn(alarm?.fadeIn !== false);
+    setRepeat(alarm?.repeat === 'once' ? 'once' : 'daily');
+    setPickerQuery('');
+
+    if (alarm?.uuid) {
+      setSelectedId(alarm.uuid);
+      setSelectedLabel(alarm.label || alarmTargetLabel || '');
+    } else if (nextKind === 'radio' && currentStation) {
+      setSelectedId(currentStation.stationuuid);
+      setSelectedLabel(currentStation.name);
+    } else if (lastTvChannel) {
+      setSelectedId(lastTvChannel.id);
+      setSelectedLabel(lastTvChannel.name);
+    } else if (stations.length > 0) {
+      setSelectedId(stations[0].stationuuid);
+      setSelectedLabel(stations[0].name);
+    } else {
+      setSelectedId('');
+      setSelectedLabel('');
+    }
+  }, [open, alarm, alarmTargetLabel, currentStation, lastTvChannel, stations]);
+
+  const switchKind = (nextKind: 'radio' | 'tv') => {
+    setKind(nextKind);
+    setPickerQuery('');
+    if (nextKind === 'radio') {
+      if (alarm?.kind !== 'tv' && alarm?.uuid) {
+        const st = stations.find((s) => s.stationuuid === alarm.uuid);
+        if (st) {
+          setSelectedId(st.stationuuid);
+          setSelectedLabel(st.name);
+          return;
+        }
+      }
+      if (currentStation) {
+        setSelectedId(currentStation.stationuuid);
+        setSelectedLabel(currentStation.name);
+      } else if (stations[0]) {
+        setSelectedId(stations[0].stationuuid);
+        setSelectedLabel(stations[0].name);
+      }
+    } else {
+      if (alarm?.kind === 'tv' && alarm?.uuid) {
+        const ch = tvChannels.find((c) => c.id === alarm.uuid);
+        if (ch) {
+          setSelectedId(ch.id);
+          setSelectedLabel(ch.name);
+          return;
+        }
+      }
+      if (lastTvChannel) {
+        setSelectedId(lastTvChannel.id);
+        setSelectedLabel(lastTvChannel.name);
+      } else if (tvChannels[0]) {
+        setSelectedId(tvChannels[0].id);
+        setSelectedLabel(tvChannels[0].name);
+      }
+    }
+  };
+
+  const pickerItems = useMemo(() => {
+    const q = pickerQuery.trim().toLocaleLowerCase('tr-TR');
+    const favSet = new Set(favorites);
+    if (kind === 'radio') {
+      const sorted = [...stations].sort((a, b) => {
+        const aCur = currentStation?.stationuuid === a.stationuuid ? 2 : favSet.has(a.stationuuid) ? 1 : 0;
+        const bCur = currentStation?.stationuuid === b.stationuuid ? 2 : favSet.has(b.stationuuid) ? 1 : 0;
+        if (aCur !== bCur) return bCur - aCur;
+        return b.clickcount - a.clickcount;
+      });
+      const filtered = q
+        ? sorted.filter(
+            (s) =>
+              s.name.toLocaleLowerCase('tr-TR').includes(q) ||
+              s.state.toLocaleLowerCase('tr-TR').includes(q)
+          )
+        : sorted;
+      return filtered.slice(0, 40).map((s) => ({
+        id: s.stationuuid,
+        name: s.name,
+        sub: s.state || 'Radyo',
+        isFav: favSet.has(s.stationuuid),
+      }));
+    } else {
+      const sorted = [...tvChannels].sort((a, b) => {
+        const aCur = lastTvChannel?.id === a.id ? 2 : favSet.has(`tv:${a.id}`) ? 1 : 0;
+        const bCur = lastTvChannel?.id === b.id ? 2 : favSet.has(`tv:${b.id}`) ? 1 : 0;
+        return bCur - aCur;
+      });
+      const filtered = q
+        ? sorted.filter(
+            (c) =>
+              c.name.toLocaleLowerCase('tr-TR').includes(q) ||
+              c.categoryLabel.toLocaleLowerCase('tr-TR').includes(q)
+          )
+        : sorted;
+      return filtered.slice(0, 40).map((c) => ({
+        id: c.id,
+        name: c.name,
+        sub: c.categoryLabel || 'Canlı TV',
+        isFav: favSet.has(`tv:${c.id}`),
+      }));
+    }
+  }, [kind, pickerQuery, stations, tvChannels, favorites, currentStation, lastTvChannel]);
 
   const subtitle = alarm
-    ? `Kurulu: ${alarm.time} · ${alarmStationName || 'Seçili radyo'}. Uygulama açıkken çalışır.`
-    : 'Seçtiğin saatte şu an çalan radyo otomatik açılır (uygulama açık olmalıdır).';
+    ? `Kurulu: ${alarm.time} · ${alarmTargetLabel || alarm.label || 'Seçili yayın'} (${
+        alarm.repeat === 'once' ? 'Bir kez' : 'Her gün'
+      })`
+    : 'Sabah seçtiğin radyo veya canlı TV kanalı ile otomatik uyan.';
 
   return (
-    <SheetShell open={open} onClose={onClose} title="Alarm" subtitle={subtitle}>
-      <div className="space-y-3">
+    <SheetShell open={open} onClose={onClose} title="Gelişmiş Alarm" subtitle={subtitle}>
+      <div className="space-y-3.5">
         <input
           type="time"
           value={time}
           onChange={(e) => setTime(e.target.value)}
-          className="w-full min-h-[52px] rounded-2xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 px-4 text-lg font-semibold tabular-nums outline-none focus:border-rose-500"
+          className="w-full min-h-[52px] rounded-2xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 px-4 text-xl font-bold tabular-nums outline-none focus:border-rose-500"
         />
+
+        {/* Media Type Tabs */}
+        <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-white/5">
+          <button
+            type="button"
+            onClick={() => switchKind('radio')}
+            className={`min-h-[38px] rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition ${
+              kind === 'radio'
+                ? 'bg-rose-600 text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            <Radio className="w-3.5 h-3.5" />
+            <span>Radyo</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => switchKind('tv')}
+            className={`min-h-[38px] rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition ${
+              kind === 'tv'
+                ? 'bg-rose-600 text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            <Tv className="w-3.5 h-3.5" />
+            <span>Canlı TV</span>
+          </button>
+        </div>
+
+        {/* Station / Channel Picker */}
+        <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-slate-50/70 dark:bg-white/[0.03] p-2.5 space-y-2">
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="search"
+              value={pickerQuery}
+              onChange={(e) => setPickerQuery(e.target.value)}
+              placeholder={kind === 'radio' ? 'Alarm radyosu ara…' : 'Alarm TV kanalı ara…'}
+              className="w-full min-h-[38px] pl-8 pr-3 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#10131b] text-xs outline-none focus:border-rose-500"
+            />
+          </div>
+          <div className="max-h-36 overflow-y-auto divide-y divide-slate-200/70 dark:divide-white/5">
+            {pickerItems.length === 0 ? (
+              <div className="py-4 text-center text-xs text-slate-500">Sonuç bulunamadı</div>
+            ) : (
+              pickerItems.map((item) => {
+                const active = selectedId === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedId(item.id);
+                      setSelectedLabel(item.name);
+                    }}
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 text-left text-xs cursor-pointer rounded-lg transition ${
+                      active
+                        ? 'bg-rose-600/15 text-rose-700 dark:text-rose-300 font-bold'
+                        : 'hover:bg-slate-200/60 dark:hover:bg-white/5'
+                    }`}
+                  >
+                    <span className="truncate">
+                      {item.isFav ? '♥ ' : ''}
+                      {item.name}
+                    </span>
+                    <span className="text-[11px] text-slate-400 shrink-0">{item.sub}</span>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+
+        {/* Options: Fade-in & Repeat */}
+        <div className="grid grid-cols-1 gap-2">
+          {kind === 'radio' && (
+            <button
+              type="button"
+              onClick={() => setFadeIn((v) => !v)}
+              className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 text-left cursor-pointer"
+            >
+              <div>
+                <div className="text-xs font-bold">Yumuşak uyanma</div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Ses 20 saniyede kademeli yükselir
+                </div>
+              </div>
+              <span
+                className={`w-10 h-5.5 rounded-full p-0.5 transition-colors shrink-0 flex items-center ${
+                  fadeIn ? 'bg-rose-600 justify-end' : 'bg-slate-300 dark:bg-white/20 justify-start'
+                }`}
+              >
+                <span className="w-4.5 h-4.5 rounded-full bg-white shadow-xs" />
+              </span>
+            </button>
+          )}
+
+          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-white/5">
+            <button
+              type="button"
+              onClick={() => setRepeat('daily')}
+              className={`min-h-[36px] rounded-lg text-xs font-semibold cursor-pointer transition ${
+                repeat === 'daily'
+                  ? 'bg-white dark:bg-[#1e2430] text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              Her gün tekrarla
+            </button>
+            <button
+              type="button"
+              onClick={() => setRepeat('once')}
+              className={`min-h-[36px] rounded-lg text-xs font-semibold cursor-pointer transition ${
+                repeat === 'once'
+                  ? 'bg-white dark:bg-[#1e2430] text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              Sadece bir kez
+            </button>
+          </div>
+        </div>
 
         <button
           type="button"
-          onClick={() => onSaveAlarm(time)}
-          className="w-full min-h-[48px] rounded-2xl bg-rose-600 hover:bg-rose-700 text-white font-semibold text-sm transition cursor-pointer"
+          disabled={!selectedId}
+          onClick={() =>
+            onSaveAlarm({
+              time,
+              uuid: selectedId,
+              kind,
+              label: selectedLabel,
+              fadeIn,
+              repeat,
+            })
+          }
+          className="w-full min-h-[48px] rounded-2xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white font-semibold text-sm transition cursor-pointer"
         >
-          {currentStation ? `Kaydet (${currentStation.name})` : 'Kaydet (önce bir radyo seç)'}
+          {selectedLabel ? `Kaydet (${selectedLabel})` : 'Kaydet'}
         </button>
 
         {alarm && (
           <button
             type="button"
             onClick={onClearAlarm}
-            className="w-full min-h-[48px] rounded-2xl border border-rose-200 dark:border-rose-500/30 text-rose-600 dark:text-rose-400 font-semibold text-sm hover:bg-rose-50 dark:hover:bg-rose-500/10 transition cursor-pointer"
+            className="w-full min-h-[46px] rounded-2xl border border-rose-200 dark:border-rose-500/30 text-rose-600 dark:text-rose-400 font-semibold text-sm hover:bg-rose-50 dark:hover:bg-rose-500/10 transition cursor-pointer"
           >
             Alarmı kapat
           </button>
+        )}
+      </div>
+    </SheetShell>
+  );
+};
+
+/* ---------------- Favorite Folder Assignment Sheet ---------------- */
+interface FolderAssignSheetProps {
+  open: boolean;
+  onClose: () => void;
+  itemName: string;
+  itemKey: string | null;
+  folders: FavoriteFolder[];
+  onToggleItemInFolder: (folderId: string, itemKey: string) => void;
+  onCreateFolder: (name: string, initialItemKey?: string) => void;
+}
+
+export const FolderAssignSheet: React.FC<FolderAssignSheetProps> = ({
+  open,
+  onClose,
+  itemName,
+  itemKey,
+  folders,
+  onToggleItemInFolder,
+  onCreateFolder,
+}) => {
+  const [newName, setNewName] = useState('');
+
+  useEffect(() => {
+    if (!open) setNewName('');
+  }, [open]);
+
+  if (!itemKey) return null;
+
+  const handleCreate = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newName.trim();
+    if (!trimmed) return;
+    onCreateFolder(trimmed, itemKey);
+    setNewName('');
+  };
+
+  return (
+    <SheetShell
+      open={open}
+      onClose={onClose}
+      title="Klasörlere ekle"
+      subtitle={itemName}
+    >
+      <div className="space-y-4">
+        <form onSubmit={handleCreate} className="flex gap-2">
+          <input
+            type="text"
+            value={newName}
+            maxLength={60}
+            onChange={(e) => setNewName(e.target.value)}
+            placeholder="Yeni klasör veya liste adı…"
+            className="flex-1 min-h-[44px] rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 px-3.5 text-sm outline-none focus:border-rose-500"
+          />
+          <button
+            type="submit"
+            disabled={!newName.trim()}
+            className="min-h-[44px] px-4 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+          >
+            <FolderPlus className="w-4 h-4" />
+            <span>Oluştur</span>
+          </button>
+        </form>
+
+        {folders.length === 0 ? (
+          <p className="text-xs text-slate-500 dark:text-slate-400 text-center py-4">
+            Henüz özel klasörün yok. Yukarıdan yeni bir klasör oluşturabilirsin.
+          </p>
+        ) : (
+          <div className="divide-y divide-slate-100 dark:divide-white/5 max-h-64 overflow-y-auto">
+            {folders.map((folder) => {
+              const inFolder = folder.itemKeys.includes(itemKey);
+              return (
+                <button
+                  key={folder.id}
+                  type="button"
+                  onClick={() => onToggleItemInFolder(folder.id, itemKey)}
+                  className="w-full flex items-center justify-between gap-3 py-3 px-2 rounded-xl hover:bg-slate-50 dark:hover:bg-white/5 text-left cursor-pointer transition"
+                >
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold truncate">{folder.name}</div>
+                    <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                      {folder.itemKeys.length} kanal
+                    </div>
+                  </div>
+                  <span
+                    className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 transition ${
+                      inFolder
+                        ? 'bg-rose-600 text-white'
+                        : 'border border-slate-300 dark:border-white/20 text-transparent'
+                    }`}
+                  >
+                    <Check className="w-4 h-4" />
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         )}
       </div>
     </SheetShell>

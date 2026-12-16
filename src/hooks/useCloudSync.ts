@@ -21,12 +21,24 @@ import {
   signInWithGoogle,
   signOutUser,
 } from '../firebase';
-import type { AlarmConfig, CustomStationRecord, ThemeMode } from '../types/radio';
+import type {
+  AccentColor,
+  AlarmConfig,
+  CustomStationRecord,
+  EqPresetId,
+  FavoriteFolder,
+  ThemeMode,
+  ThemeSchedule,
+} from '../types/radio';
 
 export interface SyncablePreferences {
   favorites: string[];
+  favoriteFolders: FavoriteFolder[];
   recents: string[];
   themeMode: ThemeMode;
+  themeSchedule: ThemeSchedule;
+  accentColor: AccentColor;
+  eqPreset: EqPresetId;
   volume: number;
   muted: boolean;
   alarm: AlarmConfig | null;
@@ -47,19 +59,43 @@ function sanitizeId(raw: string): string {
   return cleaned || `custom-${Date.now().toString(36)}`;
 }
 
+const VALID_THEMES = new Set<ThemeMode>(['auto', 'schedule', 'light', 'dark']);
+const VALID_ACCENTS = new Set<AccentColor>(['rose', 'blue', 'emerald', 'amber', 'violet']);
+const VALID_EQ = new Set<EqPresetId>(['normal', 'pop', 'rock', 'classic', 'jazz', 'bass', 'vocal', 'custom']);
+
 function sanitizePreferences(uid: string, prefs: SyncablePreferences) {
   const favorites = Array.from(
     new Set(prefs.favorites.map((id) => String(id || '').trim()).filter((id) => id.length > 0 && id.length <= 128))
   ).slice(0, 300);
 
+  const favoriteFolders: FavoriteFolder[] = (Array.isArray(prefs.favoriteFolders) ? prefs.favoriteFolders : [])
+    .filter((f) => f && typeof f.id === 'string' && typeof f.name === 'string')
+    .map((f) => ({
+      id: f.id.trim().slice(0, 64) || `f-${Date.now().toString(36)}`,
+      name: f.name.trim().slice(0, 60) || 'Liste',
+      itemKeys: Array.from(
+        new Set((Array.isArray(f.itemKeys) ? f.itemKeys : []).map((k) => String(k || '').trim()).filter((k) => k.length > 0 && k.length <= 128))
+      ).slice(0, 300),
+    }))
+    .slice(0, 30);
+
   const recents = Array.from(
     new Set(prefs.recents.map((id) => String(id || '').trim()).filter((id) => id.length > 0 && id.length <= 128))
   ).slice(0, 20);
 
-  const themeMode: ThemeMode =
-    prefs.themeMode === 'light' || prefs.themeMode === 'dark' || prefs.themeMode === 'auto'
-      ? prefs.themeMode
-      : 'auto';
+  const themeMode: ThemeMode = VALID_THEMES.has(prefs.themeMode) ? prefs.themeMode : 'auto';
+  const accentColor: AccentColor = VALID_ACCENTS.has(prefs.accentColor) ? prefs.accentColor : 'rose';
+  const eqPreset: EqPresetId = VALID_EQ.has(prefs.eqPreset) ? prefs.eqPreset : 'normal';
+
+  const darkStart =
+    prefs.themeSchedule && /^[0-9]{2}:[0-9]{2}$/.test(prefs.themeSchedule.darkStart)
+      ? prefs.themeSchedule.darkStart
+      : '19:00';
+  const darkEnd =
+    prefs.themeSchedule && /^[0-9]{2}:[0-9]{2}$/.test(prefs.themeSchedule.darkEnd)
+      ? prefs.themeSchedule.darkEnd
+      : '07:00';
+  const themeSchedule: ThemeSchedule = { darkStart, darkEnd };
 
   const volume = Math.min(1, Math.max(0, Number.isFinite(prefs.volume) ? Number(prefs.volume) : 1));
   const muted = Boolean(prefs.muted);
@@ -76,6 +112,10 @@ function sanitizePreferences(uid: string, prefs: SyncablePreferences) {
     alarm = {
       time: prefs.alarm.time,
       uuid: prefs.alarm.uuid,
+      kind: prefs.alarm.kind === 'tv' ? 'tv' : 'radio',
+      label: String(prefs.alarm.label || '').slice(0, 120),
+      fadeIn: prefs.alarm.fadeIn !== false,
+      repeat: prefs.alarm.repeat === 'once' ? 'once' : 'daily',
       fired: String(prefs.alarm.fired || '').slice(0, 32),
     };
   }
@@ -83,8 +123,12 @@ function sanitizePreferences(uid: string, prefs: SyncablePreferences) {
   return {
     ownerId: uid,
     favorites,
+    favoriteFolders,
     recents,
     themeMode,
+    themeSchedule,
+    accentColor,
+    eqPreset,
     volume: Math.round(volume * 100) / 100,
     muted,
     alarm,
@@ -94,8 +138,12 @@ function sanitizePreferences(uid: string, prefs: SyncablePreferences) {
 function prefsSignature(p: ReturnType<typeof sanitizePreferences>): string {
   return JSON.stringify({
     favorites: p.favorites,
+    favoriteFolders: p.favoriteFolders,
     recents: p.recents,
     themeMode: p.themeMode,
+    themeSchedule: p.themeSchedule,
+    accentColor: p.accentColor,
+    eqPreset: p.eqPreset,
     volume: p.volume,
     muted: p.muted,
     alarm: p.alarm,
@@ -241,13 +289,41 @@ export function useCloudSync({
         if (snap.metadata.hasPendingWrites) return;
 
         const data = snap.data();
+        const remoteFolders: FavoriteFolder[] = Array.isArray(data.favoriteFolders)
+          ? data.favoriteFolders
+              .filter((f): f is Record<string, unknown> => Boolean(f && typeof f === 'object' && typeof (f as Record<string, unknown>).id === 'string' && typeof (f as Record<string, unknown>).name === 'string'))
+              .map((f) => ({
+                id: String(f.id),
+                name: String(f.name),
+                itemKeys: Array.isArray(f.itemKeys) ? f.itemKeys.filter((k): k is string => typeof k === 'string') : [],
+              }))
+          : [];
+        const rawSchedule = data.themeSchedule as Record<string, unknown> | undefined;
+        const remoteSchedule: ThemeSchedule = {
+          darkStart:
+            rawSchedule && typeof rawSchedule.darkStart === 'string' && /^[0-9]{2}:[0-9]{2}$/.test(rawSchedule.darkStart)
+              ? rawSchedule.darkStart
+              : '19:00',
+          darkEnd:
+            rawSchedule && typeof rawSchedule.darkEnd === 'string' && /^[0-9]{2}:[0-9]{2}$/.test(rawSchedule.darkEnd)
+              ? rawSchedule.darkEnd
+              : '07:00',
+        };
+        const remoteAccent: AccentColor = VALID_ACCENTS.has(data.accentColor as AccentColor)
+          ? (data.accentColor as AccentColor)
+          : 'rose';
+        const remoteEq: EqPresetId = VALID_EQ.has(data.eqPreset as EqPresetId)
+          ? (data.eqPreset as EqPresetId)
+          : 'normal';
+
         const remotePrefs: SyncablePreferences = {
           favorites: Array.isArray(data.favorites) ? data.favorites.filter((x): x is string => typeof x === 'string') : [],
+          favoriteFolders: remoteFolders,
           recents: Array.isArray(data.recents) ? data.recents.filter((x): x is string => typeof x === 'string') : [],
-          themeMode:
-            data.themeMode === 'light' || data.themeMode === 'dark' || data.themeMode === 'auto'
-              ? data.themeMode
-              : 'auto',
+          themeMode: VALID_THEMES.has(data.themeMode as ThemeMode) ? (data.themeMode as ThemeMode) : 'auto',
+          themeSchedule: remoteSchedule,
+          accentColor: remoteAccent,
+          eqPreset: remoteEq,
           volume: typeof data.volume === 'number' ? Math.min(1, Math.max(0, data.volume)) : 1,
           muted: Boolean(data.muted),
           alarm:
@@ -255,6 +331,10 @@ export function useCloudSync({
               ? {
                   time: data.alarm.time,
                   uuid: data.alarm.uuid,
+                  kind: data.alarm.kind === 'tv' ? 'tv' : 'radio',
+                  label: typeof data.alarm.label === 'string' ? data.alarm.label : '',
+                  fadeIn: data.alarm.fadeIn !== false,
+                  repeat: data.alarm.repeat === 'once' ? 'once' : 'daily',
                   fired: String(data.alarm.fired || ''),
                 }
               : null,
@@ -351,8 +431,12 @@ export function useCloudSync({
         if (prefsExistsRef.current) {
           await updateDoc(ref, {
             favorites: latest.favorites,
+            favoriteFolders: latest.favoriteFolders,
             recents: latest.recents,
             themeMode: latest.themeMode,
+            themeSchedule: latest.themeSchedule,
+            accentColor: latest.accentColor,
+            eqPreset: latest.eqPreset,
             volume: latest.volume,
             muted: latest.muted,
             alarm: latest.alarm,

@@ -1,23 +1,26 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Sliders, X, Sparkles, RotateCcw } from 'lucide-react';
+import type { EqPresetId } from '../types/radio';
 
 interface EqualizerModalProps {
   open: boolean;
   onClose: () => void;
-  preset: string;
-  onSelectPreset: (preset: string) => void;
+  preset: EqPresetId;
+  onSelectPreset: (preset: EqPresetId) => void;
   gains: number[];
   onChangeGain: (index: number, val: number) => void;
   onReset: () => void;
 }
 
-const PRESETS = [
+export const EQ_PRESETS: { id: EqPresetId; name: string; gains: number[] }[] = [
   { id: 'normal', name: 'Normal', gains: [0, 0, 0, 0, 0] },
   { id: 'pop', name: 'Pop', gains: [3, 1, -1, 2, 4] },
   { id: 'rock', name: 'Rock / Metal', gains: [5, 3, -2, 2, 4] },
+  { id: 'classic', name: 'Klasik', gains: [4, 2, -1, 3, 4] },
   { id: 'jazz', name: 'Jazz & Akustik', gains: [3, 2, 1, 3, 2] },
   { id: 'bass', name: 'Bass Güçlendirici', gains: [7, 5, 0, -2, -1] },
   { id: 'vocal', name: 'Vokal & Haber', gains: [-2, 1, 6, 4, 1] },
+  { id: 'custom', name: 'Özel Ayar', gains: [0, 0, 0, 0, 0] },
 ];
 
 const FREQS = ['60Hz', '230Hz', '910Hz', '3.6kHz', '14kHz'];
@@ -31,6 +34,15 @@ export const EqualizerModal: React.FC<EqualizerModalProps> = ({
   onChangeGain,
   onReset,
 }) => {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   return (
@@ -38,9 +50,13 @@ export const EqualizerModal: React.FC<EqualizerModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Ses Ekolayzırı"
+      onClick={onClose}
       className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200"
     >
-      <div className="w-full max-w-md rounded-3xl bg-white dark:bg-[#121622] text-stone-900 dark:text-stone-100 shadow-2xl border border-stone-200/90 dark:border-white/[0.12] overflow-hidden flex flex-col">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-md rounded-3xl bg-white dark:bg-[#121622] text-stone-900 dark:text-stone-100 shadow-2xl border border-stone-200/90 dark:border-white/[0.12] overflow-hidden flex flex-col max-h-[90vh]"
+      >
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-stone-100 dark:border-white/[0.06]">
           <div className="flex items-center gap-2.5">
@@ -49,7 +65,7 @@ export const EqualizerModal: React.FC<EqualizerModalProps> = ({
             </div>
             <div>
               <h2 className="text-base font-extrabold tracking-tight">Ses Ekolayzırı</h2>
-              <p className="text-xs text-stone-500 dark:text-stone-400">Canlı ses frekans ayarları</p>
+              <p className="text-xs text-stone-500 dark:text-stone-400">Canlı ses modları ve frekans ayarları</p>
             </div>
           </div>
           <button
@@ -63,21 +79,28 @@ export const EqualizerModal: React.FC<EqualizerModalProps> = ({
         </div>
 
         {/* Content */}
-        <div className="p-6 space-y-6">
+        <div className="p-6 space-y-6 overflow-y-auto">
           {/* Preset Buttons */}
-          <div className="space-y-2">
-            <span className="text-xs font-bold uppercase tracking-wider text-stone-400 dark:text-stone-500">
-              Ses Modları
-            </span>
-            <div className="grid grid-cols-3 gap-2">
-              {PRESETS.map((p) => {
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold uppercase tracking-wider text-stone-400 dark:text-stone-500">
+                Ses Modları
+              </span>
+              {preset !== 'normal' && (
+                <span className="text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                  {EQ_PRESETS.find((p) => p.id === preset)?.name || 'Aktif'}
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {EQ_PRESETS.map((p) => {
                 const isActive = preset === p.id;
                 return (
                   <button
                     key={p.id}
                     type="button"
                     onClick={() => onSelectPreset(p.id)}
-                    className={`min-h-[42px] px-3 rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5 ${
+                    className={`min-h-[42px] px-2.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5 ${
                       isActive
                         ? 'bg-rose-600 text-white shadow-sm shadow-rose-600/25'
                         : 'bg-stone-100 dark:bg-white/[0.06] text-stone-700 dark:text-stone-300 hover:bg-stone-200 dark:hover:bg-white/[0.12]'

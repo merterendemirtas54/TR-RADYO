@@ -5,13 +5,16 @@ import {
   ArrowLeft,
   ArrowUp,
   Car,
+  Check,
   CheckCircle2,
   Clock,
-  Flame,
+  Folder,
+  FolderPlus,
   Heart,
   ListMusic,
   Moon,
   Pause,
+  Pencil,
   Play,
   Plus,
   Radio,
@@ -19,6 +22,7 @@ import {
   Settings,
   Shuffle,
   Sliders,
+  Trash2,
   Tv,
   Users,
   Volume2,
@@ -26,7 +30,7 @@ import {
   X,
   Youtube,
 } from 'lucide-react';
-import { EqualizerModal } from './components/EqualizerModal';
+import { EQ_PRESETS, EqualizerModal } from './components/EqualizerModal';
 import { CarMode } from './components/CarMode';
 import { FullScreenPlayer } from './components/FullScreenPlayer';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -35,6 +39,7 @@ import {
   AddRadioSheet,
   AlarmSheet,
   BackupSheet,
+  FolderAssignSheet,
   SleepTimerSheet,
   SongHistorySheet,
   StationInfoSheet,
@@ -47,8 +52,11 @@ import { TvPlayer } from './components/TvPlayer';
 import { YouTubePlayer } from './components/YouTubePlayer';
 import { useCloudSync, type SyncablePreferences } from './hooks/useCloudSync';
 import type {
+  AccentColor,
   AlarmConfig,
   CustomStationRecord,
+  EqPresetId,
+  FavoriteFolder,
   ListeningStats,
   RadioStation,
   RawTvChannel,
@@ -56,6 +64,7 @@ import type {
   SortMode,
   TabId,
   ThemeMode,
+  ThemeSchedule,
   TvChannel,
   YouTubeChannelDetails,
   YouTubeChannelItem,
@@ -103,6 +112,21 @@ function getDayKey(date = new Date()): string {
   ).padStart(2, '0')}`;
 }
 
+function parseMinutes(hhmm: string, fallback: number): number {
+  const m = /^([0-9]{2}):([0-9]{2})$/.exec(hhmm);
+  if (!m) return fallback;
+  return Number(m[1]) * 60 + Number(m[2]);
+}
+
+function isDarkBySchedule(schedule: ThemeSchedule, now = new Date()): boolean {
+  const startMin = parseMinutes(schedule.darkStart, 19 * 60);
+  const endMin = parseMinutes(schedule.darkEnd, 7 * 60);
+  const curMin = now.getHours() * 60 + now.getMinutes();
+  if (startMin === endMin) return true;
+  if (startMin < endMin) return curMin >= startMin && curMin < endMin;
+  return curMin >= startMin || curMin < endMin;
+}
+
 export default function App() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
@@ -125,6 +149,16 @@ export default function App() {
   const [favorites, setFavorites] = useState<string[]>(() =>
     readJsonStorage<string[]>('radyoFavoriler', [])
   );
+  const [favoriteFolders, setFavoriteFolders] = useState<FavoriteFolder[]>(() =>
+    readJsonStorage<FavoriteFolder[]>('radyo_fav_folders', [])
+  );
+  const [activeFavFolderId, setActiveFavFolderId] = useState<string>('all');
+  const [folderTarget, setFolderTarget] = useState<{ key: string; name: string } | null>(null);
+  const [newFolderOpen, setNewFolderOpen] = useState(false);
+  const [newFolderName, setNewFolderName] = useState('');
+  const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null);
+  const [renameFolderName, setRenameFolderName] = useState('');
+
   const [recents, setRecents] = useState<string[]>(() =>
     readJsonStorage<string[]>('radyo_recents', [])
   );
@@ -145,13 +179,27 @@ export default function App() {
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
     try {
       const m = localStorage.getItem('radyo_theme_mode');
-      if (m === 'auto' || m === 'light' || m === 'dark') return m;
+      if (m === 'auto' || m === 'schedule' || m === 'light' || m === 'dark') return m;
       const legacy = localStorage.getItem('radyo_theme');
       if (legacy === 'light' || legacy === 'dark') return legacy;
     } catch {
       // ignore
     }
     return 'auto';
+  });
+  const [themeSchedule, setThemeSchedule] = useState<ThemeSchedule>(() =>
+    readJsonStorage<ThemeSchedule>('radyo_theme_schedule', { darkStart: '19:00', darkEnd: '07:00' })
+  );
+  const [accentColor, setAccentColor] = useState<AccentColor>(() => {
+    try {
+      const a = localStorage.getItem('radyo_accent_color');
+      if (a === 'rose' || a === 'blue' || a === 'emerald' || a === 'amber' || a === 'violet') {
+        return a;
+      }
+    } catch {
+      // ignore
+    }
+    return 'rose';
   });
   const [volume, setVolume] = useState<number>(() => {
     const v = readJsonStorage<number>('radyo_volume', 1);
@@ -267,12 +315,25 @@ export default function App() {
 
   // Equalizer state & Web Audio API
   const [eqOpen, setEqOpen] = useState(false);
-  const [eqPreset, setEqPreset] = useState<string>(() => {
+  const [eqPreset, setEqPreset] = useState<EqPresetId>(() => {
     try {
-      return localStorage.getItem('radyo_eq_preset') || 'normal';
+      const saved = localStorage.getItem('radyo_eq_preset');
+      if (
+        saved === 'normal' ||
+        saved === 'pop' ||
+        saved === 'rock' ||
+        saved === 'classic' ||
+        saved === 'jazz' ||
+        saved === 'bass' ||
+        saved === 'vocal' ||
+        saved === 'custom'
+      ) {
+        return saved;
+      }
     } catch {
-      return 'normal';
+      // ignore
     }
+    return 'normal';
   });
   const [eqGains, setEqGains] = useState<number[]>(() => {
     return readJsonStorage<number[]>('radyo_eq_gains', [0, 0, 0, 0, 0]);
@@ -281,6 +342,9 @@ export default function App() {
   const audioCtxRef = useRef<AudioContext | null>(null);
   const sourceNodeRef = useRef<MediaElementAudioSourceNode | null>(null);
   const filtersRef = useRef<BiquadFilterNode[]>([]);
+  const currentStationRef = useRef<RadioStation | null>(null);
+  const eqPresetRef = useRef<EqPresetId>(eqPreset);
+  eqPresetRef.current = eqPreset;
 
   const initWebAudio = useCallback(() => {
     if (audioCtxRef.current || !audioRef.current) return;
@@ -326,40 +390,71 @@ export default function App() {
     }
   }, [eqGains]);
 
+  const ensureProxyAudioForEq = useCallback(() => {
+    const audio = audioRef.current;
+    const st = currentStationRef.current;
+    if (!audio || !st) return;
+    const isDirectCrossOriginNonHls =
+      /^https?:\/\//i.test(audio.src) && !/\.m3u8(\?|#|$)/i.test(st.url_resolved);
+    if (isDirectCrossOriginNonHls) {
+      const wasPlaying = !audio.paused;
+      const proxied = getPlayableUrl(st.url_resolved, true);
+      if (audio.src !== proxied) {
+        audio.src = proxied;
+        if (wasPlaying) {
+          audio.play().catch(() => {});
+        }
+      }
+    }
+  }, []);
+
   const handleOpenEqualizer = useCallback(() => {
+    ensureProxyAudioForEq();
     initWebAudio();
     if (audioCtxRef.current?.state === 'suspended') {
       audioCtxRef.current.resume().catch(() => {});
     }
     setEqOpen(true);
-  }, [initWebAudio]);
+  }, [ensureProxyAudioForEq, initWebAudio]);
 
-  const handleSelectEqPreset = (presetId: string) => {
+  const handleSelectEqPreset = (presetId: EqPresetId) => {
+    if (presetId !== 'normal') {
+      ensureProxyAudioForEq();
+      initWebAudio();
+      if (audioCtxRef.current?.state === 'suspended') {
+        audioCtxRef.current.resume().catch(() => {});
+      }
+    }
     setEqPreset(presetId);
     try {
       localStorage.setItem('radyo_eq_preset', presetId);
     } catch {
       // ignore
     }
-    const presetsMap: Record<string, number[]> = {
-      normal: [0, 0, 0, 0, 0],
-      pop: [3, 1, -1, 2, 4],
-      rock: [5, 3, -2, 2, 4],
-      jazz: [3, 2, 1, 3, 2],
-      bass: [7, 5, 0, -2, -1],
-      vocal: [-2, 1, 6, 4, 1],
-    };
-    if (presetsMap[presetId]) {
-      setEqGains(presetsMap[presetId]);
-      writeJsonStorage('radyo_eq_gains', presetsMap[presetId]);
+    if (presetId === 'custom') {
+      const savedCustom = readJsonStorage<number[]>('radyo_eq_custom_gains', eqGains);
+      setEqGains(savedCustom);
+      writeJsonStorage('radyo_eq_gains', savedCustom);
+      return;
+    }
+    const found = EQ_PRESETS.find((p) => p.id === presetId);
+    if (found) {
+      setEqGains(found.gains);
+      writeJsonStorage('radyo_eq_gains', found.gains);
     }
   };
 
   const handleEqGainChange = (index: number, val: number) => {
+    ensureProxyAudioForEq();
+    initWebAudio();
+    if (audioCtxRef.current?.state === 'suspended') {
+      audioCtxRef.current.resume().catch(() => {});
+    }
     setEqGains((prev) => {
       const next = [...prev];
       next[index] = val;
       writeJsonStorage('radyo_eq_gains', next);
+      writeJsonStorage('radyo_eq_custom_gains', next);
       return next;
     });
     setEqPreset('custom');
@@ -384,6 +479,10 @@ export default function App() {
   // Sleep timer
   const [sleepEnd, setSleepEnd] = useState<number>(0);
   const [sleepText, setSleepText] = useState<string>('');
+  const [sleepFadeOut, setSleepFadeOut] = useState<boolean>(() =>
+    readJsonStorage<boolean>('radyo_sleep_fadeout', true)
+  );
+  const sleepOriginalVolRef = useRef<number | null>(null);
 
   // Sheets & toast
   const [sleepSheetOpen, setSleepSheetOpen] = useState(false);
@@ -417,21 +516,43 @@ export default function App() {
   const syncablePrefs = useMemo<SyncablePreferences>(
     () => ({
       favorites,
+      favoriteFolders,
       recents,
       themeMode,
+      themeSchedule,
+      accentColor,
+      eqPreset,
       volume,
       muted: isMuted,
       alarm,
     }),
-    [favorites, recents, themeMode, volume, isMuted, alarm]
+    [favorites, favoriteFolders, recents, themeMode, themeSchedule, accentColor, eqPreset, volume, isMuted, alarm]
   );
 
   const handleApplyRemotePrefs = useCallback((remote: SyncablePreferences) => {
     setFavorites(remote.favorites);
     writeJsonStorage('radyoFavoriler', remote.favorites);
+    setFavoriteFolders(remote.favoriteFolders);
+    writeJsonStorage('radyo_fav_folders', remote.favoriteFolders);
     setRecents(remote.recents);
     writeJsonStorage('radyo_recents', remote.recents);
     setThemeMode(remote.themeMode);
+    setThemeSchedule(remote.themeSchedule);
+    writeJsonStorage('radyo_theme_schedule', remote.themeSchedule);
+    setAccentColor(remote.accentColor);
+    setEqPreset(remote.eqPreset);
+    try {
+      localStorage.setItem('radyo_eq_preset', remote.eqPreset);
+    } catch {
+      // ignore
+    }
+    if (remote.eqPreset !== 'custom') {
+      const foundPreset = EQ_PRESETS.find((p) => p.id === remote.eqPreset);
+      if (foundPreset) {
+        setEqGains(foundPreset.gains);
+        writeJsonStorage('radyo_eq_gains', foundPreset.gains);
+      }
+    }
     setVolume(remote.volume);
     setIsMuted(remote.muted);
     setAlarm(remote.alarm);
@@ -459,11 +580,20 @@ export default function App() {
     onToast: showToast,
   });
 
-  // Theme application (instant switch)
+  // Theme application (instant switch + scheduled hours)
   useEffect(() => {
     const mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
     const apply = () => {
-      const isLight = themeMode === 'light' || (themeMode === 'auto' && Boolean(mq?.matches));
+      let isLight = false;
+      if (themeMode === 'light') {
+        isLight = true;
+      } else if (themeMode === 'dark') {
+        isLight = false;
+      } else if (themeMode === 'schedule') {
+        isLight = !isDarkBySchedule(themeSchedule);
+      } else {
+        isLight = Boolean(mq?.matches);
+      }
       document.documentElement.classList.toggle('dark', !isLight);
       document.documentElement.style.colorScheme = isLight ? 'light' : 'dark';
       const meta = document.querySelector('meta[name="theme-color"]');
@@ -472,14 +602,37 @@ export default function App() {
     apply();
     try {
       localStorage.setItem('radyo_theme_mode', themeMode);
+      writeJsonStorage('radyo_theme_schedule', themeSchedule);
     } catch {
       // ignore
     }
+    const scheduleInterval =
+      themeMode === 'schedule' ? window.setInterval(apply, 30000) : null;
     if (mq?.addEventListener) {
       mq.addEventListener('change', apply);
-      return () => mq.removeEventListener('change', apply);
+      return () => {
+        mq.removeEventListener('change', apply);
+        if (scheduleInterval) window.clearInterval(scheduleInterval);
+      };
     }
-  }, [themeMode]);
+    return () => {
+      if (scheduleInterval) window.clearInterval(scheduleInterval);
+    };
+  }, [themeMode, themeSchedule]);
+
+  // Accent color palette application
+  useEffect(() => {
+    if (accentColor === 'rose') {
+      delete document.documentElement.dataset.accent;
+    } else {
+      document.documentElement.dataset.accent = accentColor;
+    }
+    try {
+      localStorage.setItem('radyo_accent_color', accentColor);
+    } catch {
+      // ignore
+    }
+  }, [accentColor]);
 
   // Normalized station & TV lists
   const stations = useMemo(
@@ -796,7 +949,10 @@ export default function App() {
         if (found) {
           setCurrentUuid(found.stationuuid);
           if (audioRef.current) {
-            audioRef.current.src = getPlayableUrl(found.url_resolved);
+            audioRef.current.src = getPlayableUrl(
+              found.url_resolved,
+              Boolean(audioCtxRef.current || eqPresetRef.current !== 'normal')
+            );
           }
         }
       }
@@ -913,14 +1069,27 @@ export default function App() {
     return items;
   }, [tvChannels, activeTvCategory, searchQuery]);
 
-  // Mixed Radio + TV + YouTube list for Favorites and Recent tabs
+  // Mixed Radio + TV + YouTube list for Favorites and Recent tabs (with custom folder filtering)
+  const activeFavFolder = useMemo(
+    () =>
+      activeFavFolderId === 'all'
+        ? null
+        : favoriteFolders.find((f) => f.id === activeFavFolderId) || null,
+    [activeFavFolderId, favoriteFolders]
+  );
+
   const mixedCollectionItems = useMemo(() => {
     if (activeTab !== 'favorites' && activeTab !== 'recent') return [];
     const q = searchQuery.trim().toLocaleLowerCase('tr-TR');
     const stationMap = new Map(stations.map((s) => [s.stationuuid, s]));
     const tvMap = new Map(tvChannels.map((c) => [`tv:${c.id}`, c]));
     const ytMap = new Map(ytVideos.map((v) => [`yt:${v.id}`, v]));
-    const ids = activeTab === 'favorites' ? favorites : recents;
+    const ids =
+      activeTab === 'favorites'
+        ? activeFavFolder
+          ? activeFavFolder.itemKeys
+          : favorites
+        : recents;
 
     const result: Array<
       | { kind: 'radio'; key: string; station: RadioStation }
@@ -970,23 +1139,46 @@ export default function App() {
       }
     }
     return result;
-  }, [activeTab, stations, tvChannels, ytVideos, ytSavedVideos, favorites, recents, selectedCity, searchQuery]);
+  }, [
+    activeTab,
+    activeFavFolder,
+    stations,
+    tvChannels,
+    ytVideos,
+    ytSavedVideos,
+    favorites,
+    recents,
+    selectedCity,
+    searchQuery,
+  ]);
+
+  const removeKeyFromFolders = useCallback((key: string) => {
+    setFavoriteFolders((prev) => {
+      if (!prev.some((f) => f.itemKeys.includes(key))) return prev;
+      const next = prev.map((f) => ({
+        ...f,
+        itemKeys: f.itemKeys.filter((k) => k !== key),
+      }));
+      writeJsonStorage('radyo_fav_folders', next);
+      return next;
+    });
+  }, []);
 
   // Persist favorites (radio, TV & YouTube)
   const toggleFavorite = useCallback(
     (station: RadioStation | null) => {
       if (!station) return;
+      const key = station.stationuuid;
       setFavorites((prev) => {
-        const exists = prev.includes(station.stationuuid);
-        const next = exists
-          ? prev.filter((id) => id !== station.stationuuid)
-          : [...prev, station.stationuuid];
+        const exists = prev.includes(key);
+        const next = exists ? prev.filter((id) => id !== key) : [...prev, key];
         writeJsonStorage('radyoFavoriler', next);
         showToast(exists ? 'Favorilerden çıkarıldı' : 'Favorilere eklendi');
+        if (exists) removeKeyFromFolders(key);
         return next;
       });
     },
-    [showToast]
+    [showToast, removeKeyFromFolders]
   );
 
   const toggleTvFavorite = useCallback(
@@ -998,10 +1190,11 @@ export default function App() {
         const next = exists ? prev.filter((id) => id !== favKey) : [...prev, favKey];
         writeJsonStorage('radyoFavoriler', next);
         showToast(exists ? 'Favorilerden çıkarıldı' : 'Favorilere eklendi');
+        if (exists) removeKeyFromFolders(favKey);
         return next;
       });
     },
-    [showToast]
+    [showToast, removeKeyFromFolders]
   );
 
   const saveYtVideoMeta = useCallback((video: YouTubeVideo) => {
@@ -1026,26 +1219,123 @@ export default function App() {
         const next = exists ? prev.filter((id) => id !== favKey) : [...prev, favKey];
         writeJsonStorage('radyoFavoriler', next);
         showToast(exists ? 'Favorilerden çıkarıldı' : 'Favorilere eklendi');
+        if (exists) removeKeyFromFolders(favKey);
         return next;
       });
     },
-    [saveYtVideoMeta, showToast]
+    [saveYtVideoMeta, showToast, removeKeyFromFolders]
   );
 
-  const moveFavorite = useCallback((uuid: string, dir: -1 | 1) => {
-    setFavorites((prev) => {
-      const idx = prev.indexOf(uuid);
-      const to = idx + dir;
-      if (idx < 0 || to < 0 || to >= prev.length) return prev;
-      const next = prev.slice();
-      [next[idx], next[to]] = [next[to], next[idx]];
-      writeJsonStorage('radyoFavoriler', next);
-      return next;
-    });
-  }, []);
+  // Favorite folders & item reordering
+  const handleCreateFolder = useCallback(
+    (rawName: string, initialItemKey?: string) => {
+      const name = rawName.trim().slice(0, 60);
+      if (!name) return;
+      const id = `f-${Date.now().toString(36)}`;
+      const itemKeys = initialItemKey ? [initialItemKey] : [];
+      if (initialItemKey) {
+        setFavorites((prev) => {
+          if (prev.includes(initialItemKey)) return prev;
+          const next = [...prev, initialItemKey];
+          writeJsonStorage('radyoFavoriler', next);
+          return next;
+        });
+      }
+      setFavoriteFolders((prev) => {
+        const next = [...prev, { id, name, itemKeys }].slice(0, 30);
+        writeJsonStorage('radyo_fav_folders', next);
+        return next;
+      });
+      showToast(`"${name}" klasörü oluşturuldu`);
+    },
+    [showToast]
+  );
+
+  const handleRenameFolder = useCallback(
+    (folderId: string, rawName: string) => {
+      const name = rawName.trim().slice(0, 60);
+      if (!name) return;
+      setFavoriteFolders((prev) => {
+        const next = prev.map((f) => (f.id === folderId ? { ...f, name } : f));
+        writeJsonStorage('radyo_fav_folders', next);
+        return next;
+      });
+      showToast('Klasör adı güncellendi');
+    },
+    [showToast]
+  );
+
+  const handleDeleteFolder = useCallback(
+    (folderId: string) => {
+      setFavoriteFolders((prev) => {
+        const next = prev.filter((f) => f.id !== folderId);
+        writeJsonStorage('radyo_fav_folders', next);
+        return next;
+      });
+      setActiveFavFolderId((cur) => (cur === folderId ? 'all' : cur));
+      showToast('Klasör silindi');
+    },
+    [showToast]
+  );
+
+  const handleToggleItemInFolder = useCallback(
+    (folderId: string, itemKey: string) => {
+      setFavorites((prev) => {
+        if (prev.includes(itemKey)) return prev;
+        const next = [...prev, itemKey];
+        writeJsonStorage('radyoFavoriler', next);
+        return next;
+      });
+      setFavoriteFolders((prev) => {
+        const next = prev.map((f) => {
+          if (f.id !== folderId) return f;
+          const exists = f.itemKeys.includes(itemKey);
+          return {
+            ...f,
+            itemKeys: exists
+              ? f.itemKeys.filter((k) => k !== itemKey)
+              : [...f.itemKeys, itemKey],
+          };
+        });
+        writeJsonStorage('radyo_fav_folders', next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const moveFavorite = useCallback(
+    (uuid: string, dir: -1 | 1) => {
+      if (activeTab === 'favorites' && activeFavFolderId !== 'all') {
+        setFavoriteFolders((prev) => {
+          const next = prev.map((f) => {
+            if (f.id !== activeFavFolderId) return f;
+            const idx = f.itemKeys.indexOf(uuid);
+            const to = idx + dir;
+            if (idx < 0 || to < 0 || to >= f.itemKeys.length) return f;
+            const arr = f.itemKeys.slice();
+            [arr[idx], arr[to]] = [arr[to], arr[idx]];
+            return { ...f, itemKeys: arr };
+          });
+          writeJsonStorage('radyo_fav_folders', next);
+          return next;
+        });
+        return;
+      }
+      setFavorites((prev) => {
+        const idx = prev.indexOf(uuid);
+        const to = idx + dir;
+        if (idx < 0 || to < 0 || to >= prev.length) return prev;
+        const next = prev.slice();
+        [next[idx], next[to]] = [next[to], next[idx]];
+        writeJsonStorage('radyoFavoriler', next);
+        return next;
+      });
+    },
+    [activeTab, activeFavFolderId]
+  );
 
   // Refs for reconnect & MediaSession
-  const currentStationRef = useRef<RadioStation | null>(null);
   currentStationRef.current = currentStation;
   const retriesRef = useRef(0);
   const reconnectingRef = useRef(false);
@@ -1092,8 +1382,20 @@ export default function App() {
         reconnectTimerRef.current = null;
       }
 
+      if (eqPresetRef.current !== 'normal' && !audioCtxRef.current) {
+        initWebAudio();
+      }
+      if (audioCtxRef.current?.state === 'suspended') {
+        audioCtxRef.current.resume().catch(() => {});
+      }
+      const useEqProxy = Boolean(audioCtxRef.current || eqPresetRef.current !== 'normal');
+
       if (currentStationRef.current?.stationuuid === station.stationuuid) {
         if (audio.paused) {
+          const desired = getPlayableUrl(station.url_resolved, useEqProxy);
+          if (useEqProxy && /^https?:\/\//i.test(audio.src) && desired.startsWith('/api/stream?')) {
+            audio.src = desired;
+          }
           bufferingRef.current = true;
           setIsBuffering(true);
           setPlayerStatusLabel('Bağlanıyor…');
@@ -1122,7 +1424,7 @@ export default function App() {
       setPlayerStatusLabel('Bağlanıyor…');
       setCurrentUuid(station.stationuuid);
 
-      const playable = getPlayableUrl(station.url_resolved);
+      const playable = getPlayableUrl(station.url_resolved, useEqProxy);
       activeUrlRef.current = playable;
       audio.src = playable;
       audio.play().catch(() => {
@@ -1148,7 +1450,7 @@ export default function App() {
       setLastMediaType('radio');
       updateMediaSession(station, nowPlayingSongs[station.stationuuid]);
     },
-    [nowPlayingSongs, showToast, updateMediaSession]
+    [initWebAudio, nowPlayingSongs, showToast, updateMediaSession]
   );
 
   const openTvChannel = useCallback((channel: TvChannel) => {
@@ -1419,8 +1721,15 @@ export default function App() {
       reconnectTimerRef.current = null;
     }
     if (audio.paused) {
-      if (!audio.src) {
-        audio.src = getPlayableUrl(currentStationRef.current.url_resolved);
+      if (eqPresetRef.current !== 'normal' && !audioCtxRef.current) {
+        initWebAudio();
+      }
+      if (audioCtxRef.current?.state === 'suspended') {
+        audioCtxRef.current.resume().catch(() => {});
+      }
+      const useEqProxy = Boolean(audioCtxRef.current || eqPresetRef.current !== 'normal');
+      if (!audio.src || (useEqProxy && /^https?:\/\//i.test(audio.src))) {
+        audio.src = getPlayableUrl(currentStationRef.current.url_resolved, useEqProxy);
       }
       bufferingRef.current = true;
       setIsBuffering(true);
@@ -1443,7 +1752,7 @@ export default function App() {
       setIsBuffering(false);
       audio.pause();
     }
-  }, [showToast]);
+  }, [initWebAudio, showToast]);
 
   const stepStation = useCallback(
     (dir: -1 | 1) => {
@@ -1528,7 +1837,10 @@ export default function App() {
         retriesRef.current = 1;
       }
 
-      let playable = getPlayableUrl(targetUrl);
+      let playable = getPlayableUrl(
+        targetUrl,
+        Boolean(audioCtxRef.current || eqPresetRef.current !== 'normal')
+      );
       if (playable.startsWith('/api/stream?')) {
         playable += `&_r=${Date.now()}`;
       }
@@ -1836,7 +2148,7 @@ export default function App() {
     currentYtVideo,
   ]);
 
-  // Sleep timer logic
+  // Sleep timer logic (supports radio, TV, YouTube + gentle fade-out)
   useEffect(() => {
     if (!sleepEnd) {
       setSleepText('');
@@ -1846,10 +2158,23 @@ export default function App() {
       const remaining = sleepEnd - Date.now();
       if (remaining <= 0) {
         audioRef.current?.pause();
+        setCurrentTvChannel(null);
+        setCurrentYtVideo(null);
+        if (audioRef.current && sleepOriginalVolRef.current !== null) {
+          audioRef.current.volume = sleepOriginalVolRef.current;
+        }
+        sleepOriginalVolRef.current = null;
         setSleepEnd(0);
         setSleepText('');
         showToast('Uyku zamanlayıcısı yayını durdurdu');
         return;
+      }
+      if (sleepFadeOut && remaining <= 15000 && audioRef.current && !audioRef.current.paused) {
+        if (sleepOriginalVolRef.current === null) {
+          sleepOriginalVolRef.current = volume;
+        }
+        const ratio = Math.max(0.02, remaining / 15000);
+        audioRef.current.volume = Math.max(0, Math.min(1, sleepOriginalVolRef.current * ratio));
       }
       const mins = Math.floor(remaining / 60000);
       const secs = Math.floor((remaining % 60000) / 1000);
@@ -1858,20 +2183,30 @@ export default function App() {
     tick();
     const id = window.setInterval(tick, 1000);
     return () => window.clearInterval(id);
-  }, [sleepEnd, showToast]);
+  }, [sleepEnd, sleepFadeOut, volume, showToast]);
 
   const handleSetSleep = useCallback(
     (minutes: number) => {
       if (minutes <= 0) {
+        if (audioRef.current && sleepOriginalVolRef.current !== null) {
+          audioRef.current.volume = sleepOriginalVolRef.current;
+        }
+        sleepOriginalVolRef.current = null;
         setSleepEnd(0);
         showToast('Uyku zamanlayıcısı iptal edildi');
         return;
       }
+      sleepOriginalVolRef.current = null;
       setSleepEnd(Date.now() + minutes * 60000);
       showToast(`${minutes} dakika sonra duracak`);
     },
     [showToast]
   );
+
+  const handleToggleSleepFadeOut = useCallback((val: boolean) => {
+    setSleepFadeOut(val);
+    writeJsonStorage('radyo_sleep_fadeout', val);
+  }, []);
 
   // Listening stats tracker
   const statsRef = useRef(stats);
@@ -1916,7 +2251,8 @@ export default function App() {
     };
   }, []);
 
-  // Alarm clock watcher
+  // Alarm clock watcher (supports Radio + Live TV + gradual fade-in + repeat mode)
+  const alarmFadeTimerRef = useRef<number | null>(null);
   useEffect(() => {
     if (!alarm) return;
     const check = () => {
@@ -1927,42 +2263,102 @@ export default function App() {
       )}`;
       const today = d.toDateString();
       if (now === alarm.time && alarm.fired !== today) {
-        const updated = { ...alarm, fired: today };
-        setAlarm(updated);
-        writeJsonStorage('radyo_alarm', updated);
+        if (alarm.repeat === 'once') {
+          setAlarm(null);
+          try {
+            localStorage.removeItem('radyo_alarm');
+          } catch {
+            // ignore
+          }
+        } else {
+          const updated = { ...alarm, fired: today };
+          setAlarm(updated);
+          writeJsonStorage('radyo_alarm', updated);
+        }
+
+        if (alarm.kind === 'tv') {
+          const ch = tvChannels.find((c) => c.id === alarm.uuid);
+          if (ch) {
+            openTvChannel(ch);
+            showToast(`Alarm çalıyor: ${ch.name}`);
+          }
+          return;
+        }
+
         const st = stations.find((s) => s.stationuuid === alarm.uuid);
         if (st) {
+          const targetVol = volume;
+          const useFade = alarm.fadeIn !== false && !isMuted && targetVol > 0.08;
+          if (useFade && audioRef.current) {
+            audioRef.current.volume = 0.04;
+          }
           if (currentStationRef.current?.stationuuid === st.stationuuid) {
             audioRef.current?.play().catch(() => showToast("Alarm! Oynat'a dokun"));
           } else {
             playStation(st);
+          }
+          if (useFade && audioRef.current) {
+            if (alarmFadeTimerRef.current) window.clearInterval(alarmFadeTimerRef.current);
+            const start = Date.now();
+            const duration = 20000;
+            alarmFadeTimerRef.current = window.setInterval(() => {
+              const audio = audioRef.current;
+              if (!audio || audio.paused) {
+                if (alarmFadeTimerRef.current) window.clearInterval(alarmFadeTimerRef.current);
+                alarmFadeTimerRef.current = null;
+                return;
+              }
+              const p = Math.min(1, (Date.now() - start) / duration);
+              audio.volume = 0.04 + (targetVol - 0.04) * p;
+              if (p >= 1 && alarmFadeTimerRef.current) {
+                window.clearInterval(alarmFadeTimerRef.current);
+                alarmFadeTimerRef.current = null;
+              }
+            }, 400);
           }
           showToast(`Alarm çalıyor: ${st.name}`);
         }
       }
     };
     const id = window.setInterval(check, 15000);
-    return () => window.clearInterval(id);
-  }, [alarm, stations, playStation, showToast]);
+    return () => {
+      window.clearInterval(id);
+    };
+  }, [alarm, stations, tvChannels, volume, isMuted, playStation, openTvChannel, showToast]);
 
-  const handleSaveAlarm = (time: string) => {
-    if (!currentStation) {
-      showToast('Önce bir radyo seç');
+  const handleSaveAlarm = (config: {
+    time: string;
+    uuid: string;
+    kind: 'radio' | 'tv';
+    label: string;
+    fadeIn: boolean;
+    repeat: 'once' | 'daily';
+  }) => {
+    if (!config.uuid) {
+      showToast('Bir radyo veya TV kanalı seç');
       return;
     }
     const next: AlarmConfig = {
-      time: time || '07:00',
-      uuid: currentStation.stationuuid,
+      time: config.time || '07:00',
+      uuid: config.uuid,
+      kind: config.kind,
+      label: config.label,
+      fadeIn: config.fadeIn,
+      repeat: config.repeat,
       fired: '',
     };
     setAlarm(next);
     writeJsonStorage('radyo_alarm', next);
     setAlarmSheetOpen(false);
-    showToast(`Alarm kuruldu: ${next.time}`);
+    showToast(`Alarm kuruldu: ${next.time} · ${next.label}`);
   };
 
   const handleClearAlarm = () => {
     setAlarm(null);
+    if (alarmFadeTimerRef.current) {
+      window.clearInterval(alarmFadeTimerRef.current);
+      alarmFadeTimerRef.current = null;
+    }
     try {
       localStorage.removeItem('radyo_alarm');
     } catch {
@@ -2030,12 +2426,16 @@ export default function App() {
   // Backup / restore handlers
   const handleGenerateBackup = (): string => {
     const payload = {
-      v: 14,
+      v: 15,
       fav: favorites,
+      favFolders: favoriteFolders,
       recents,
       alarm,
       stats,
       theme: themeMode,
+      themeSchedule,
+      accent: accentColor,
+      eqPreset,
       custom: customStations,
     };
     const encoded = btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
@@ -2048,15 +2448,23 @@ export default function App() {
       if (!trimmed.startsWith('RTR14.')) throw new Error('invalid');
       const decoded = JSON.parse(decodeURIComponent(escape(atob(trimmed.slice(6))))) as {
         fav?: string[];
+        favFolders?: FavoriteFolder[];
         recents?: string[];
         alarm?: AlarmConfig | null;
         stats?: ListeningStats;
         theme?: ThemeMode;
+        themeSchedule?: ThemeSchedule;
+        accent?: AccentColor;
+        eqPreset?: EqPresetId;
         custom?: CustomStationRecord[];
       };
       if (Array.isArray(decoded.fav)) {
         setFavorites(decoded.fav);
         writeJsonStorage('radyoFavoriler', decoded.fav);
+      }
+      if (Array.isArray(decoded.favFolders)) {
+        setFavoriteFolders(decoded.favFolders);
+        writeJsonStorage('radyo_fav_folders', decoded.favFolders);
       }
       if (Array.isArray(decoded.recents)) {
         setRecents(decoded.recents);
@@ -2070,8 +2478,29 @@ export default function App() {
         setStats(decoded.stats);
         writeJsonStorage('radyo_stats', decoded.stats);
       }
-      if (decoded.theme === 'auto' || decoded.theme === 'light' || decoded.theme === 'dark') {
+      if (
+        decoded.theme === 'auto' ||
+        decoded.theme === 'schedule' ||
+        decoded.theme === 'light' ||
+        decoded.theme === 'dark'
+      ) {
         setThemeMode(decoded.theme);
+      }
+      if (decoded.themeSchedule) {
+        setThemeSchedule(decoded.themeSchedule);
+        writeJsonStorage('radyo_theme_schedule', decoded.themeSchedule);
+      }
+      if (
+        decoded.accent === 'rose' ||
+        decoded.accent === 'blue' ||
+        decoded.accent === 'emerald' ||
+        decoded.accent === 'amber' ||
+        decoded.accent === 'violet'
+      ) {
+        setAccentColor(decoded.accent);
+      }
+      if (decoded.eqPreset) {
+        handleSelectEqPreset(decoded.eqPreset);
       }
       if (Array.isArray(decoded.custom)) {
         setCustomStations(decoded.custom);
@@ -2104,10 +2533,13 @@ export default function App() {
     }
   };
 
-  const alarmStationName = useMemo(() => {
+  const alarmTargetLabel = useMemo(() => {
     if (!alarm) return null;
-    return stations.find((s) => s.stationuuid === alarm.uuid)?.name || null;
-  }, [alarm, stations]);
+    if (alarm.kind === 'tv') {
+      return tvChannels.find((c) => c.id === alarm.uuid)?.name || alarm.label || null;
+    }
+    return stations.find((s) => s.stationuuid === alarm.uuid)?.name || alarm.label || null;
+  }, [alarm, stations, tvChannels]);
 
   const currentSongTitle = currentStation
     ? nowPlayingSongs[currentStation.stationuuid] || ''
@@ -2199,7 +2631,6 @@ export default function App() {
                   { id: 'all', label: 'Radyolar', icon: Radio },
                   { id: 'tv', label: 'Canlı TV', icon: Tv, badge: tvChannels.length },
                   { id: 'youtube', label: 'YouTube', icon: Youtube },
-                  { id: 'trending', label: 'Trendler', icon: Flame },
                   { id: 'favorites', label: 'Favoriler', icon: Heart, badge: favorites.length },
                   { id: 'recent', label: 'Son dinlenenler', icon: Clock },
                   { id: 'settings', label: 'Ayarlar', icon: Settings },
@@ -2365,6 +2796,11 @@ export default function App() {
             <SettingsView
               themeMode={themeMode}
               onThemeChange={setThemeMode}
+              themeSchedule={themeSchedule}
+              onThemeScheduleChange={setThemeSchedule}
+              accentColor={accentColor}
+              onAccentChange={setAccentColor}
+              eqPreset={eqPreset}
               sortMode={sortMode}
               onSortChange={setSortMode}
               selectedCity={selectedCity}
@@ -2396,107 +2832,6 @@ export default function App() {
                 showToast('Liste önbelleği temizlendi');
               }}
             />
-          ) : activeTab === 'trending' ? (
-            <div className="max-w-6xl mx-auto space-y-6">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h2 className="text-xl font-extrabold tracking-tight flex items-center gap-2">
-                    <Flame className="w-6 h-6 text-rose-600 dark:text-rose-400" />
-                    <span>Türkiye Trendler & En Çok Dinlenenler</span>
-                  </h2>
-                  <p className="text-xs text-stone-500 dark:text-stone-400 mt-0.5">
-                    Anlık en çok dinlenen radyo istasyonları ve popüler canlı TV yayınları
-                  </p>
-                </div>
-              </div>
-
-              {/* Trending Radio Stations */}
-              <div className="space-y-3">
-                <h3 className="text-sm font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
-                  🔥 Trend Radyolar (Canlı)
-                </h3>
-                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-                  {stations
-                    .slice(0, 12)
-                    .sort((a, b) => (b.clickcount || 0) - (a.clickcount || 0))
-                    .map((station, idx) => {
-                      const isActive = currentStation?.stationuuid === station.stationuuid;
-                      const isPlayingHere = isActive && isPlaying;
-                      return (
-                        <div
-                          key={`trend-rad-${station.stationuuid}`}
-                          className={`flex items-center gap-3 rounded-2xl p-3 border transition ${
-                            isPlayingHere
-                              ? 'bg-rose-50 dark:bg-rose-500/[0.12] border-rose-500/50'
-                              : 'bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08] hover:border-stone-300 dark:hover:border-white/20'
-                          }`}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => playStation(station)}
-                            className="flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer"
-                          >
-                            <div className="relative w-12 h-12 rounded-xl overflow-hidden shrink-0 flex items-center justify-center bg-stone-100 dark:bg-white/10">
-                              <StationLogo station={station} className="p-0.5" />
-                              <span className="absolute -top-1 -left-1 w-5 h-5 rounded-br-lg bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center shadow-xs">
-                                #{idx + 1}
-                              </span>
-                            </div>
-                            <div className="flex-1 min-w-0">
-                              <div className="text-sm font-bold truncate">{station.name}</div>
-                              <div className="text-xs text-stone-500 dark:text-stone-400 truncate mt-0.5">
-                                {station.state || 'Türkiye'} · {station.clickcount ? `${station.clickcount} dinleme` : 'Popüler'}
-                              </div>
-                            </div>
-                            <div className="w-8 h-8 rounded-full bg-rose-600/10 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
-                              {isPlayingHere ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current ml-0.5" />}
-                            </div>
-                          </button>
-                        </div>
-                      );
-                    })}
-                </div>
-              </div>
-
-              {/* Trending TV Channels */}
-              <div className="space-y-3 pt-4">
-                <h3 className="text-sm font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
-                  📺 Popüler Canlı TV Kanalları
-                </h3>
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6 gap-3">
-                  {tvChannels.slice(0, 12).map((channel, idx) => {
-                    const isActive = currentTvChannel?.id === channel.id;
-                    return (
-                      <button
-                        key={`trend-tv-${channel.id}`}
-                        type="button"
-                        onClick={() => openTvChannel(channel)}
-                        className={`group rounded-2xl p-3 border text-left transition flex flex-col justify-between gap-3 cursor-pointer ${
-                          isActive
-                            ? 'bg-rose-50 dark:bg-rose-500/[0.12] border-rose-500/50 shadow-sm'
-                            : 'bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08] hover:border-stone-300 dark:hover:border-white/20'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between">
-                          <div className="w-10 h-10 rounded-xl overflow-hidden bg-stone-100 dark:bg-white/10 flex items-center justify-center p-1">
-                            <TvLogo channel={channel} />
-                          </div>
-                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-stone-100 dark:bg-white/10 text-stone-600 dark:text-stone-300">
-                            #{idx + 1}
-                          </span>
-                        </div>
-                        <div className="min-w-0">
-                          <div className="text-xs font-bold truncate group-hover:text-rose-600 dark:group-hover:text-rose-400 transition">
-                            {channel.name}
-                          </div>
-                          <div className="text-[10px] text-stone-400 truncate mt-0.5">{channel.categoryLabel}</div>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
           ) : activeTab === 'tv' ? (
             <div className="max-w-6xl mx-auto space-y-4">
               {/* TV Search Bar */}
@@ -3518,21 +3853,179 @@ export default function App() {
                   </button>
                 </div>
               ) : (activeTab === 'favorites' || activeTab === 'recent') ? (
-                mixedCollectionItems.length === 0 ? (
-                  <div className="rounded-2xl border border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#10131b] p-10 text-center space-y-2">
-                    <h2 className="text-base font-bold">
-                      {activeTab === 'favorites'
-                        ? 'Henüz favorin yok'
-                        : 'Henüz dinlediğin veya izlediğin yayın yok'}
-                    </h2>
-                    <p className="text-sm text-stone-500 dark:text-stone-400 max-w-md mx-auto">
-                      {activeTab === 'favorites'
-                        ? 'Bir radyo veya TV kanalının kalp simgesine dokunarak favorilerine ekleyebilirsin.'
-                        : 'Dinlediğin radyolar ve izlediğin TV kanalları hızlı erişim için burada listelenir.'}
-                    </p>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+                <div className="space-y-4">
+                  {/* Favorite Folders Strip */}
+                  {activeTab === 'favorites' && (
+                    <div className="space-y-2.5">
+                      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setActiveFavFolderId('all')}
+                          className={`shrink-0 min-h-[38px] px-3.5 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 ${
+                            activeFavFolderId === 'all'
+                              ? 'bg-rose-600 text-white shadow-sm shadow-rose-600/25'
+                              : 'bg-white dark:bg-[#10131b] border border-stone-200/90 dark:border-white/[0.08] text-stone-600 dark:text-stone-300'
+                          }`}
+                        >
+                          <span>Tümü</span>
+                          <span className="font-mono-num opacity-80">({favorites.length})</span>
+                        </button>
+
+                        {favoriteFolders.map((folder) => {
+                          const active = activeFavFolderId === folder.id;
+                          return (
+                            <button
+                              key={folder.id}
+                              type="button"
+                              onClick={() => {
+                                setActiveFavFolderId(folder.id);
+                                setRenamingFolderId(null);
+                              }}
+                              className={`shrink-0 min-h-[38px] px-3.5 rounded-xl text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 ${
+                                active
+                                  ? 'bg-rose-600 text-white shadow-sm shadow-rose-600/25'
+                                  : 'bg-white dark:bg-[#10131b] border border-stone-200/90 dark:border-white/[0.08] text-stone-600 dark:text-stone-300'
+                              }`}
+                            >
+                              <Folder className="w-3.5 h-3.5 shrink-0" />
+                              <span>{folder.name}</span>
+                              <span className="font-mono-num opacity-80">({folder.itemKeys.length})</span>
+                            </button>
+                          );
+                        })}
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setNewFolderOpen((v) => !v);
+                            setNewFolderName('');
+                          }}
+                          className="shrink-0 min-h-[38px] px-3.5 rounded-xl border border-dashed border-stone-300 dark:border-white/20 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 flex items-center gap-1.5 cursor-pointer transition"
+                        >
+                          <FolderPlus className="w-3.5 h-3.5" />
+                          <span>Yeni klasör</span>
+                        </button>
+                      </div>
+
+                      {newFolderOpen && (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            if (!newFolderName.trim()) return;
+                            handleCreateFolder(newFolderName);
+                            setNewFolderName('');
+                            setNewFolderOpen(false);
+                          }}
+                          className="flex items-center gap-2 max-w-md"
+                        >
+                          <input
+                            type="text"
+                            value={newFolderName}
+                            maxLength={60}
+                            onChange={(e) => setNewFolderName(e.target.value)}
+                            placeholder="Örn. Sabah Haberleri, Yol Müzikleri…"
+                            autoFocus
+                            className="flex-1 min-h-[42px] rounded-xl border border-stone-200/90 dark:border-white/[0.09] bg-white dark:bg-[#10131b] px-3.5 text-sm outline-none focus:border-rose-500"
+                          />
+                          <button
+                            type="submit"
+                            className="min-h-[42px] px-4 rounded-xl bg-rose-600 text-white text-xs font-bold cursor-pointer"
+                          >
+                            Oluştur
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setNewFolderOpen(false)}
+                            className="min-h-[42px] px-3 rounded-xl bg-stone-200/70 dark:bg-white/10 text-xs font-semibold cursor-pointer"
+                          >
+                            İptal
+                          </button>
+                        </form>
+                      )}
+
+                      {activeFavFolder && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-white dark:bg-[#10131b] border border-stone-200/90 dark:border-white/[0.08] px-3.5 py-2.5">
+                          {renamingFolderId === activeFavFolder.id ? (
+                            <form
+                              onSubmit={(e) => {
+                                e.preventDefault();
+                                handleRenameFolder(activeFavFolder.id, renameFolderName);
+                                setRenamingFolderId(null);
+                              }}
+                              className="flex items-center gap-2 flex-1"
+                            >
+                              <input
+                                type="text"
+                                value={renameFolderName}
+                                maxLength={60}
+                                onChange={(e) => setRenameFolderName(e.target.value)}
+                                autoFocus
+                                className="flex-1 min-h-[36px] rounded-lg border border-stone-200 dark:border-white/10 bg-stone-50 dark:bg-white/5 px-3 text-xs font-semibold outline-none focus:border-rose-500"
+                              />
+                              <button
+                                type="submit"
+                                className="min-h-[36px] px-3 rounded-lg bg-rose-600 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                <span>Kaydet</span>
+                              </button>
+                            </form>
+                          ) : (
+                            <>
+                              <div className="text-xs font-bold text-stone-700 dark:text-stone-200 flex items-center gap-2">
+                                <Folder className="w-4 h-4 text-rose-500" />
+                                <span>{activeFavFolder.name}</span>
+                                <span className="text-stone-400 font-normal">
+                                  · {activeFavFolder.itemKeys.length} kanal
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setRenamingFolderId(activeFavFolder.id);
+                                    setRenameFolderName(activeFavFolder.name);
+                                  }}
+                                  className="min-h-[34px] px-2.5 rounded-lg bg-stone-100 dark:bg-white/10 hover:bg-stone-200 dark:hover:bg-white/15 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                  <span>Yeniden adlandır</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteFolder(activeFavFolder.id)}
+                                  className="min-h-[34px] px-2.5 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span>Sil</span>
+                                </button>
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {mixedCollectionItems.length === 0 ? (
+                    <div className="rounded-2xl border border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#10131b] p-10 text-center space-y-2">
+                      <h2 className="text-base font-bold">
+                        {activeTab === 'favorites'
+                          ? activeFavFolder
+                            ? `"${activeFavFolder.name}" klasörü boş`
+                            : 'Henüz favorin yok'
+                          : 'Henüz dinlediğin veya izlediğin yayın yok'}
+                      </h2>
+                      <p className="text-sm text-stone-500 dark:text-stone-400 max-w-md mx-auto">
+                        {activeTab === 'favorites'
+                          ? activeFavFolder
+                            ? 'Favorilerindeki kartların klasör simgesine dokunarak bu klasöre kanal ekleyebilirsin.'
+                            : 'Bir radyo veya TV kanalının kalp simgesine dokunarak favorilerine ekleyebilirsin.'
+                          : 'Dinlediğin radyolar ve izlediğin TV kanalları hızlı erişim için burada listelenir.'}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
                     {mixedCollectionItems.map((entry) => {
                       if (entry.kind === 'youtube') {
                         const video = entry.video;
@@ -3600,23 +4093,33 @@ export default function App() {
                             </button>
 
                             {activeTab === 'favorites' && (
-                              <div className="flex flex-col gap-1 shrink-0">
+                              <div className="flex items-center gap-1 shrink-0">
                                 <button
                                   type="button"
-                                  onClick={() => moveFavorite(entry.key, -1)}
-                                  aria-label={`${video.title} yukarı taşı`}
-                                  className="w-8 h-6 rounded-md bg-stone-100 dark:bg-white/10 hover:bg-stone-200 dark:hover:bg-white/20 flex items-center justify-center cursor-pointer"
+                                  onClick={() => setFolderTarget({ key: entry.key, name: video.title })}
+                                  aria-label={`${video.title} klasöre ekle`}
+                                  className="min-w-[36px] min-h-[36px] rounded-xl bg-stone-100 dark:bg-white/10 hover:bg-stone-200 dark:hover:bg-white/20 flex items-center justify-center text-stone-600 dark:text-stone-300 cursor-pointer"
                                 >
-                                  <ArrowUp className="w-3.5 h-3.5" />
+                                  <FolderPlus className="w-4 h-4" />
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => moveFavorite(entry.key, 1)}
-                                  aria-label={`${video.title} aşağı taşı`}
-                                  className="w-8 h-6 rounded-md bg-stone-100 dark:bg-white/10 hover:bg-stone-200 dark:hover:bg-white/20 flex items-center justify-center cursor-pointer"
-                                >
-                                  <ArrowDown className="w-3.5 h-3.5" />
-                                </button>
+                                <div className="flex flex-col gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => moveFavorite(entry.key, -1)}
+                                    aria-label={`${video.title} yukarı taşı`}
+                                    className="w-8 h-6 rounded-md bg-stone-100 dark:bg-white/10 hover:bg-stone-200 dark:hover:bg-white/20 flex items-center justify-center cursor-pointer"
+                                  >
+                                    <ArrowUp className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => moveFavorite(entry.key, 1)}
+                                    aria-label={`${video.title} aşağı taşı`}
+                                    className="w-8 h-6 rounded-md bg-stone-100 dark:bg-white/10 hover:bg-stone-200 dark:hover:bg-white/20 flex items-center justify-center cursor-pointer"
+                                  >
+                                    <ArrowDown className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
                               </div>
                             )}
                           </div>
@@ -3684,23 +4187,33 @@ export default function App() {
                             </button>
 
                             {activeTab === 'favorites' && (
-                              <div className="flex flex-col gap-1 shrink-0">
+                              <div className="flex items-center gap-1 shrink-0">
                                 <button
                                   type="button"
-                                  onClick={() => moveFavorite(entry.key, -1)}
-                                  aria-label={`${channel.name} yukarı taşı`}
-                                  className="w-8 h-6 rounded-md bg-stone-100 dark:bg-white/10 hover:bg-stone-200 dark:hover:bg-white/20 flex items-center justify-center cursor-pointer"
+                                  onClick={() => setFolderTarget({ key: entry.key, name: channel.name })}
+                                  aria-label={`${channel.name} klasöre ekle`}
+                                  className="min-w-[36px] min-h-[36px] rounded-xl bg-stone-100 dark:bg-white/10 hover:bg-stone-200 dark:hover:bg-white/20 flex items-center justify-center text-stone-600 dark:text-stone-300 cursor-pointer"
                                 >
-                                  <ArrowUp className="w-3.5 h-3.5" />
+                                  <FolderPlus className="w-4 h-4" />
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => moveFavorite(entry.key, 1)}
-                                  aria-label={`${channel.name} aşağı taşı`}
-                                  className="w-8 h-6 rounded-md bg-stone-100 dark:bg-white/10 hover:bg-stone-200 dark:hover:bg-white/20 flex items-center justify-center cursor-pointer"
-                                >
-                                  <ArrowDown className="w-3.5 h-3.5" />
-                                </button>
+                                <div className="flex flex-col gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => moveFavorite(entry.key, -1)}
+                                    aria-label={`${channel.name} yukarı taşı`}
+                                    className="w-8 h-6 rounded-md bg-stone-100 dark:bg-white/10 hover:bg-stone-200 dark:hover:bg-white/20 flex items-center justify-center cursor-pointer"
+                                  >
+                                    <ArrowUp className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => moveFavorite(entry.key, 1)}
+                                    aria-label={`${channel.name} aşağı taşı`}
+                                    className="w-8 h-6 rounded-md bg-stone-100 dark:bg-white/10 hover:bg-stone-200 dark:hover:bg-white/20 flex items-center justify-center cursor-pointer"
+                                  >
+                                    <ArrowDown className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
                               </div>
                             )}
                           </div>
@@ -3792,30 +4305,41 @@ export default function App() {
                           </button>
 
                           {activeTab === 'favorites' && (
-                            <div className="flex flex-col gap-1 shrink-0">
+                            <div className="flex items-center gap-1 shrink-0">
                               <button
                                 type="button"
-                                onClick={() => moveFavorite(station.stationuuid, -1)}
-                                aria-label={`${station.name} yukarı taşı`}
-                                className="w-8 h-6 rounded-md bg-stone-100 dark:bg-white/10 hover:bg-stone-200 dark:hover:bg-white/20 flex items-center justify-center cursor-pointer"
+                                onClick={() => setFolderTarget({ key: station.stationuuid, name: station.name })}
+                                aria-label={`${station.name} klasöre ekle`}
+                                className="min-w-[36px] min-h-[36px] rounded-xl bg-stone-100 dark:bg-white/10 hover:bg-stone-200 dark:hover:bg-white/20 flex items-center justify-center text-stone-600 dark:text-stone-300 cursor-pointer"
                               >
-                                <ArrowUp className="w-3.5 h-3.5" />
+                                <FolderPlus className="w-4 h-4" />
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => moveFavorite(station.stationuuid, 1)}
-                                aria-label={`${station.name} aşağı taşı`}
-                                className="w-8 h-6 rounded-md bg-stone-100 dark:bg-white/10 hover:bg-stone-200 dark:hover:bg-white/20 flex items-center justify-center cursor-pointer"
-                              >
-                                <ArrowDown className="w-3.5 h-3.5" />
-                              </button>
+                              <div className="flex flex-col gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => moveFavorite(station.stationuuid, -1)}
+                                  aria-label={`${station.name} yukarı taşı`}
+                                  className="w-8 h-6 rounded-md bg-stone-100 dark:bg-white/10 hover:bg-stone-200 dark:hover:bg-white/20 flex items-center justify-center cursor-pointer"
+                                >
+                                  <ArrowUp className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => moveFavorite(station.stationuuid, 1)}
+                                  aria-label={`${station.name} aşağı taşı`}
+                                  className="w-8 h-6 rounded-md bg-stone-100 dark:bg-white/10 hover:bg-stone-200 dark:hover:bg-white/20 flex items-center justify-center cursor-pointer"
+                                >
+                                  <ArrowDown className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
                             </div>
                           )}
                         </div>
                       );
                     })}
-                  </div>
-                )
+                    </div>
+                  )}
+                </div>
               ) : filteredStations.length === 0 ? (
                 <div className="rounded-2xl border border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#10131b] p-10 text-center space-y-2">
                   <h2 className="text-base font-bold">İstasyon bulunamadı</h2>
@@ -4199,7 +4723,6 @@ export default function App() {
             { id: 'all', label: 'Radyolar', icon: Radio },
             { id: 'tv', label: 'Canlı TV', icon: Tv },
             { id: 'youtube', label: 'YouTube', icon: Youtube },
-            { id: 'trending', label: 'Trendler', icon: Flame },
             { id: 'favorites', label: 'Favoriler', icon: Heart, badge: favorites.length },
             { id: 'recent', label: 'Son', icon: Clock },
             { id: 'settings', label: 'Ayarlar', icon: Settings },
@@ -4310,6 +4833,8 @@ export default function App() {
         open={sleepSheetOpen}
         onClose={() => setSleepSheetOpen(false)}
         activeSleepEnd={sleepEnd}
+        fadeOut={sleepFadeOut}
+        onToggleFadeOut={handleToggleSleepFadeOut}
         onSetSleep={handleSetSleep}
       />
 
@@ -4317,10 +4842,24 @@ export default function App() {
         open={alarmSheetOpen}
         onClose={() => setAlarmSheetOpen(false)}
         alarm={alarm}
-        alarmStationName={alarmStationName}
+        alarmTargetLabel={alarmTargetLabel}
         currentStation={currentStation}
+        lastTvChannel={lastTvChannel}
+        stations={stations}
+        tvChannels={tvChannels}
+        favorites={favorites}
         onSaveAlarm={handleSaveAlarm}
         onClearAlarm={handleClearAlarm}
+      />
+
+      <FolderAssignSheet
+        open={folderTarget !== null}
+        onClose={() => setFolderTarget(null)}
+        itemName={folderTarget?.name || ''}
+        itemKey={folderTarget?.key || null}
+        folders={favoriteFolders}
+        onToggleItemInFolder={handleToggleItemInFolder}
+        onCreateFolder={handleCreateFolder}
       />
 
       <AddRadioSheet

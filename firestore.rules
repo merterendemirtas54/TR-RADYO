@@ -49,11 +49,23 @@ service cloud.firestore {
       return alarm == null || (
         alarm is map &&
         alarm.keys().hasAll(['time', 'uuid', 'fired']) &&
-        alarm.keys().hasOnly(['time', 'uuid', 'fired']) &&
+        alarm.keys().hasOnly(['time', 'uuid', 'kind', 'label', 'fadeIn', 'repeat', 'fired']) &&
         alarm.time is string && alarm.time.size() == 5 && alarm.time.matches('^[0-9]{2}:[0-9]{2}$') &&
         alarm.uuid is string && alarm.uuid.size() >= 1 && alarm.uuid.size() <= 128 &&
+        (!('kind' in alarm) || (alarm.kind is string && alarm.kind in ['radio', 'tv'])) &&
+        (!('label' in alarm) || (alarm.label is string && alarm.label.size() <= 120)) &&
+        (!('fadeIn' in alarm) || alarm.fadeIn is bool) &&
+        (!('repeat' in alarm) || (alarm.repeat is string && alarm.repeat in ['once', 'daily'])) &&
         alarm.fired is string && alarm.fired.size() <= 32
       );
+    }
+
+    function isValidThemeSchedule(ts) {
+      return ts is map &&
+        ts.keys().hasAll(['darkStart', 'darkEnd']) &&
+        ts.keys().hasOnly(['darkStart', 'darkEnd']) &&
+        ts.darkStart is string && ts.darkStart.size() == 5 && ts.darkStart.matches('^[0-9]{2}:[0-9]{2}$') &&
+        ts.darkEnd is string && ts.darkEnd.size() == 5 && ts.darkEnd.matches('^[0-9]{2}:[0-9]{2}$');
     }
 
     function isValidUserPreferences(data, userId) {
@@ -61,15 +73,28 @@ service cloud.firestore {
           'ownerId', 'favorites', 'recents', 'themeMode', 'eqPreset', 'volume', 'muted', 'alarm', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'ownerId', 'favorites', 'recents', 'themeMode', 'eqPreset', 'volume', 'muted', 'alarm', 'updatedAt'
+          'ownerId', 'favorites', 'favoriteFolders', 'recents', 'themeMode', 'themeSchedule', 'accentColor', 'eqPreset', 'volume', 'muted', 'alarm', 'updatedAt'
         ]) &&
         data.ownerId is string && isValidId(data.ownerId) && data.ownerId == userId && data.ownerId == request.auth.uid &&
         data.favorites is list && data.favorites.size() <= 300 &&
         (data.favorites.size() == 0 || (data.favorites[0] is string && data.favorites[0].size() <= 128)) &&
+        (!('favoriteFolders' in data) || (
+          data.favoriteFolders is list && data.favoriteFolders.size() <= 30 &&
+          (data.favoriteFolders.size() == 0 || (
+            data.favoriteFolders[0] is map &&
+            data.favoriteFolders[0].keys().hasAll(['id', 'name', 'itemKeys']) &&
+            data.favoriteFolders[0].keys().hasOnly(['id', 'name', 'itemKeys']) &&
+            data.favoriteFolders[0].id is string && data.favoriteFolders[0].id.size() >= 1 && data.favoriteFolders[0].id.size() <= 64 &&
+            data.favoriteFolders[0].name is string && data.favoriteFolders[0].name.size() >= 1 && data.favoriteFolders[0].name.size() <= 60 &&
+            data.favoriteFolders[0].itemKeys is list && data.favoriteFolders[0].itemKeys.size() <= 300
+          ))
+        )) &&
         data.recents is list && data.recents.size() <= 20 &&
         (data.recents.size() == 0 || (data.recents[0] is string && data.recents[0].size() <= 128)) &&
-        data.themeMode is string && data.themeMode.size() <= 16 && data.themeMode in ['auto', 'light', 'dark'] &&
-        data.eqPreset is string && data.eqPreset.size() <= 16 && data.eqPreset in ['normal', 'bass', 'vocal', 'night'] &&
+        data.themeMode is string && data.themeMode.size() <= 16 && data.themeMode in ['auto', 'schedule', 'light', 'dark'] &&
+        (!('themeSchedule' in data) || isValidThemeSchedule(data.themeSchedule)) &&
+        (!('accentColor' in data) || (data.accentColor is string && data.accentColor in ['rose', 'blue', 'emerald', 'amber', 'violet'])) &&
+        data.eqPreset is string && data.eqPreset.size() <= 16 && data.eqPreset in ['normal', 'pop', 'rock', 'classic', 'jazz', 'bass', 'vocal', 'custom', 'night'] &&
         data.volume is number && data.volume >= 0 && data.volume <= 1 &&
         data.muted is bool &&
         isValidAlarm(data.alarm) &&
@@ -128,7 +153,7 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           hasValidParentUser(userId) &&
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'favorites', 'recents', 'themeMode', 'eqPreset', 'volume', 'muted', 'alarm', 'updatedAt'
+            'favorites', 'favoriteFolders', 'recents', 'themeMode', 'themeSchedule', 'accentColor', 'eqPreset', 'volume', 'muted', 'alarm', 'updatedAt'
           ]);
         allow delete: if isVerified() &&
           isValidId(userId) &&

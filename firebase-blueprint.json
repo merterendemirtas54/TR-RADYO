@@ -45,18 +45,31 @@
           "type": "array",
           "description": "Ordered list of favorite station UUIDs (max 300)."
         },
+        "favoriteFolders": {
+          "type": "array",
+          "description": "Custom playlists/folders grouping favorite stations, TV channels, or YouTube videos (max 30)."
+        },
         "recents": {
           "type": "array",
           "description": "Recently played station UUIDs (max 20)."
         },
         "themeMode": {
           "type": "string",
-          "enum": ["auto", "light", "dark"],
+          "enum": ["auto", "schedule", "light", "dark"],
+          "maxLength": 16
+        },
+        "themeSchedule": {
+          "type": "object",
+          "description": "Time window { darkStart, darkEnd } for scheduled dark mode."
+        },
+        "accentColor": {
+          "type": "string",
+          "enum": ["rose", "blue", "emerald", "amber", "violet"],
           "maxLength": 16
         },
         "eqPreset": {
           "type": "string",
-          "enum": ["normal", "bass", "vocal", "night"],
+          "enum": ["normal", "pop", "rock", "classic", "jazz", "bass", "vocal", "custom", "night"],
           "maxLength": 16
         },
         "volume": {
@@ -67,7 +80,7 @@
         },
         "alarm": {
           "type": "object",
-          "description": "Nullable alarm configuration { time, uuid, fired }."
+          "description": "Nullable alarm configuration { time, uuid, kind, label, fadeIn, repeat, fired }."
         },
         "updatedAt": {
           "type": "string",
