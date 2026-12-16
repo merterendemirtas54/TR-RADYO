@@ -14,16 +14,16 @@ interface EqualizerModalProps {
 
 export const EQ_PRESETS: { id: EqPresetId; name: string; gains: number[] }[] = [
   { id: 'normal', name: 'Normal', gains: [0, 0, 0, 0, 0] },
-  { id: 'pop', name: 'Pop', gains: [3, 1, -1, 2, 4] },
-  { id: 'rock', name: 'Rock / Metal', gains: [5, 3, -2, 2, 4] },
-  { id: 'classic', name: 'Klasik', gains: [4, 2, -1, 3, 4] },
-  { id: 'jazz', name: 'Jazz & Akustik', gains: [3, 2, 1, 3, 2] },
-  { id: 'bass', name: 'Bass Güçlendirici', gains: [7, 5, 0, -2, -1] },
-  { id: 'vocal', name: 'Vokal & Haber', gains: [-2, 1, 6, 4, 1] },
+  { id: 'pop', name: 'Pop', gains: [4, 2, -2, 3, 5] },
+  { id: 'rock', name: 'Rock / Metal', gains: [6, 3, -3, 3, 6] },
+  { id: 'classic', name: 'Klasik', gains: [4, 1, -2, 4, 6] },
+  { id: 'jazz', name: 'Jazz & Akustik', gains: [4, 3, 0, 4, 3] },
+  { id: 'bass', name: 'Bass Güçlendirici', gains: [10, 7, -1, -3, -2] },
+  { id: 'vocal', name: 'Vokal & Haber', gains: [-5, -1, 8, 6, 1] },
   { id: 'custom', name: 'Özel Ayar', gains: [0, 0, 0, 0, 0] },
 ];
 
-const FREQS = ['60Hz', '230Hz', '910Hz', '3.6kHz', '14kHz'];
+const FREQS = ['120Hz', '340Hz', '1kHz', '3.2kHz', '8kHz'];
 
 export const EqualizerModal: React.FC<EqualizerModalProps> = ({
   open,
@@ -34,13 +34,24 @@ export const EqualizerModal: React.FC<EqualizerModalProps> = ({
   onChangeGain,
   onReset,
 }) => {
+  const activeBandRef = React.useRef<number | null>(null);
+
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
+    const clearDrag = () => {
+      activeBandRef.current = null;
+    };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('pointerup', clearDrag);
+    window.addEventListener('pointercancel', clearDrag);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('pointerup', clearDrag);
+      window.removeEventListener('pointercancel', clearDrag);
+    };
   }, [open, onClose]);
 
   if (!open) return null;
@@ -58,7 +69,7 @@ export const EqualizerModal: React.FC<EqualizerModalProps> = ({
         className="w-full max-w-md rounded-3xl bg-white dark:bg-[#121622] text-stone-900 dark:text-stone-100 shadow-2xl border border-stone-200/90 dark:border-white/[0.12] overflow-hidden flex flex-col max-h-[90vh]"
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-stone-100 dark:border-white/[0.06]">
+        <div className="flex items-center justify-between px-5 sm:px-6 py-3.5 sm:py-4 border-b border-stone-100 dark:border-white/[0.06]">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-rose-600/15 text-rose-600 dark:text-rose-400 flex items-center justify-center">
               <Sliders className="w-5 h-5" />
@@ -79,9 +90,9 @@ export const EqualizerModal: React.FC<EqualizerModalProps> = ({
         </div>
 
         {/* Content */}
-        <div className="p-6 space-y-6 overflow-y-auto">
+        <div className="p-4 sm:p-6 space-y-4 sm:space-y-5 overflow-y-auto">
           {/* Preset Buttons */}
-          <div className="space-y-2.5">
+          <div className="space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold uppercase tracking-wider text-stone-400 dark:text-stone-500">
                 Ses Modları
@@ -100,7 +111,7 @@ export const EqualizerModal: React.FC<EqualizerModalProps> = ({
                     key={p.id}
                     type="button"
                     onClick={() => onSelectPreset(p.id)}
-                    className={`min-h-[42px] px-2.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5 ${
+                    className={`min-h-[38px] px-2.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5 ${
                       isActive
                         ? 'bg-rose-600 text-white shadow-sm shadow-rose-600/25'
                         : 'bg-stone-100 dark:bg-white/[0.06] text-stone-700 dark:text-stone-300 hover:bg-stone-200 dark:hover:bg-white/[0.12]'
@@ -115,7 +126,7 @@ export const EqualizerModal: React.FC<EqualizerModalProps> = ({
           </div>
 
           {/* Sliders */}
-          <div className="rounded-2xl bg-stone-50 dark:bg-white/[0.03] border border-stone-200/80 dark:border-white/[0.07] p-5 space-y-5">
+          <div className="rounded-2xl bg-stone-50 dark:bg-white/[0.03] border border-stone-200/80 dark:border-white/[0.07] p-4 sm:p-5 space-y-4">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
                 Frekans Bantları
@@ -130,25 +141,102 @@ export const EqualizerModal: React.FC<EqualizerModalProps> = ({
               </button>
             </div>
 
-            <div className="grid grid-cols-5 gap-3 pt-2 pb-1">
+            <div className="grid grid-cols-5 gap-2 pt-1 pb-1">
               {FREQS.map((freq, idx) => {
                 const val = gains[idx] ?? 0;
+                const pct = ((Math.min(12, Math.max(-12, val)) + 12) / 24) * 100;
+
+                const updateFromClientY = (el: HTMLDivElement, clientY: number) => {
+                  const trackEl = (el.firstElementChild as HTMLElement | null) || el;
+                  const rect = trackEl.getBoundingClientRect();
+                  if (rect.height <= 0) return;
+                  const ratio = Math.min(1, Math.max(0, 1 - (clientY - rect.top) / rect.height));
+                  const nextVal = Math.round(ratio * 24 - 12);
+                  if (nextVal !== val) {
+                    onChangeGain(idx, nextVal);
+                  }
+                };
+
                 return (
-                  <div key={freq} className="flex flex-col items-center gap-3">
+                  <div key={freq} className="flex flex-col items-center gap-2 select-none">
                     <span className="text-[11px] font-mono font-semibold text-stone-600 dark:text-stone-300 tabular-nums">
                       {val > 0 ? `+${val}dB` : `${val}dB`}
                     </span>
-                    <div className="h-36 flex items-center justify-center py-2 relative">
-                      <input
-                        type="range"
-                        min={-12}
-                        max={12}
-                        step={1}
-                        value={val}
-                        aria-label={`${freq} ses ayarı`}
-                        onChange={(e) => onChangeGain(idx, Number(e.target.value))}
-                        className="w-32 h-2 -rotate-90 accent-rose-600 cursor-pointer"
-                      />
+                    <div
+                      role="slider"
+                      tabIndex={0}
+                      aria-label={`${freq} ses ayarı`}
+                      aria-valuemin={-12}
+                      aria-valuemax={12}
+                      aria-valuenow={val}
+                      onPointerDown={(e) => {
+                        e.preventDefault();
+                        activeBandRef.current = idx;
+                        try {
+                          e.currentTarget.setPointerCapture(e.pointerId);
+                        } catch {
+                          // ignore if unsupported
+                        }
+                        updateFromClientY(e.currentTarget, e.clientY);
+                      }}
+                      onPointerMove={(e) => {
+                        let captured = false;
+                        try {
+                          captured = e.currentTarget.hasPointerCapture(e.pointerId);
+                        } catch {
+                          // ignore
+                        }
+                        if (activeBandRef.current === idx || captured) {
+                          updateFromClientY(e.currentTarget, e.clientY);
+                        }
+                      }}
+                      onPointerUp={(e) => {
+                        activeBandRef.current = null;
+                        try {
+                          if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                            e.currentTarget.releasePointerCapture(e.pointerId);
+                          }
+                        } catch {
+                          // ignore
+                        }
+                      }}
+                      onPointerCancel={(e) => {
+                        activeBandRef.current = null;
+                        try {
+                          if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                            e.currentTarget.releasePointerCapture(e.pointerId);
+                          }
+                        } catch {
+                          // ignore
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'ArrowUp' || e.key === 'ArrowRight') {
+                          e.preventDefault();
+                          onChangeGain(idx, Math.min(12, val + 1));
+                        } else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') {
+                          e.preventDefault();
+                          onChangeGain(idx, Math.max(-12, val - 1));
+                        } else if (e.key === 'Home') {
+                          e.preventDefault();
+                          onChangeGain(idx, -12);
+                        } else if (e.key === 'End') {
+                          e.preventDefault();
+                          onChangeGain(idx, 12);
+                        }
+                      }}
+                      className="w-full h-36 py-2 flex items-center justify-center cursor-pointer touch-none outline-none focus-visible:ring-2 focus-visible:ring-rose-500 rounded-xl"
+                    >
+                      <div className="relative w-2 h-32 rounded-full bg-stone-300 dark:bg-white/15">
+                        <div
+                          className="absolute bottom-0 left-0 right-0 rounded-full bg-rose-600"
+                          style={{ height: `${pct}%` }}
+                        />
+                        <div
+                          className="absolute left-1/2 -translate-x-1/2 translate-y-1/2 w-5 h-5 rounded-full bg-white shadow-md ring-1 ring-black/15 dark:ring-white/25"
+                          style={{ bottom: `${pct}%` }}
+                        />
+                      </div>
                     </div>
                     <span className="text-[11px] font-bold text-stone-500 dark:text-stone-400">
                       {freq}

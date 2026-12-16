@@ -144,14 +144,6 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = ({
           >
             <ListMusic className="w-5 h-5" />
           </button>
-          <button
-            type="button"
-            onClick={onOpenEqualizer}
-            aria-label="Ses ekolayzırı"
-            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full hover:bg-slate-200/70 dark:hover:bg-white/10 transition-colors cursor-pointer"
-          >
-            <Sliders className="w-5 h-5" />
-          </button>
         </div>
       </div>
 

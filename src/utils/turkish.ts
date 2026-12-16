@@ -468,9 +468,23 @@ export function getLogoSources(station: RadioStation): string[] {
   return out;
 }
 
+export function isSameOriginUrl(url: string): boolean {
+  if (!url) return false;
+  if (url.startsWith('/') || url.startsWith('blob:')) return true;
+  if (typeof window === 'undefined') return false;
+  try {
+    return new URL(url, window.location.href).origin === window.location.origin;
+  } catch {
+    return false;
+  }
+}
+
 export function getPlayableUrl(rawUrl: string, forceProxy = false): string {
   const isHls = /\.m3u8(\?|#|$)/i.test(rawUrl);
-  if (!isHls && (forceProxy || /^http:\/\//i.test(rawUrl))) {
+  if (isHls) {
+    return forceProxy ? `/api/hls?url=${encodeURIComponent(rawUrl)}` : rawUrl;
+  }
+  if (forceProxy || /^http:\/\//i.test(rawUrl)) {
     return `/api/stream?url=${encodeURIComponent(rawUrl)}`;
   }
   return rawUrl;

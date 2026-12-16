@@ -1375,9 +1375,9 @@ async function startServer() {
 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 12000);
-    req.on('close', () => {
+    res.on('close', () => {
       clearTimeout(timeout);
-      controller.abort();
+      if (!res.writableEnded) controller.abort();
     });
 
     try {
@@ -1399,10 +1399,15 @@ async function startServer() {
       }
 
       const ct = (upstream.headers.get('content-type') || '').toLowerCase();
+      const isMediaStream =
+        ct.startsWith('audio/') ||
+        ct === 'video/mp2t' ||
+        ct === 'application/octet-stream';
       const isPlaylist =
-        ct.includes('mpegurl') ||
-        ct.includes('m3u') ||
-        /\.m3u8?(\?|$)/i.test(finalUrl.pathname);
+        !isMediaStream &&
+        (ct.includes('mpegurl') ||
+          ct.includes('m3u') ||
+          /\.m3u8?(\?|$)/i.test(finalUrl.pathname));
 
       if (isPlaylist) {
         const text = await upstream.text();
@@ -1665,22 +1670,40 @@ async function startServer() {
     }
 
     const controller = new AbortController();
-    req.on('close', () => controller.abort());
+    res.on('close', () => {
+      if (!res.writableEnded) controller.abort();
+    });
 
     const openUpstream = async (target: URL, depth = 0): Promise<Response | null> => {
-      const upstream = await fetch(target.toString(), {
-        signal: controller.signal,
-        headers: {
-          'User-Agent': 'TurkiyeRadyolariPWA/1.0',
-          Accept: '*/*',
-        },
-      });
-      if (!upstream.ok || !upstream.body) return null;
+      const connectController = new AbortController();
+      const onParentAbort = () => connectController.abort();
+      controller.signal.addEventListener('abort', onParentAbort, { once: true });
+      const connectTimer = setTimeout(() => connectController.abort(), 10000);
+
+      let upstream: Response;
+      try {
+        upstream = await fetch(target.toString(), {
+          signal: connectController.signal,
+          redirect: 'follow',
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+            Accept: 'audio/*,*/*;q=0.8',
+            'Icy-MetaData': '0',
+          },
+        });
+      } finally {
+        clearTimeout(connectTimer);
+        controller.signal.removeEventListener('abort', onParentAbort);
+      }
+
+      const finalSafe = isSafePublicUrl(upstream.url || target.toString());
+      if (!finalSafe || !upstream.ok || !upstream.body) return null;
 
       const ct = (upstream.headers.get('content-type') || '').toLowerCase();
       if (
         depth < 2 &&
-        (ct.includes('scpls') || ct.includes('mpegurl') || /\.(pls|m3u)(\?|$)/i.test(target.pathname))
+        (ct.includes('scpls') || ct.includes('mpegurl') || /\.(pls|m3u)(\?|$)/i.test(finalSafe.pathname))
       ) {
         const text = await upstream.text();
         const match = text.match(/https?:\/\/[^\s"'<>]+/i);
@@ -1696,13 +1719,17 @@ async function startServer() {
     try {
       const upstream = await openUpstream(safeUrl);
       if (!upstream || !upstream.body) {
-        res.status(502).send('Stream unavailable');
+        if (!res.headersSent) res.status(502).send('Stream unavailable');
         return;
       }
 
-      const contentType = upstream.headers.get('content-type') || 'audio/mpeg';
+      const rawCt = upstream.headers.get('content-type') || '';
+      const contentType =
+        rawCt && !rawCt.toLowerCase().includes('text/html') ? rawCt : 'audio/mpeg';
       res.setHeader('Content-Type', contentType);
       res.setHeader('Cache-Control', 'no-cache, no-store, no-transform');
+      res.setHeader('Accept-Ranges', 'none');
+      res.setHeader('Access-Control-Allow-Origin', '*');
       res.setHeader('X-Accel-Buffering', 'no');
       res.flushHeaders?.();
 
@@ -1713,7 +1740,7 @@ async function startServer() {
             let chunkTimer: ReturnType<typeof setTimeout> | undefined;
             const readPromise = reader.read();
             const timeoutPromise = new Promise<{ value?: Uint8Array; done: boolean }>((_, reject) => {
-              chunkTimer = setTimeout(() => reject(new Error('upstream-stall')), 10000);
+              chunkTimer = setTimeout(() => reject(new Error('upstream-stall')), 15000);
             });
 
             let result: { value?: Uint8Array; done: boolean };
@@ -1734,6 +1761,7 @@ async function startServer() {
         } catch {
           controller.abort();
         } finally {
+          reader.cancel().catch(() => {});
           if (!res.writableEnded) res.end();
         }
       };
@@ -1741,6 +1769,8 @@ async function startServer() {
     } catch {
       if (!res.headersSent) {
         res.status(502).send('Stream connection failed');
+      } else if (!res.writableEnded) {
+        res.end();
       }
     }
   });
