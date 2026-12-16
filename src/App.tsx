@@ -87,10 +87,7 @@ import {
   TV_CATEGORIES,
   YOUTUBE_CATEGORIES,
 } from './utils/turkish';
-import {
-  startWebAudioEqStream,
-  type WebAudioEqStreamHandle,
-} from './utils/webAudioStreamEq';
+
 
 const FALLBACK_HOSTS = ['de1', 'de2', 'nl1', 'at1', 'fi1'];
 
@@ -366,9 +363,7 @@ export default function App() {
   const wantPlayingRef = useRef(false);
   const eqPersistTimerRef = useRef<number | null>(null);
   const bypassNoticeShownRef = useRef<string | null>(null);
-  const osBypassedWebAudioRef = useRef(false);
-  const webAudioEqHandleRef = useRef<WebAudioEqStreamHandle | null>(null);
-  const webAudioEqActiveRef = useRef(false);
+
   const bypassProbeTimerRef = useRef<number | null>(null);
 
   const destroyRadioHls = useCallback(() => {
@@ -387,14 +382,6 @@ export default function App() {
       window.clearTimeout(bypassProbeTimerRef.current);
       bypassProbeTimerRef.current = null;
     }
-    if (webAudioEqHandleRef.current) {
-      webAudioEqHandleRef.current.stop();
-      webAudioEqHandleRef.current = null;
-    }
-    webAudioEqActiveRef.current = false;
-    if (masterGainRef.current) {
-      masterGainRef.current.gain.value = 1;
-    }
   }, []);
 
   const shouldUseEqProxy = useCallback((stationUuid?: string) => {
@@ -408,17 +395,18 @@ export default function App() {
     const ctx = audioCtxRef.current;
     const filters = filtersRef.current;
     if (!ctx || filters.length !== 5) return;
+    if (ctx.state !== 'running') {
+      ctx.resume().catch(() => {});
+    }
     filters.forEach((filter, idx) => {
       const raw = Number(gains[idx] ?? 0);
       const scale = idx === 0 || idx === 4 ? 1.5 : 1.4;
       const val = Math.max(-24, Math.min(24, raw * scale));
-      filter.gain.value = val;
-      if (ctx.state === 'running') {
-        try {
-          filter.gain.setValueAtTime(val, ctx.currentTime);
-        } catch {
-          // ignore
-        }
+      try {
+        filter.gain.cancelScheduledValues(ctx.currentTime);
+        filter.gain.setValueAtTime(val, ctx.currentTime);
+      } catch {
+        filter.gain.value = val;
       }
     });
   }, []);
@@ -529,7 +517,6 @@ export default function App() {
     if (!audio || !st) return;
     if (bypassProxyStationRef.current === st.stationuuid) return;
     if (radioHlsRef.current) return;
-    if (webAudioEqActiveRef.current) return;
     // If audio.src is already same-origin (/api/stream, /api/hls, or blob:), NEVER reassign or interrupt playback
     if (!audio.src || isSameOriginUrl(audio.src)) return;
 
@@ -567,81 +554,15 @@ export default function App() {
     return presetId !== 'normal' || gains.some((g) => g !== 0);
   }, []);
 
-  const maybeStartWebAudioEqStream = useCallback(() => {
-    const st = currentStationRef.current;
-    const ctx = audioCtxRef.current;
-    const preGain = preGainRef.current;
-    if (!st || !ctx || !preGain) return;
-    if (!osBypassedWebAudioRef.current || !wantPlayingRef.current) return;
-    if (radioHlsRef.current || /\.m3u8(\?|#|$)/i.test(st.url_resolved)) return;
-    if (!hasActiveEqCurve(eqPresetRef.current, eqGainsRef.current)) return;
-    if (webAudioEqHandleRef.current) return;
-
-    const targetUuid = st.stationuuid;
-    const streamUrl = getPlayableUrl(st.url_resolved, true);
-    if (!streamUrl.startsWith('/api/stream?')) return;
-
-    if (ctx.state !== 'running') {
-      ctx.resume().catch(() => {});
-    }
-
-    webAudioEqHandleRef.current = startWebAudioEqStream({
-      url: streamUrl,
-      ctx,
-      targetNode: preGain,
-      onStarted: () => {
-        if (!wantPlayingRef.current || currentStationRef.current?.stationuuid !== targetUuid) {
-          stopWebAudioEqStream();
-          return;
-        }
-        webAudioEqActiveRef.current = true;
-        if (masterGainRef.current) {
-          masterGainRef.current.gain.value = isMutedRef.current ? 0 : volumeRef.current;
-        }
-        const audio = audioRef.current;
-        if (audio && !audio.paused) {
-          audio.pause();
-        }
-        bufferingRef.current = false;
-        reconnectingRef.current = false;
-        setIsBuffering(false);
-        setIsReconnecting(false);
-        setIsPlaying(true);
-        setPlayerStatusLabel('Şimdi çalıyor');
-        if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
-      },
-      onError: () => {
-        const wasActive = webAudioEqActiveRef.current;
-        if (webAudioEqHandleRef.current) {
-          webAudioEqHandleRef.current.stop();
-          webAudioEqHandleRef.current = null;
-        }
-        webAudioEqActiveRef.current = false;
-        if (masterGainRef.current) {
-          masterGainRef.current.gain.value = 1;
-        }
-        const audio = audioRef.current;
-        if (
-          wasActive &&
-          wantPlayingRef.current &&
-          currentStationRef.current?.stationuuid === targetUuid &&
-          audio &&
-          audio.paused
-        ) {
-          audio.play().catch(() => {});
-        }
-      },
-    });
-  }, [hasActiveEqCurve, stopWebAudioEqStream]);
-
   const handleOpenEqualizer = useCallback(() => {
     const st = currentStationRef.current;
     const isBypassed = Boolean(st && bypassProxyStationRef.current === st.stationuuid);
     if (!isBypassed) {
+      initWebAudio();
       resumeWebAudioIfNeeded();
     }
     setEqOpen(true);
-  }, [resumeWebAudioIfNeeded]);
+  }, [initWebAudio, resumeWebAudioIfNeeded]);
 
   const handleSelectEqPreset = (presetId: EqPresetId) => {
     const st = currentStationRef.current;
@@ -651,11 +572,9 @@ export default function App() {
         bypassNoticeShownRef.current = st.stationuuid;
         showToast('Bu istasyon doğrudan akış modunda çalıyor');
       }
-    } else if (presetId !== 'normal') {
+    } else {
       ensureProxyAudioForEq();
       initWebAudio();
-      resumeWebAudioIfNeeded();
-    } else {
       resumeWebAudioIfNeeded();
     }
     setEqPreset(presetId);
@@ -713,6 +632,8 @@ export default function App() {
   };
 
   const handleEqReset = () => {
+    initWebAudio();
+    resumeWebAudioIfNeeded();
     const flat = [0, 0, 0, 0, 0];
     applyFilterGains(flat);
     eqGainsRef.current = flat;
@@ -760,15 +681,12 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => setToastMessage(null), 2400);
   }, []);
 
-  // Apply volume & mute to audio element (and masterGain when WebAudio EQ streamer owns playback)
+  // Apply volume & mute to audio element
   useEffect(() => {
     const audio = audioRef.current;
     if (audio) {
       audio.volume = volume;
       audio.muted = isMuted;
-    }
-    if (masterGainRef.current) {
-      masterGainRef.current.gain.value = webAudioEqActiveRef.current ? (isMuted ? 0 : volume) : 1;
     }
     writeJsonStorage('radyo_volume', volume);
     writeJsonStorage('radyo_muted', isMuted);
@@ -1710,7 +1628,7 @@ export default function App() {
       const useEqProxy = shouldUseEqProxy(station.stationuuid);
 
       if (currentStationRef.current?.stationuuid === station.stationuuid) {
-        if (audio.paused && !webAudioEqActiveRef.current) {
+        if (audio.paused) {
           wantPlayingRef.current = true;
           const desired = getPlayableUrl(station.url_resolved, useEqProxy);
           bufferingRef.current = true;
@@ -2053,7 +1971,7 @@ export default function App() {
       window.clearTimeout(reconnectTimerRef.current);
       reconnectTimerRef.current = null;
     }
-    if (audio.paused && !webAudioEqActiveRef.current) {
+    if (audio.paused) {
       wantPlayingRef.current = true;
       if (bypassProxyStationRef.current !== st.stationuuid) {
         initWebAudio();
@@ -2127,16 +2045,14 @@ export default function App() {
       }
     };
     set('play', () => {
-      if (audioRef.current?.paused && !webAudioEqActiveRef.current) {
+      if (audioRef.current?.paused) {
         togglePlay();
       } else {
         wantPlayingRef.current = true;
         if (audioCtxRef.current && audioCtxRef.current.state !== 'running') {
           audioCtxRef.current.resume().catch(() => {});
         }
-        if (!webAudioEqActiveRef.current) {
-          audioRef.current?.play().catch(() => {});
-        }
+        audioRef.current?.play().catch(() => {});
       }
     });
     set('pause', () => {
@@ -2291,56 +2207,6 @@ export default function App() {
         if (!audio.paused && audio.currentTime > 0) retriesRef.current = 0;
       }, 15000);
 
-      // Probe AnalyserNode to detect OS/iOS AVPlayer Web Audio bypass on progressive streams
-      const st = currentStationRef.current;
-      if (
-        st &&
-        !radioHlsRef.current &&
-        !/\.m3u8(\?|#|$)/i.test(st.url_resolved) &&
-        analyserRef.current
-      ) {
-        if (osBypassedWebAudioRef.current) {
-          if (hasActiveEqCurve(eqPresetRef.current, eqGainsRef.current)) {
-            maybeStartWebAudioEqStream();
-          }
-        } else {
-          if (bypassProbeTimerRef.current) {
-            window.clearTimeout(bypassProbeTimerRef.current);
-          }
-          const probeBuf = new Uint8Array(analyserRef.current.fftSize);
-          let checks = 0;
-          const runProbe = () => {
-            bypassProbeTimerRef.current = null;
-            const analyser = analyserRef.current;
-            const ctx = audioCtxRef.current;
-            if (!analyser || !ctx || audio.paused || !wantPlayingRef.current || webAudioEqActiveRef.current) {
-              return;
-            }
-            if (ctx.state === 'running' && audio.currentTime > 0.2) {
-              analyser.getByteTimeDomainData(probeBuf);
-              let maxDev = 0;
-              for (let i = 0; i < probeBuf.length; i++) {
-                const dev = Math.abs(probeBuf[i] - 128);
-                if (dev > maxDev) maxDev = dev;
-              }
-              if (maxDev > 1) {
-                osBypassedWebAudioRef.current = false;
-                return;
-              }
-              checks += 1;
-              if (checks >= 5) {
-                osBypassedWebAudioRef.current = true;
-                if (hasActiveEqCurve(eqPresetRef.current, eqGainsRef.current)) {
-                  maybeStartWebAudioEqStream();
-                }
-                return;
-              }
-            }
-            bypassProbeTimerRef.current = window.setTimeout(runProbe, 300);
-          };
-          bypassProbeTimerRef.current = window.setTimeout(runProbe, 350);
-        }
-      }
     };
     const onTimeUpdate = () => {
       if (!audio.paused && audio.readyState >= 3) {
@@ -2351,14 +2217,12 @@ export default function App() {
       }
     };
     const onPause = () => {
-      if (webAudioEqActiveRef.current) return;
       setIsPlaying(false);
       bufferingRef.current = false;
       setIsBuffering(false);
       if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
     };
     const onWaiting = () => {
-      if (webAudioEqActiveRef.current) return;
       if (!bufferingRef.current) {
         bufferingRef.current = true;
         setIsBuffering(true);
@@ -2368,12 +2232,11 @@ export default function App() {
       }
     };
     const onStalled = () => {
-      if (!audio.paused && !webAudioEqActiveRef.current) {
+      if (!audio.paused) {
         onWaiting();
       }
     };
     const onError = () => {
-      if (webAudioEqActiveRef.current) return;
       if (
         activeUrlRef.current.startsWith('/api/stream?') ||
         activeUrlRef.current.startsWith('/api/hls?')
@@ -2383,7 +2246,6 @@ export default function App() {
       if ((wantPlayingRef.current || !audio.paused) && !reconnectingRef.current) reconnect();
     };
     const onEnded = () => {
-      if (webAudioEqActiveRef.current) return;
       if (wantPlayingRef.current || !audio.paused) reconnect();
     };
 
@@ -2397,7 +2259,7 @@ export default function App() {
     audio.addEventListener('ended', onEnded);
 
     const stallInterval = window.setInterval(() => {
-      if (!currentStationRef.current || audio.paused || reconnectingRef.current || webAudioEqActiveRef.current) {
+      if (!currentStationRef.current || audio.paused || reconnectingRef.current) {
         stillSeconds = 0;
         lastTime = -1;
         return;
@@ -2425,15 +2287,15 @@ export default function App() {
     }, 1000);
 
     const onVisibility = () => {
-      if (document.visibilityState === 'visible' && currentStationRef.current && !audio.paused && !webAudioEqActiveRef.current) {
+      if (document.visibilityState === 'visible' && currentStationRef.current && !audio.paused) {
         const t = audio.currentTime;
         window.setTimeout(() => {
-          if (!audio.paused && !webAudioEqActiveRef.current && audio.currentTime === t) reconnect();
+          if (!audio.paused && audio.currentTime === t) reconnect();
         }, 1800);
       }
     };
     const onOnline = () => {
-      if (currentStationRef.current && !audio.paused && !webAudioEqActiveRef.current) reconnect();
+      if (currentStationRef.current && !audio.paused) reconnect();
     };
 
     document.addEventListener('visibilitychange', onVisibility);
@@ -2458,7 +2320,7 @@ export default function App() {
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('online', onOnline);
     };
-  }, [showToast, shouldUseEqProxy, destroyRadioHls, loadRadioSource, resumeWebAudioIfNeeded, audioElKey, hasActiveEqCurve, maybeStartWebAudioEqStream, stopWebAudioEqStream]);
+  }, [showToast, shouldUseEqProxy, destroyRadioHls, loadRadioSource, resumeWebAudioIfNeeded, audioElKey, stopWebAudioEqStream]);
 
   // Live ICY metadata polling via backend /api/icy & song history tracking
   useEffect(() => {
@@ -2636,14 +2498,14 @@ export default function App() {
         showToast('Uyku zamanlayıcısı yayını durdurdu');
         return;
       }
-      if (sleepFadeOut && remaining <= 15000 && audioRef.current && (!audioRef.current.paused || webAudioEqActiveRef.current)) {
+      if (sleepFadeOut && remaining <= 15000 && audioRef.current && !audioRef.current.paused) {
         if (sleepOriginalVolRef.current === null) {
           sleepOriginalVolRef.current = volume;
         }
         const ratio = Math.max(0.02, remaining / 15000);
         const faded = Math.max(0, Math.min(1, sleepOriginalVolRef.current * ratio));
         audioRef.current.volume = faded;
-        if (masterGainRef.current && webAudioEqActiveRef.current) {
+        if (masterGainRef.current) {
           masterGainRef.current.gain.value = isMutedRef.current ? 0 : faded;
         }
       }
@@ -2662,7 +2524,7 @@ export default function App() {
         if (audioRef.current && sleepOriginalVolRef.current !== null) {
           audioRef.current.volume = sleepOriginalVolRef.current;
         }
-        if (masterGainRef.current && webAudioEqActiveRef.current && sleepOriginalVolRef.current !== null) {
+        if (masterGainRef.current && sleepOriginalVolRef.current !== null) {
           masterGainRef.current.gain.value = isMutedRef.current ? 0 : sleepOriginalVolRef.current;
         }
         sleepOriginalVolRef.current = null;
@@ -2690,7 +2552,7 @@ export default function App() {
     const id = window.setInterval(() => {
       const audio = audioRef.current;
       const st = currentStationRef.current;
-      if (!st || (!webAudioEqActiveRef.current && (!audio || audio.paused || audio.readyState < 3))) return;
+      if (!st || !audio || audio.paused || audio.readyState < 3) return;
       const day = getDayKey();
       setStats((prev) => {
         const next: ListeningStats = {
