@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { RadioStation } from '../types/radio';
 import {
   getLogoSources,
@@ -19,26 +19,48 @@ export const StationLogo: React.FC<StationLogoProps> = ({
   className = '',
   eager = false,
 }) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const sources = useMemo(() => getLogoSources(station), [station]);
   const [index, setIndex] = useState(0);
   const [loaded, setLoaded] = useState(false);
+  const [inView, setInView] = useState(() => eager || typeof IntersectionObserver === 'undefined');
 
-  const activeSrc = index < sources.length ? sources[index] : '';
+  const activeSrc = inView && index < sources.length ? sources[index] : '';
 
   useEffect(() => {
     setIndex(0);
     setLoaded(false);
   }, [station.stationuuid, station.favicon]);
 
-  // Timeout slow/hanging remote logo hosts so they never stall invisibly
   useEffect(() => {
-    if (!activeSrc || loaded) return;
+    if (eager || inView) return;
+    const el = containerRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setInView(true);
+      return;
+    }
+    const obs = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setInView(true);
+          obs.disconnect();
+        }
+      },
+      { rootMargin: '300px 0px' }
+    );
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [eager, inView]);
+
+  // Timeout slow/hanging remote logo hosts only after the logo actually enters view
+  useEffect(() => {
+    if (!inView || !activeSrc || loaded) return;
     const timer = window.setTimeout(() => {
       setLoaded(false);
       setIndex((prev) => prev + 1);
-    }, 4000);
+    }, 5000);
     return () => window.clearTimeout(timer);
-  }, [activeSrc, loaded]);
+  }, [inView, activeSrc, loaded]);
 
   const advance = () => {
     setLoaded(false);
@@ -52,6 +74,7 @@ export const StationLogo: React.FC<StationLogoProps> = ({
 
   return (
     <div
+      ref={containerRef}
       className="relative w-full h-full overflow-hidden flex items-center justify-center select-none"
       style={{
         background: `linear-gradient(135deg, ${baseColor} 0%, hsl(${(hue + 28) % 360}, 58%, 24%) 100%)`,
@@ -72,12 +95,12 @@ export const StationLogo: React.FC<StationLogoProps> = ({
           src={activeSrc}
           alt={`${station.name} logosu`}
           referrerPolicy="no-referrer"
-          loading={eager ? 'eager' : 'lazy'}
+          loading="eager"
           decoding="async"
           onError={advance}
           onLoad={(e) => {
             const img = e.currentTarget;
-            if (img.naturalWidth > 0 && img.naturalWidth < 24) {
+            if (img.naturalWidth > 0 && img.naturalWidth < 24 && img.naturalHeight < 24) {
               advance();
               return;
             }

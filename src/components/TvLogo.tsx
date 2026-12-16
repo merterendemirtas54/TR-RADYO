@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { TvChannel } from '../types/radio';
 import {
   getStationColor,
@@ -18,23 +18,62 @@ export const TvLogo: React.FC<TvLogoProps> = ({
   className = '',
   eager = false,
 }) => {
-  const [loaded, setLoaded] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const sources = useMemo(() => {
+    const out: string[] = [];
+    if (channel.logo) {
+      out.push(channel.logo);
+      if (/^https:\/\//i.test(channel.logo)) {
+        out.push(`/api/logo?url=${encodeURIComponent(channel.logo)}`);
+      }
+    }
+    return out;
+  }, [channel.logo]);
 
-  const src = channel.logo && !failed ? channel.logo : '';
+  const [index, setIndex] = useState(0);
+  const [loaded, setLoaded] = useState(false);
+  const [inView, setInView] = useState(() => eager || typeof IntersectionObserver === 'undefined');
+
+  const src = inView && index < sources.length ? sources[index] : '';
 
   useEffect(() => {
+    setIndex(0);
     setLoaded(false);
-    setFailed(false);
   }, [channel.id, channel.logo]);
 
   useEffect(() => {
-    if (!src || loaded) return;
+    if (eager || inView) return;
+    const el = containerRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setInView(true);
+      return;
+    }
+    const obs = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setInView(true);
+          obs.disconnect();
+        }
+      },
+      { rootMargin: '300px 0px' }
+    );
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [eager, inView]);
+
+  useEffect(() => {
+    if (!inView || !src || loaded) return;
     const timer = window.setTimeout(() => {
-      setFailed(true);
-    }, 4000);
+      setLoaded(false);
+      setIndex((prev) => prev + 1);
+    }, 5000);
     return () => window.clearTimeout(timer);
-  }, [src, loaded]);
+  }, [inView, src, loaded]);
+
+  const advance = () => {
+    setLoaded(false);
+    setIndex((prev) => prev + 1);
+  };
 
   const monogram = useMemo(() => getStationMonogram(channel.name), [channel.name]);
   const baseColor = useMemo(() => getStationColor(channel.name), [channel.name]);
@@ -43,6 +82,7 @@ export const TvLogo: React.FC<TvLogoProps> = ({
 
   return (
     <div
+      ref={containerRef}
       className="relative w-full h-full overflow-hidden flex items-center justify-center select-none"
       style={{
         background: `linear-gradient(135deg, ${baseColor} 0%, hsl(${(hue + 28) % 360}, 58%, 24%) 100%)`,
@@ -61,16 +101,13 @@ export const TvLogo: React.FC<TvLogoProps> = ({
           src={src}
           alt={`${channel.name} logosu`}
           referrerPolicy="no-referrer"
-          loading={eager ? 'eager' : 'lazy'}
+          loading="eager"
           decoding="async"
-          onError={() => {
-            setLoaded(false);
-            setFailed(true);
-          }}
+          onError={advance}
           onLoad={(e) => {
             const img = e.currentTarget;
-            if (img.naturalWidth > 0 && img.naturalWidth < 16) {
-              setFailed(true);
+            if (img.naturalWidth > 0 && img.naturalWidth < 16 && img.naturalHeight < 16) {
+              advance();
               return;
             }
             setLoaded(true);

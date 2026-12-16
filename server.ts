@@ -1623,6 +1623,61 @@ async function startServer() {
     res.json({ song });
   });
 
+  const detectImageMime = (buf: Buffer, headerCt: string): string | null => {
+    const ct = headerCt.toLowerCase().split(';')[0].trim();
+    if (ct.startsWith('image/')) return ct;
+    if (buf.length < 4) return null;
+    if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png';
+    if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+    if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46) return 'image/gif';
+    if (
+      buf.length >= 12 &&
+      buf.toString('ascii', 0, 4) === 'RIFF' &&
+      buf.toString('ascii', 8, 12) === 'WEBP'
+    ) {
+      return 'image/webp';
+    }
+    if (buf[0] === 0x00 && buf[1] === 0x00 && (buf[2] === 0x01 || buf[2] === 0x02) && buf[3] === 0x00) {
+      return 'image/x-icon';
+    }
+    const head = buf.slice(0, 256).toString('utf8').trimStart().toLowerCase();
+    if (head.startsWith('<svg') || (head.startsWith('<?xml') && head.includes('<svg'))) {
+      return 'image/svg+xml';
+    }
+    return null;
+  };
+
+  const fetchLogoAsset = async (target: URL, timeoutMs = 4500) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const upstream = await fetch(target.toString(), {
+        signal: controller.signal,
+        redirect: 'follow',
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          Accept: 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
+          Referer: `${target.origin}/`,
+        },
+      });
+      clearTimeout(timer);
+      const finalSafe = isSafePublicUrl(upstream.url || target.toString());
+      if (!finalSafe || !upstream.ok) return null;
+      const arr = await upstream.arrayBuffer();
+      if (arr.byteLength < 100 || arr.byteLength > 1024 * 1024) return null;
+      const buf = Buffer.from(arr);
+      const mime = detectImageMime(buf, upstream.headers.get('content-type') || '');
+      if (!mime) return null;
+      return { buf, mime };
+    } catch {
+      clearTimeout(timer);
+      return null;
+    }
+  };
+
+  const siteLogoCache = new Map<string, { ts: number; asset: { buf: Buffer; mime: string } | null }>();
+
   app.get('/api/logo', async (req, res) => {
     const rawUrl = typeof req.query.url === 'string' ? req.query.url : '';
     const safeUrl = isSafePublicUrl(rawUrl);
@@ -1630,35 +1685,124 @@ async function startServer() {
       res.status(400).end();
       return;
     }
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 3500);
-    try {
-      const upstream = await fetch(safeUrl.toString(), {
-        signal: controller.signal,
-        headers: { 'User-Agent': 'TurkiyeRadyolariPWA/1.0' },
-      });
-      clearTimeout(timeout);
-      if (!upstream.ok) {
-        res.status(404).end();
-        return;
-      }
-      const ct = (upstream.headers.get('content-type') || '').toLowerCase();
-      if (!ct.startsWith('image/')) {
-        res.status(404).end();
-        return;
-      }
-      const arr = await upstream.arrayBuffer();
-      if (arr.byteLength === 0 || arr.byteLength > 1024 * 1024) {
-        res.status(404).end();
-        return;
-      }
-      res.setHeader('Content-Type', ct);
-      res.setHeader('Cache-Control', 'public, max-age=86400');
-      res.send(Buffer.from(arr));
-    } catch {
-      clearTimeout(timeout);
-      if (!res.headersSent) res.status(404).end();
+    const asset = await fetchLogoAsset(safeUrl, 4500);
+    if (!asset) {
+      res.status(404).end();
+      return;
     }
+    res.setHeader('Content-Type', asset.mime);
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.send(asset.buf);
+  });
+
+  app.get('/api/site-logo', async (req, res) => {
+    const rawHost = typeof req.query.host === 'string' ? req.query.host.trim().toLowerCase() : '';
+    if (!rawHost || !/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(rawHost)) {
+      res.status(400).end();
+      return;
+    }
+    const baseHttps = isSafePublicUrl(`https://${rawHost}`);
+    if (!baseHttps) {
+      res.status(400).end();
+      return;
+    }
+
+    const cached = siteLogoCache.get(rawHost);
+    if (cached && Date.now() - cached.ts < 24 * 60 * 60 * 1000) {
+      if (!cached.asset) {
+        res.status(404).end();
+        return;
+      }
+      res.setHeader('Content-Type', cached.asset.mime);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.send(cached.asset.buf);
+      return;
+    }
+
+    const candidates: URL[] = [];
+    const pushCandidate = (raw: string, base: URL) => {
+      try {
+        const u = new URL(raw, base);
+        const safe = isSafePublicUrl(u.toString());
+        if (safe && !candidates.some((c) => c.toString() === safe.toString())) {
+          candidates.push(safe);
+        }
+      } catch {
+        // ignore
+      }
+    };
+
+    // Probe homepage HTML for apple-touch-icon, icon, or og:image
+    for (const proto of ['https', 'http']) {
+      const pageUrl = isSafePublicUrl(`${proto}://${rawHost}/`);
+      if (!pageUrl) continue;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3500);
+      try {
+        const pageRes = await fetch(pageUrl.toString(), {
+          signal: controller.signal,
+          redirect: 'follow',
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+            Accept: 'text/html,application/xhtml+xml,*/*;q=0.8',
+          },
+        });
+        clearTimeout(timer);
+        if (pageRes.ok) {
+          const finalPage = isSafePublicUrl(pageRes.url || pageUrl.toString()) || pageUrl;
+          const html = (await pageRes.text()).slice(0, 65536);
+          const linkMatches = [...html.matchAll(/<link\b[^>]*>/gi)];
+          const prioritized: { rank: number; href: string }[] = [];
+          for (const m of linkMatches) {
+            const tag = m[0];
+            const rel = (/rel=["']([^"']+)["']/i.exec(tag)?.[1] || '').toLowerCase();
+            const href = /href=["']([^"']+)["']/i.exec(tag)?.[1] || '';
+            if (!href) continue;
+            if (rel.includes('apple-touch-icon')) prioritized.push({ rank: 1, href });
+            else if (rel.includes('icon')) prioritized.push({ rank: 2, href });
+          }
+          const ogImg =
+            /<meta\b[^>]*property=["']og:image["'][^>]*content=["']([^"']+)["'][^>]*>/i.exec(html)?.[1] ||
+            /<meta\b[^>]*content=["']([^"']+)["'][^>]*property=["']og:image["'][^>]*>/i.exec(html)?.[1];
+          if (ogImg) prioritized.push({ rank: 3, href: ogImg });
+          prioritized.sort((a, b) => a.rank - b.rank);
+          for (const item of prioritized) pushCandidate(item.href, finalPage);
+          pushCandidate('/apple-touch-icon.png', finalPage);
+          pushCandidate('/favicon.ico', finalPage);
+          break;
+        }
+      } catch {
+        clearTimeout(timer);
+      }
+    }
+
+    pushCandidate(`https://${rawHost}/apple-touch-icon.png`, baseHttps);
+    pushCandidate(`https://${rawHost}/favicon.ico`, baseHttps);
+    pushCandidate(`https://icons.duckduckgo.com/ip3/${encodeURIComponent(rawHost)}.ico`, baseHttps);
+
+    let winner: { buf: Buffer; mime: string } | null = null;
+    for (const cand of candidates.slice(0, 6)) {
+      const asset = await fetchLogoAsset(cand, 3200);
+      if (asset && asset.buf.length >= 300) {
+        winner = asset;
+        break;
+      }
+    }
+
+    if (siteLogoCache.size > 1000) {
+      const oldest = siteLogoCache.keys().next().value;
+      if (oldest) siteLogoCache.delete(oldest);
+    }
+    siteLogoCache.set(rawHost, { ts: Date.now(), asset: winner });
+
+    if (!winner) {
+      res.status(404).end();
+      return;
+    }
+    res.setHeader('Content-Type', winner.mime);
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.send(winner.buf);
   });
 
   app.get('/api/stream', async (req, res) => {
