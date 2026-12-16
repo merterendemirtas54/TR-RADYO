@@ -66,7 +66,7 @@ export const TvLogo: React.FC<TvLogoProps> = ({
     const timer = window.setTimeout(() => {
       setLoaded(false);
       setIndex((prev) => prev + 1);
-    }, 5000);
+    }, 2800);
     return () => window.clearTimeout(timer);
   }, [inView, src, loaded]);
 

@@ -1909,7 +1909,7 @@ async function startServer() {
           if (!res.writableEnded) res.end();
         }
       };
-      await pump();
+      pump().catch(() => {});
     } catch {
       if (!res.headersSent) {
         res.status(502).send('Stream connection failed');

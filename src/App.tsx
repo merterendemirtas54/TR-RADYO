@@ -410,8 +410,8 @@ export default function App() {
     if (!ctx || filters.length !== 5) return;
     filters.forEach((filter, idx) => {
       const raw = Number(gains[idx] ?? 0);
-      const scale = idx === 0 || idx === 4 ? 1.25 : 1.2;
-      const val = Math.max(-18, Math.min(18, raw * scale));
+      const scale = idx === 0 || idx === 4 ? 1.5 : 1.4;
+      const val = Math.max(-24, Math.min(24, raw * scale));
       filter.gain.value = val;
       if (ctx.state === 'running') {
         try {
@@ -479,13 +479,12 @@ export default function App() {
       preGainRef.current = preGain;
       analyser.connect(preGain);
 
-      // Tuned filter bands matching UI (120Hz, 340Hz, 1kHz, 3.2kHz, 8kHz)
       const bandSpecs: { type: BiquadFilterType; freq: number; q?: number }[] = [
-        { type: 'lowshelf', freq: 120 },
-        { type: 'peaking', freq: 340, q: 0.65 },
-        { type: 'peaking', freq: 1000, q: 0.65 },
-        { type: 'peaking', freq: 3200, q: 0.65 },
-        { type: 'highshelf', freq: 8000 },
+        { type: 'lowshelf', freq: 100 },
+        { type: 'peaking', freq: 300, q: 0.8 },
+        { type: 'peaking', freq: 1000, q: 0.8 },
+        { type: 'peaking', freq: 3000, q: 0.8 },
+        { type: 'highshelf', freq: 7000 },
       ];
       const currentGains = eqGainsRef.current;
       const nodes: BiquadFilterNode[] = bandSpecs.map((spec, i) => {
@@ -493,14 +492,14 @@ export default function App() {
         filter.type = spec.type;
         filter.frequency.value = spec.freq;
         if (spec.q) filter.Q.value = spec.q;
-        const scale = i === 0 || i === 4 ? 1.25 : 1.2;
-        filter.gain.value = Math.max(-18, Math.min(18, Number(currentGains[i] ?? 0) * scale));
+        const scale = i === 0 || i === 4 ? 1.5 : 1.4;
+        filter.gain.value = Math.max(-24, Math.min(24, Number(currentGains[i] ?? 0) * scale));
         return filter;
       });
 
       filtersRef.current = nodes;
 
-      let lastNode: AudioNode = preGain;
+      let lastNode: AudioNode = source;
       for (const node of nodes) {
         lastNode.connect(node);
         lastNode = node;
@@ -509,21 +508,8 @@ export default function App() {
       const masterGain = ctx.createGain();
       masterGain.gain.value = 1;
       masterGainRef.current = masterGain;
+      lastNode.connect(masterGain);
       masterGain.connect(ctx.destination);
-
-      // Output limiter prevents clipping at +12dB without squashing normal dynamics
-      try {
-        const limiter = ctx.createDynamicsCompressor();
-        limiter.threshold.value = -0.8;
-        limiter.knee.value = 4;
-        limiter.ratio.value = 4;
-        limiter.attack.value = 0.002;
-        limiter.release.value = 0.1;
-        lastNode.connect(limiter);
-        limiter.connect(masterGain);
-      } catch {
-        lastNode.connect(masterGain);
-      }
 
       if (ctx.state !== 'running') {
         ctx.resume().catch(() => {});
@@ -679,34 +665,20 @@ export default function App() {
     } catch {
       // ignore
     }
-    let nextGains = eqGainsRef.current;
     if (presetId === 'custom') {
-      nextGains = readJsonStorage<number[]>('radyo_eq_custom_gains', eqGainsRef.current);
-      applyFilterGains(nextGains);
-      eqGainsRef.current = nextGains;
-      setEqGains(nextGains);
-      writeJsonStorage('radyo_eq_gains', nextGains);
-    } else {
-      const found = EQ_PRESETS.find((p) => p.id === presetId);
-      if (found) {
-        nextGains = found.gains;
-        applyFilterGains(found.gains);
-        eqGainsRef.current = found.gains;
-        setEqGains(found.gains);
-        writeJsonStorage('radyo_eq_gains', found.gains);
-      }
+      const savedCustom = readJsonStorage<number[]>('radyo_eq_custom_gains', eqGainsRef.current);
+      applyFilterGains(savedCustom);
+      eqGainsRef.current = savedCustom;
+      setEqGains(savedCustom);
+      writeJsonStorage('radyo_eq_gains', savedCustom);
+      return;
     }
-
-    if (hasActiveEqCurve(presetId, nextGains)) {
-      if (osBypassedWebAudioRef.current && wantPlayingRef.current) {
-        maybeStartWebAudioEqStream();
-      }
-    } else if (webAudioEqActiveRef.current) {
-      stopWebAudioEqStream();
-      const audio = audioRef.current;
-      if (audio && wantPlayingRef.current && audio.paused) {
-        audio.play().catch(() => {});
-      }
+    const found = EQ_PRESETS.find((p) => p.id === presetId);
+    if (found) {
+      applyFilterGains(found.gains);
+      eqGainsRef.current = found.gains;
+      setEqGains(found.gains);
+      writeJsonStorage('radyo_eq_gains', found.gains);
     }
   };
 
@@ -727,9 +699,6 @@ export default function App() {
       eqPresetRef.current = 'custom';
       setEqPreset('custom');
     }
-    if (osBypassedWebAudioRef.current && wantPlayingRef.current && hasActiveEqCurve('custom', next)) {
-      maybeStartWebAudioEqStream();
-    }
     if (eqPersistTimerRef.current) window.clearTimeout(eqPersistTimerRef.current);
     eqPersistTimerRef.current = window.setTimeout(() => {
       eqPersistTimerRef.current = null;
@@ -747,26 +716,23 @@ export default function App() {
     const flat = [0, 0, 0, 0, 0];
     applyFilterGains(flat);
     eqGainsRef.current = flat;
-    eqPresetRef.current = 'normal';
-    setEqPreset('normal');
     setEqGains(flat);
-    if (webAudioEqActiveRef.current) {
-      stopWebAudioEqStream();
-      const audio = audioRef.current;
-      if (audio && wantPlayingRef.current && audio.paused) {
-        audio.play().catch(() => {});
-      }
+    const currentPreset = eqPresetRef.current;
+    if (currentPreset !== 'custom') {
+      eqPresetRef.current = 'custom';
+      setEqPreset('custom');
     }
     if (eqPersistTimerRef.current) {
       window.clearTimeout(eqPersistTimerRef.current);
       eqPersistTimerRef.current = null;
     }
     try {
-      localStorage.setItem('radyo_eq_preset', 'normal');
+      localStorage.setItem('radyo_eq_preset', 'custom');
     } catch {
       // ignore
     }
     writeJsonStorage('radyo_eq_gains', flat);
+    writeJsonStorage('radyo_eq_custom_gains', flat);
   };
 
   // Sleep timer
@@ -2444,7 +2410,7 @@ export default function App() {
           setIsBuffering(true);
           setPlayerStatusLabel('Tamponlanıyor…');
         }
-        if (stillSeconds >= 8) {
+        if (stillSeconds >= 12) {
           reconnect();
         }
       } else {

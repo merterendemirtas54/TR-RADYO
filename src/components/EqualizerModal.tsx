@@ -144,14 +144,14 @@ export const EqualizerModal: React.FC<EqualizerModalProps> = ({
             <div className="grid grid-cols-5 gap-2 pt-1 pb-1">
               {FREQS.map((freq, idx) => {
                 const val = gains[idx] ?? 0;
-                const pct = ((Math.min(12, Math.max(-12, val)) + 12) / 24) * 100;
+                const pct = ((Math.min(20, Math.max(-20, val)) + 20) / 40) * 100;
 
                 const updateFromClientY = (el: HTMLDivElement, clientY: number) => {
                   const trackEl = (el.firstElementChild as HTMLElement | null) || el;
                   const rect = trackEl.getBoundingClientRect();
                   if (rect.height <= 0) return;
                   const ratio = Math.min(1, Math.max(0, 1 - (clientY - rect.top) / rect.height));
-                  const nextVal = Math.round(ratio * 24 - 12);
+                  const nextVal = Math.round(ratio * 40 - 20);
                   if (nextVal !== val) {
                     onChangeGain(idx, nextVal);
                   }
@@ -166,8 +166,8 @@ export const EqualizerModal: React.FC<EqualizerModalProps> = ({
                       role="slider"
                       tabIndex={0}
                       aria-label={`${freq} ses ayarı`}
-                      aria-valuemin={-12}
-                      aria-valuemax={12}
+                      aria-valuemin={-20}
+                      aria-valuemax={20}
                       aria-valuenow={val}
                       onPointerDown={(e) => {
                         e.preventDefault();
@@ -213,16 +213,16 @@ export const EqualizerModal: React.FC<EqualizerModalProps> = ({
                       onKeyDown={(e) => {
                         if (e.key === 'ArrowUp' || e.key === 'ArrowRight') {
                           e.preventDefault();
-                          onChangeGain(idx, Math.min(12, val + 1));
+                          onChangeGain(idx, Math.min(20, val + 1));
                         } else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') {
                           e.preventDefault();
-                          onChangeGain(idx, Math.max(-12, val - 1));
+                          onChangeGain(idx, Math.max(-20, val - 1));
                         } else if (e.key === 'Home') {
                           e.preventDefault();
-                          onChangeGain(idx, -12);
+                          onChangeGain(idx, -20);
                         } else if (e.key === 'End') {
                           e.preventDefault();
-                          onChangeGain(idx, 12);
+                          onChangeGain(idx, 20);
                         }
                       }}
                       className="w-full h-36 py-2 flex items-center justify-center cursor-pointer touch-none outline-none focus-visible:ring-2 focus-visible:ring-rose-500 rounded-xl"
