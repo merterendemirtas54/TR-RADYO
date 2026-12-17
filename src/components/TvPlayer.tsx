@@ -57,6 +57,8 @@ export const TvPlayer: React.FC<TvPlayerProps> = ({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [attemptIndex, setAttemptIndex] = useState(0);
   const [retryNonce, setRetryNonce] = useState(0);
+  const hasEverPlayedRef = useRef(false);
+  const postPlayCyclesRef = useRef(0);
 
   // Build ordered playback candidate list: HTTPS direct + proxy fallback, HTTP proxy directly
   const candidates = useMemo(() => {
@@ -75,6 +77,8 @@ export const TvPlayer: React.FC<TvPlayerProps> = ({
   }, [channel]);
 
   useEffect(() => {
+    hasEverPlayedRef.current = false;
+    postPlayCyclesRef.current = 0;
     setAttemptIndex(0);
     setRetryNonce(0);
     setErrorMsg(null);
@@ -116,6 +120,14 @@ export const TvPlayer: React.FC<TvPlayerProps> = ({
     }
 
     let destroyed = false;
+    let hasStarted = false;
+    let userPaused = false;
+    let lastTime = -1;
+    let stillSeconds = 0;
+    let stallRecoveries = 0;
+    let connectTimer: number | null = null;
+    let stallInterval: number | null = null;
+
     setStatus('connecting');
     setErrorMsg(null);
 
@@ -124,10 +136,37 @@ export const TvPlayer: React.FC<TvPlayerProps> = ({
       hlsRef.current = null;
     }
 
+    const clearConnectTimer = () => {
+      if (connectTimer !== null) {
+        window.clearTimeout(connectTimer);
+        connectTimer = null;
+      }
+    };
+
+    const nudgeToBufferedRange = () => {
+      try {
+        for (let i = 0; i < video.buffered.length; i++) {
+          const start = video.buffered.start(i);
+          if (start > video.currentTime + 0.08 && video.buffered.end(i) > start + 0.25) {
+            video.currentTime = start + 0.05;
+            return true;
+          }
+        }
+      } catch {
+        // ignore
+      }
+      return false;
+    };
+
     const advanceCandidate = () => {
       if (destroyed) return;
+      clearConnectTimer();
       if (attemptIndex + 1 < candidates.length) {
         setAttemptIndex((prev) => prev + 1);
+      } else if (hasEverPlayedRef.current && postPlayCyclesRef.current < 1) {
+        postPlayCyclesRef.current += 1;
+        setAttemptIndex(0);
+        setRetryNonce((n) => n + 1);
       } else {
         setStatus('error');
         setErrorMsg(
@@ -139,46 +178,154 @@ export const TvPlayer: React.FC<TvPlayerProps> = ({
     };
 
     const startPlay = () => {
+      userPaused = false;
       video.play().catch(() => {
         if (!destroyed && video.paused) {
+          userPaused = true;
+          clearConnectTimer();
           setIsPaused(true);
           setStatus('paused');
         }
       });
     };
 
-    const onPlaying = () => {
-      if (destroyed) return;
+    const markPlaying = () => {
+      hasStarted = true;
+      hasEverPlayedRef.current = true;
+      userPaused = false;
+      stillSeconds = 0;
+      stallRecoveries = 0;
+      clearConnectTimer();
       setIsPaused(false);
       setStatus('playing');
       setErrorMsg(null);
     };
+
+    const onPlaying = () => {
+      if (destroyed) return;
+      markPlaying();
+    };
+    const onTimeUpdate = () => {
+      if (destroyed || video.paused) return;
+      if (video.readyState >= 3 && video.currentTime > 0) {
+        if (!hasStarted || stillSeconds > 0) {
+          markPlaying();
+        }
+      }
+    };
     const onWaiting = () => {
-      if (!destroyed && !video.paused) setStatus('buffering');
+      if (!destroyed && !video.paused && hasStarted) {
+        setStatus('buffering');
+      }
+    };
+    const onStalled = () => {
+      if (!destroyed && !video.paused && hasStarted) {
+        setStatus('buffering');
+      }
     };
     const onPause = () => {
       if (!destroyed) {
+        userPaused = true;
+        clearConnectTimer();
         setIsPaused(true);
         setStatus((prev) => (prev === 'error' ? 'error' : 'paused'));
       }
     };
 
     video.addEventListener('playing', onPlaying);
+    video.addEventListener('timeupdate', onTimeUpdate);
     video.addEventListener('waiting', onWaiting);
+    video.addEventListener('stalled', onStalled);
     video.addEventListener('pause', onPause);
+
+    // Fast connect watchdog so dead/blocked CDN mirrors switch automatically
+    connectTimer = window.setTimeout(() => {
+      if (!destroyed && !hasStarted && !userPaused) {
+        if (hlsRef.current) {
+          hlsRef.current.destroy();
+          hlsRef.current = null;
+        }
+        advanceCandidate();
+      }
+    }, 6500);
+
+    // Playback anti-freeze watchdog for both hls.js and native iOS HLS
+    stallInterval = window.setInterval(() => {
+      if (destroyed || userPaused || video.paused || !hasStarted) {
+        stillSeconds = 0;
+        lastTime = -1;
+        return;
+      }
+      const t = video.currentTime;
+      if (t === lastTime || video.readyState < 3) {
+        stillSeconds += 1;
+        if (stillSeconds === 2) {
+          setStatus('buffering');
+        }
+        if (stillSeconds === 4) {
+          nudgeToBufferedRange();
+          hlsRef.current?.startLoad();
+        }
+        if (stillSeconds >= 7) {
+          if (stallRecoveries < 1) {
+            stallRecoveries += 1;
+            stillSeconds = 2;
+            if (hlsRef.current) {
+              try {
+                hlsRef.current.recoverMediaError();
+                hlsRef.current.startLoad();
+                return;
+              } catch {
+                // fall through
+              }
+            } else {
+              video.src = currentCandidate.src;
+              startPlay();
+              return;
+            }
+          }
+          if (hlsRef.current) {
+            hlsRef.current.destroy();
+            hlsRef.current = null;
+          }
+          advanceCandidate();
+        }
+      } else {
+        stillSeconds = 0;
+        stallRecoveries = 0;
+        if (video.readyState >= 3) {
+          setStatus('playing');
+        }
+      }
+      lastTime = t;
+    }, 1000);
 
     if (Hls.isSupported()) {
       const hls = new Hls({
         enableWorker: true,
-        lowLatencyMode: true,
-        maxBufferLength: 20,
-        manifestLoadingTimeOut: 9000,
-        levelLoadingTimeOut: 9000,
-        fragLoadingTimeOut: 12000,
+        lowLatencyMode: false,
+        startFragPrefetch: true,
+        maxBufferLength: 24,
+        maxMaxBufferLength: 60,
+        backBufferLength: 20,
+        liveSyncDurationCount: 3,
+        liveMaxLatencyDurationCount: 8,
+        manifestLoadingTimeOut: 6500,
+        manifestLoadingMaxRetry: 2,
+        manifestLoadingRetryDelay: 250,
+        levelLoadingTimeOut: 6500,
+        levelLoadingMaxRetry: 2,
+        levelLoadingRetryDelay: 250,
+        fragLoadingTimeOut: 8500,
+        fragLoadingMaxRetry: 3,
+        fragLoadingRetryDelay: 250,
+        nudgeOffset: 0.15,
+        nudgeMaxRetry: 6,
       });
       hlsRef.current = hls;
 
       let mediaRecoverAttempts = 0;
+      let networkRecoverAttempts = 0;
       hls.on(Hls.Events.MEDIA_ATTACHED, () => {
         if (!destroyed) {
           hls.loadSource(currentCandidate.src);
@@ -188,10 +335,26 @@ export const TvPlayer: React.FC<TvPlayerProps> = ({
         if (!destroyed) startPlay();
       });
       hls.on(Hls.Events.ERROR, (_evt, data) => {
-        if (destroyed || !data.fatal) return;
+        if (destroyed) return;
+        if (!data.fatal) {
+          if (data.details === Hls.ErrorDetails.BUFFER_STALLED_ERROR) {
+            nudgeToBufferedRange();
+            hls.startLoad();
+          }
+          return;
+        }
         if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRecoverAttempts < 1) {
           mediaRecoverAttempts += 1;
           hls.recoverMediaError();
+          return;
+        }
+        if (
+          data.type === Hls.ErrorTypes.NETWORK_ERROR &&
+          hasStarted &&
+          networkRecoverAttempts < 1
+        ) {
+          networkRecoverAttempts += 1;
+          hls.startLoad();
           return;
         }
         hls.destroy();
@@ -208,23 +371,32 @@ export const TvPlayer: React.FC<TvPlayerProps> = ({
       video.src = currentCandidate.src;
       return () => {
         destroyed = true;
+        clearConnectTimer();
+        if (stallInterval !== null) window.clearInterval(stallInterval);
         video.removeEventListener('error', onNativeError);
         video.removeEventListener('loadedmetadata', onLoadedMeta);
         video.removeEventListener('playing', onPlaying);
+        video.removeEventListener('timeupdate', onTimeUpdate);
         video.removeEventListener('waiting', onWaiting);
+        video.removeEventListener('stalled', onStalled);
         video.removeEventListener('pause', onPause);
         video.removeAttribute('src');
         video.load();
       };
     } else {
+      clearConnectTimer();
       setStatus('error');
       setErrorMsg('Tarayıcın canlı TV video akışını desteklemiyor.');
     }
 
     return () => {
       destroyed = true;
+      clearConnectTimer();
+      if (stallInterval !== null) window.clearInterval(stallInterval);
       video.removeEventListener('playing', onPlaying);
+      video.removeEventListener('timeupdate', onTimeUpdate);
       video.removeEventListener('waiting', onWaiting);
+      video.removeEventListener('stalled', onStalled);
       video.removeEventListener('pause', onPause);
       if (hlsRef.current) {
         hlsRef.current.destroy();
@@ -263,6 +435,8 @@ export const TvPlayer: React.FC<TvPlayerProps> = ({
   }, []);
 
   const handleRetry = useCallback(() => {
+    hasEverPlayedRef.current = false;
+    postPlayCyclesRef.current = 0;
     setAttemptIndex(0);
     setRetryNonce((n) => n + 1);
     setErrorMsg(null);
@@ -356,6 +530,7 @@ export const TvPlayer: React.FC<TvPlayerProps> = ({
             ref={videoRef}
             playsInline
             autoPlay
+            preload="auto"
             onClick={togglePlayPause}
             className="w-full h-full object-contain cursor-pointer"
           />

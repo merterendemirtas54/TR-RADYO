@@ -495,6 +495,14 @@ export function isSameOriginUrl(url: string): boolean {
   }
 }
 
+export function isIosDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  if (/iPhone|iPad|iPod/i.test(ua)) return true;
+  if (/Macintosh/i.test(ua) && (navigator.maxTouchPoints || 0) > 1) return true;
+  return false;
+}
+
 export function getPlayableUrl(rawUrl: string, forceProxy = false): string {
   const isHls = /\.m3u8(\?|#|$)/i.test(rawUrl);
   if (isHls) {

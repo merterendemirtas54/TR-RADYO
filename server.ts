@@ -1374,7 +1374,7 @@ async function startServer() {
     }
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 12000);
+    const timeout = setTimeout(() => controller.abort(), 6500);
     res.on('close', () => {
       clearTimeout(timeout);
       if (!res.writableEnded) controller.abort();
@@ -1390,10 +1390,10 @@ async function startServer() {
           Accept: '*/*',
         },
       });
-      clearTimeout(timeout);
 
       const finalUrl = isSafePublicUrl(upstream.url || safeUrl.toString());
       if (!finalUrl || !upstream.ok || !upstream.body) {
+        clearTimeout(timeout);
         res.status(502).send('HLS upstream unavailable');
         return;
       }
@@ -1411,6 +1411,7 @@ async function startServer() {
 
       if (isPlaylist) {
         const text = await upstream.text();
+        clearTimeout(timeout);
         if (text.length > 2 * 1024 * 1024) {
           res.status(502).send('Playlist too large');
           return;
@@ -1448,25 +1449,45 @@ async function startServer() {
         return;
       }
 
+      clearTimeout(timeout);
       res.setHeader('Content-Type', ct || 'video/mp2t');
       res.setHeader('Cache-Control', 'public, max-age=30');
       res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.socket?.setNoDelay(true);
       res.flushHeaders?.();
 
       const reader = upstream.body.getReader();
-      while (!controller.signal.aborted) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        if (value) {
-          const ok = res.write(value);
-          if (!ok) {
-            await new Promise<void>((resolve) => res.once('drain', resolve));
+      try {
+        while (!controller.signal.aborted) {
+          let chunkTimer: ReturnType<typeof setTimeout> | undefined;
+          const readPromise = reader.read();
+          const stallPromise = new Promise<{ value?: Uint8Array; done: boolean }>((_, reject) => {
+            chunkTimer = setTimeout(() => reject(new Error('hls-chunk-stall')), 8000);
+          });
+
+          let result: { value?: Uint8Array; done: boolean };
+          try {
+            result = await Promise.race([readPromise, stallPromise]);
+          } finally {
+            if (chunkTimer) clearTimeout(chunkTimer);
+          }
+
+          if (result.done) break;
+          if (result.value) {
+            const ok = res.write(result.value);
+            if (!ok) {
+              await new Promise<void>((resolve) => res.once('drain', resolve));
+            }
           }
         }
+      } finally {
+        reader.cancel().catch(() => {});
+        if (!res.writableEnded) res.end();
       }
-      if (!res.writableEnded) res.end();
     } catch {
       clearTimeout(timeout);
+      controller.abort();
       if (!res.headersSent) {
         res.status(502).send('HLS connection failed');
       } else if (!res.writableEnded) {
@@ -1822,7 +1843,7 @@ async function startServer() {
       const connectController = new AbortController();
       const onParentAbort = () => connectController.abort();
       controller.signal.addEventListener('abort', onParentAbort, { once: true });
-      const connectTimer = setTimeout(() => connectController.abort(), 10000);
+      const connectTimer = setTimeout(() => connectController.abort(), 5500);
 
       let upstream: Response;
       try {
@@ -1875,6 +1896,7 @@ async function startServer() {
       res.setHeader('Accept-Ranges', 'none');
       res.setHeader('Access-Control-Allow-Origin', '*');
       res.setHeader('X-Accel-Buffering', 'no');
+      res.socket?.setNoDelay(true);
       res.flushHeaders?.();
 
       const reader = upstream.body.getReader();
@@ -1884,7 +1906,7 @@ async function startServer() {
             let chunkTimer: ReturnType<typeof setTimeout> | undefined;
             const readPromise = reader.read();
             const timeoutPromise = new Promise<{ value?: Uint8Array; done: boolean }>((_, reject) => {
-              chunkTimer = setTimeout(() => reject(new Error('upstream-stall')), 15000);
+              chunkTimer = setTimeout(() => reject(new Error('upstream-stall')), 7500);
             });
 
             let result: { value?: Uint8Array; done: boolean };

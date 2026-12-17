@@ -77,6 +77,7 @@ import {
   GENRES,
   getLogoSources,
   getPlayableUrl,
+  isIosDevice,
   isSameOriginUrl,
   getStationColor,
   getStationMonogram,
@@ -87,6 +88,7 @@ import {
   TV_CATEGORIES,
   YOUTUBE_CATEGORIES,
 } from './utils/turkish';
+import { getSilentKeepaliveWavUrl, IosWebAudioStreamPlayer } from './utils/iosWebAudioStream';
 
 
 const FALLBACK_HOSTS = ['de1', 'de2', 'nl1', 'at1', 'fi1'];
@@ -342,12 +344,16 @@ export default function App() {
     return readJsonStorage<number[]>('radyo_eq_gains', [0, 0, 0, 0, 0]);
   });
 
+  const isIos = useMemo(() => isIosDevice(), []);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const sourceNodeRef = useRef<MediaElementAudioSourceNode | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const preGainRef = useRef<GainNode | null>(null);
   const masterGainRef = useRef<GainNode | null>(null);
   const filtersRef = useRef<BiquadFilterNode[]>([]);
+  const iosPlayerRef = useRef<IosWebAudioStreamPlayer | null>(null);
+  const iosKeepaliveAudioRef = useRef<HTMLAudioElement | null>(null);
+  const iosStreamActiveRef = useRef(false);
   const currentStationRef = useRef<RadioStation | null>(null);
   const eqPresetRef = useRef<EqPresetId>(eqPreset);
   eqPresetRef.current = eqPreset;
@@ -377,12 +383,54 @@ export default function App() {
     }
   }, []);
 
+  const startKeepaliveAudio = useCallback(() => {
+    if (!isIos) return;
+    try {
+      const nav = navigator as Navigator & { audioSession?: { type: string } };
+      if (nav.audioSession && nav.audioSession.type !== 'playback') {
+        nav.audioSession.type = 'playback';
+      }
+    } catch {
+      // ignore
+    }
+    const ka = iosKeepaliveAudioRef.current;
+    if (!ka) return;
+    try {
+      const silentUrl = getSilentKeepaliveWavUrl();
+      if (ka.src !== silentUrl) {
+        ka.src = silentUrl;
+      }
+      ka.loop = true;
+      ka.muted = false;
+      ka.volume = 0.01;
+      if (ka.paused) {
+        ka.play().catch(() => {});
+      }
+    } catch {
+      // ignore
+    }
+  }, [isIos]);
+
+  const stopKeepaliveAudio = useCallback(() => {
+    const ka = iosKeepaliveAudioRef.current;
+    if (ka && !ka.paused) {
+      try {
+        ka.pause();
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
+
   const stopWebAudioEqStream = useCallback(() => {
     if (bypassProbeTimerRef.current) {
       window.clearTimeout(bypassProbeTimerRef.current);
       bypassProbeTimerRef.current = null;
     }
-  }, []);
+    iosStreamActiveRef.current = false;
+    iosPlayerRef.current?.stop();
+    stopKeepaliveAudio();
+  }, [stopKeepaliveAudio]);
 
   const shouldUseEqProxy = useCallback((stationUuid?: string) => {
     if (stationUuid && bypassProxyStationRef.current === stationUuid) return false;
@@ -404,7 +452,7 @@ export default function App() {
       const val = Math.max(-24, Math.min(24, raw * scale));
       try {
         filter.gain.cancelScheduledValues(ctx.currentTime);
-        filter.gain.setValueAtTime(val, ctx.currentTime);
+        filter.gain.setTargetAtTime(val, ctx.currentTime, 0.015);
       } catch {
         filter.gain.value = val;
       }
@@ -421,6 +469,14 @@ export default function App() {
   const initWebAudio = useCallback(() => {
     const audio = audioRef.current;
     if (!audio) return;
+    try {
+      const nav = navigator as Navigator & { audioSession?: { type: string } };
+      if (nav.audioSession && nav.audioSession.type !== 'playback') {
+        nav.audioSession.type = 'playback';
+      }
+    } catch {
+      // ignore
+    }
     if (audioCtxRef.current) {
       resumeWebAudioIfNeeded();
       return;
@@ -450,22 +506,9 @@ export default function App() {
         // ignore
       }
 
-      if (!audio.getAttribute('crossorigin')) {
-        audio.crossOrigin = 'anonymous';
-      }
-
-      const source = ctx.createMediaElementSource(audio);
-      sourceNodeRef.current = source;
-
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 256;
-      analyserRef.current = analyser;
-      source.connect(analyser);
-
       const preGain = ctx.createGain();
       preGain.gain.value = 0.78;
       preGainRef.current = preGain;
-      analyser.connect(preGain);
 
       const bandSpecs: { type: BiquadFilterType; freq: number; q?: number }[] = [
         { type: 'lowshelf', freq: 100 },
@@ -487,17 +530,47 @@ export default function App() {
 
       filtersRef.current = nodes;
 
-      let lastNode: AudioNode = source;
+      let lastNode: AudioNode = preGain;
       for (const node of nodes) {
         lastNode.connect(node);
         lastNode = node;
       }
 
+      let outputHead: AudioNode = lastNode;
+      try {
+        const limiter = ctx.createDynamicsCompressor();
+        limiter.threshold.value = -2;
+        limiter.knee.value = 6;
+        limiter.ratio.value = 12;
+        limiter.attack.value = 0.002;
+        limiter.release.value = 0.08;
+        lastNode.connect(limiter);
+        outputHead = limiter;
+      } catch {
+        // ignore if compressor unavailable
+      }
+
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      analyserRef.current = analyser;
+      outputHead.connect(analyser);
+
       const masterGain = ctx.createGain();
-      masterGain.gain.value = 1;
+      masterGain.gain.value = isIos ? (isMutedRef.current ? 0 : volumeRef.current) : 1;
       masterGainRef.current = masterGain;
-      lastNode.connect(masterGain);
+      outputHead.connect(masterGain);
       masterGain.connect(ctx.destination);
+
+      // On Android / Desktop, attach the HTML5 <audio> element directly to the EQ chain.
+      // On iOS, WebKit bypasses createMediaElementSource for live streams, so iOS uses IosWebAudioStreamPlayer -> preGain instead.
+      if (!isIos) {
+        if (!audio.getAttribute('crossorigin')) {
+          audio.crossOrigin = 'anonymous';
+        }
+        const source = ctx.createMediaElementSource(audio);
+        sourceNodeRef.current = source;
+        source.connect(preGain);
+      }
 
       if (ctx.state !== 'running') {
         ctx.resume().catch(() => {});
@@ -505,13 +578,14 @@ export default function App() {
     } catch (e) {
       console.error('Web Audio init:', e);
     }
-  }, [resumeWebAudioIfNeeded]);
+  }, [isIos, resumeWebAudioIfNeeded]);
 
   useEffect(() => {
     applyFilterGains(eqGains);
   }, [eqGains, applyFilterGains]);
 
   const ensureProxyAudioForEq = useCallback(() => {
+    if (isIos && iosStreamActiveRef.current) return;
     const audio = audioRef.current;
     const st = currentStationRef.current;
     if (!audio || !st) return;
@@ -548,7 +622,7 @@ export default function App() {
         setIsBuffering(false);
       });
     }
-  }, []);
+  }, [isIos]);
 
   const hasActiveEqCurve = useCallback((presetId: EqPresetId, gains: number[]) => {
     return presetId !== 'normal' || gains.some((g) => g !== 0);
@@ -681,16 +755,24 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => setToastMessage(null), 2400);
   }, []);
 
-  // Apply volume & mute to audio element
+  // Apply volume & mute to audio element (and iOS Web Audio masterGain)
   useEffect(() => {
     const audio = audioRef.current;
     if (audio) {
       audio.volume = volume;
       audio.muted = isMuted;
     }
+    if (isIos && masterGainRef.current && audioCtxRef.current) {
+      const target = isMuted ? 0 : volume;
+      try {
+        masterGainRef.current.gain.setTargetAtTime(target, audioCtxRef.current.currentTime, 0.015);
+      } catch {
+        masterGainRef.current.gain.value = target;
+      }
+    }
     writeJsonStorage('radyo_volume', volume);
     writeJsonStorage('radyo_muted', isMuted);
-  }, [volume, isMuted, audioElKey]);
+  }, [volume, isMuted, audioElKey, isIos]);
 
   // Cloud Sync (Google Auth + Firestore)
   const syncablePrefs = useMemo<SyncablePreferences>(
@@ -1558,7 +1640,23 @@ export default function App() {
         const hls = new Hls({
           enableWorker: true,
           lowLatencyMode: false,
+          startFragPrefetch: true,
+          maxBufferLength: 24,
+          maxMaxBufferLength: 60,
           backBufferLength: 30,
+          liveSyncDurationCount: 3,
+          liveMaxLatencyDurationCount: 8,
+          manifestLoadingTimeOut: 6500,
+          manifestLoadingMaxRetry: 3,
+          manifestLoadingRetryDelay: 250,
+          levelLoadingTimeOut: 6500,
+          levelLoadingMaxRetry: 3,
+          levelLoadingRetryDelay: 250,
+          fragLoadingTimeOut: 8000,
+          fragLoadingMaxRetry: 4,
+          fragLoadingRetryDelay: 250,
+          nudgeOffset: 0.15,
+          nudgeMaxRetry: 6,
         });
         radioHlsRef.current = hls;
         hls.attachMedia(audio);
@@ -1576,19 +1674,35 @@ export default function App() {
           }
         });
         hls.on(Hls.Events.ERROR, (_evt, data) => {
-          if (data.fatal && radioHlsRef.current === hls) {
-            if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+          if (radioHlsRef.current !== hls) return;
+          if (!data.fatal) {
+            if (data.details === Hls.ErrorDetails.BUFFER_STALLED_ERROR) {
               try {
-                hls.recoverMediaError();
-                return;
+                for (let i = 0; i < audio.buffered.length; i++) {
+                  const start = audio.buffered.start(i);
+                  if (start > audio.currentTime + 0.05 && audio.buffered.end(i) > start + 0.2) {
+                    audio.currentTime = start + 0.05;
+                    break;
+                  }
+                }
+                hls.startLoad();
               } catch {
-                // fall through
+                // ignore
               }
             }
-            destroyRadioHls();
-            if (wantPlayingRef.current && currentStationRef.current?.stationuuid === station.stationuuid) {
-              audio.dispatchEvent(new Event('error'));
+            return;
+          }
+          if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+            try {
+              hls.recoverMediaError();
+              return;
+            } catch {
+              // fall through
             }
+          }
+          destroyRadioHls();
+          if (wantPlayingRef.current && currentStationRef.current?.stationuuid === station.stationuuid) {
+            audio.dispatchEvent(new Event('error'));
           }
         });
         return;
@@ -1605,6 +1719,112 @@ export default function App() {
       }
     },
     [destroyRadioHls, showToast]
+  );
+
+  const startIosStreamForStation = useCallback(
+    (audio: HTMLAudioElement, station: RadioStation, playableUrl: string) => {
+      destroyRadioHls();
+      if (!audio.paused) {
+        try {
+          audio.pause();
+        } catch {
+          // ignore
+        }
+      }
+      initWebAudio();
+      startKeepaliveAudio();
+      const ctx = audioCtxRef.current;
+      const preGain = preGainRef.current;
+      if (!ctx || !preGain) {
+        iosStreamActiveRef.current = false;
+        stopKeepaliveAudio();
+        return false;
+      }
+
+      if (!iosPlayerRef.current) {
+        iosPlayerRef.current = new IosWebAudioStreamPlayer();
+      }
+
+      iosStreamActiveRef.current = true;
+      activeUrlRef.current = playableUrl;
+      const isHls =
+        /\.m3u8(\?|#|$)/i.test(station.url_resolved) || playableUrl.startsWith('/api/hls?');
+
+      if (masterGainRef.current) {
+        const target = isMutedRef.current ? 0 : volumeRef.current;
+        try {
+          masterGainRef.current.gain.setTargetAtTime(target, ctx.currentTime, 0.015);
+        } catch {
+          masterGainRef.current.gain.value = target;
+        }
+      }
+
+      iosPlayerRef.current.start(playableUrl, isHls, ctx, preGain, {
+        onPlaying: () => {
+          if (currentStationRef.current?.stationuuid !== station.stationuuid) return;
+          reconnectingRef.current = false;
+          bufferingRef.current = false;
+          setIsReconnecting(false);
+          setIsBuffering(false);
+          setIsPlaying(true);
+          setPlayerStatusLabel('Şimdi çalıyor');
+          if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
+        },
+        onBuffering: () => {
+          if (currentStationRef.current?.stationuuid !== station.stationuuid) return;
+          bufferingRef.current = true;
+          setIsBuffering(true);
+          if (!reconnectingRef.current) {
+            setPlayerStatusLabel('Tamponlanıyor…');
+          }
+        },
+        onReconnecting: () => {
+          if (currentStationRef.current?.stationuuid !== station.stationuuid) return;
+          reconnectingRef.current = true;
+          bufferingRef.current = true;
+          setIsReconnecting(true);
+          setIsBuffering(true);
+          setPlayerStatusLabel('Yeniden bağlanıyor…');
+        },
+        onUnsupported: () => {
+          if (currentStationRef.current?.stationuuid !== station.stationuuid) return;
+          iosStreamActiveRef.current = false;
+          iosPlayerRef.current?.stop();
+          stopKeepaliveAudio();
+          bypassProxyStationRef.current = station.stationuuid;
+          const fallbackUrl = getPlayableUrl(station.url_resolved, false);
+          loadRadioSource(audio, station, fallbackUrl, wantPlayingRef.current);
+        },
+        onError: () => {
+          if (currentStationRef.current?.stationuuid !== station.stationuuid) return;
+          if (
+            /^https:\/\//i.test(station.url_resolved) &&
+            bypassProxyStationRef.current !== station.stationuuid
+          ) {
+            iosStreamActiveRef.current = false;
+            iosPlayerRef.current?.stop();
+            stopKeepaliveAudio();
+            bypassProxyStationRef.current = station.stationuuid;
+            loadRadioSource(audio, station, station.url_resolved, wantPlayingRef.current);
+            return;
+          }
+          wantPlayingRef.current = false;
+          iosStreamActiveRef.current = false;
+          iosPlayerRef.current?.stop();
+          stopKeepaliveAudio();
+          reconnectingRef.current = false;
+          bufferingRef.current = false;
+          setIsPlaying(false);
+          setIsReconnecting(false);
+          setIsBuffering(false);
+          setPlayerStatusLabel('Yayın durdu');
+          if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
+          showToast('Yayın koptu, tekrar oynat veya başka radyo seç');
+        },
+      });
+      return true;
+    },
+    [destroyRadioHls, initWebAudio, loadRadioSource, showToast, startKeepaliveAudio, stopKeepaliveAudio]
   );
 
   const playStation = useCallback(
@@ -1625,10 +1845,14 @@ export default function App() {
         initWebAudio();
       }
       resumeWebAudioIfNeeded();
+      if (isIos) {
+        startKeepaliveAudio();
+      }
       const useEqProxy = shouldUseEqProxy(station.stationuuid);
 
       if (currentStationRef.current?.stationuuid === station.stationuuid) {
-        if (audio.paused) {
+        const currentlyActive = iosStreamActiveRef.current ? wantPlayingRef.current : !audio.paused;
+        if (!currentlyActive) {
           wantPlayingRef.current = true;
           const desired = getPlayableUrl(station.url_resolved, useEqProxy);
           bufferingRef.current = true;
@@ -1640,7 +1864,14 @@ export default function App() {
           } catch {
             // ignore
           }
-          if (!audio.src || (useEqProxy && !isSameOriginUrl(audio.src) && isSameOriginUrl(desired))) {
+          if (isIos && useEqProxy) {
+            if (!startIosStreamForStation(audio, station, desired)) {
+              loadRadioSource(audio, station, desired, true);
+            }
+          } else if (
+            !audio.src ||
+            (useEqProxy && !isSameOriginUrl(audio.src) && isSameOriginUrl(desired))
+          ) {
             loadRadioSource(audio, station, desired, true);
           } else {
             audio.play().catch(() => {
@@ -1653,7 +1884,9 @@ export default function App() {
           wantPlayingRef.current = false;
           stopWebAudioEqStream();
           setIsPlaying(false);
+          setIsBuffering(false);
           audio.pause();
+          if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
         }
         return;
       }
@@ -1673,7 +1906,13 @@ export default function App() {
       setCurrentUuid(station.stationuuid);
 
       const playable = getPlayableUrl(station.url_resolved, nextUseEqProxy);
-      loadRadioSource(audio, station, playable, true);
+      if (isIos && nextUseEqProxy) {
+        if (!startIosStreamForStation(audio, station, playable)) {
+          loadRadioSource(audio, station, playable, true);
+        }
+      } else {
+        loadRadioSource(audio, station, playable, true);
+      }
 
       setRecents((prev) => {
         const next = [station.stationuuid, ...prev.filter((id) => id !== station.stationuuid)].slice(
@@ -1692,7 +1931,19 @@ export default function App() {
       setLastMediaType('radio');
       updateMediaSession(station, nowPlayingSongs[station.stationuuid]);
     },
-    [initWebAudio, loadRadioSource, nowPlayingSongs, resumeWebAudioIfNeeded, shouldUseEqProxy, showToast, stopWebAudioEqStream, updateMediaSession]
+    [
+      initWebAudio,
+      isIos,
+      loadRadioSource,
+      nowPlayingSongs,
+      resumeWebAudioIfNeeded,
+      shouldUseEqProxy,
+      showToast,
+      startIosStreamForStation,
+      startKeepaliveAudio,
+      stopWebAudioEqStream,
+      updateMediaSession,
+    ]
   );
 
   const openTvChannel = useCallback((channel: TvChannel) => {
@@ -1971,12 +2222,16 @@ export default function App() {
       window.clearTimeout(reconnectTimerRef.current);
       reconnectTimerRef.current = null;
     }
-    if (audio.paused) {
+    const isCurrentlyPlaying = iosStreamActiveRef.current ? wantPlayingRef.current : !audio.paused;
+    if (!isCurrentlyPlaying) {
       wantPlayingRef.current = true;
       if (bypassProxyStationRef.current !== st.stationuuid) {
         initWebAudio();
       }
       resumeWebAudioIfNeeded();
+      if (isIos) {
+        startKeepaliveAudio();
+      }
       const useEqProxy = shouldUseEqProxy(st.stationuuid);
       const desired = getPlayableUrl(st.url_resolved, useEqProxy);
       bufferingRef.current = true;
@@ -1988,7 +2243,11 @@ export default function App() {
       } catch {
         // ignore
       }
-      if (!audio.src || (useEqProxy && !isSameOriginUrl(audio.src) && isSameOriginUrl(desired))) {
+      if (isIos && useEqProxy) {
+        if (!startIosStreamForStation(audio, st, desired)) {
+          loadRadioSource(audio, st, desired, true);
+        }
+      } else if (!audio.src || (useEqProxy && !isSameOriginUrl(audio.src) && isSameOriginUrl(desired))) {
         loadRadioSource(audio, st, desired, true);
       } else {
         audio.play().catch(() => {
@@ -2008,7 +2267,17 @@ export default function App() {
       audio.pause();
       if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
     }
-  }, [initWebAudio, loadRadioSource, resumeWebAudioIfNeeded, shouldUseEqProxy, showToast, stopWebAudioEqStream]);
+  }, [
+    initWebAudio,
+    isIos,
+    loadRadioSource,
+    resumeWebAudioIfNeeded,
+    shouldUseEqProxy,
+    showToast,
+    startIosStreamForStation,
+    startKeepaliveAudio,
+    stopWebAudioEqStream,
+  ]);
 
   const stepStation = useCallback(
     (dir: -1 | 1) => {
@@ -2045,33 +2314,49 @@ export default function App() {
       }
     };
     set('play', () => {
-      if (audioRef.current?.paused) {
+      const st = currentStationRef.current;
+      const audio = audioRef.current;
+      if (isIos && st && shouldUseEqProxy(st.stationuuid)) {
+        if (!iosStreamActiveRef.current) {
+          togglePlay();
+        } else {
+          wantPlayingRef.current = true;
+          startKeepaliveAudio();
+          resumeWebAudioIfNeeded();
+        }
+        return;
+      }
+      if (audio?.paused) {
         togglePlay();
       } else {
         wantPlayingRef.current = true;
         if (audioCtxRef.current && audioCtxRef.current.state !== 'running') {
           audioCtxRef.current.resume().catch(() => {});
         }
-        audioRef.current?.play().catch(() => {});
+        audio?.play().catch(() => {});
       }
     });
     set('pause', () => {
       wantPlayingRef.current = false;
       stopWebAudioEqStream();
       setIsPlaying(false);
+      setIsBuffering(false);
       audioRef.current?.pause();
+      if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
     });
     set('stop', () => {
       wantPlayingRef.current = false;
       stopWebAudioEqStream();
       setIsPlaying(false);
+      setIsBuffering(false);
       audioRef.current?.pause();
+      if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
     });
     set('previoustrack', () => stepStation(-1));
     set('nexttrack', () => stepStation(1));
     set('seekbackward', () => stepStation(-1));
     set('seekforward', () => stepStation(1));
-  }, [stepStation, stopWebAudioEqStream, togglePlay]);
+  }, [isIos, resumeWebAudioIfNeeded, shouldUseEqProxy, startKeepaliveAudio, stepStation, stopWebAudioEqStream, togglePlay]);
 
   // Audio event listeners & fast auto-reconnect
   useEffect(() => {
@@ -2167,7 +2452,7 @@ export default function App() {
       }
       activeUrlRef.current = playable;
 
-      const delayMs = retriesRef.current === 1 ? 250 : Math.min(2500, retriesRef.current * 550);
+      const delayMs = retriesRef.current === 1 ? 150 : Math.min(2000, retriesRef.current * 450);
       if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
       reconnectTimerRef.current = window.setTimeout(() => {
         reconnectTimerRef.current = null;
@@ -2259,7 +2544,7 @@ export default function App() {
     audio.addEventListener('ended', onEnded);
 
     const stallInterval = window.setInterval(() => {
-      if (!currentStationRef.current || audio.paused || reconnectingRef.current) {
+      if (iosStreamActiveRef.current || !currentStationRef.current || audio.paused || reconnectingRef.current) {
         stillSeconds = 0;
         lastTime = -1;
         return;
@@ -2272,7 +2557,7 @@ export default function App() {
           setIsBuffering(true);
           setPlayerStatusLabel('Tamponlanıyor…');
         }
-        if (stillSeconds >= 12) {
+        if (stillSeconds >= 6) {
           reconnect();
         }
       } else {
@@ -2287,14 +2572,31 @@ export default function App() {
     }, 1000);
 
     const onVisibility = () => {
-      if (document.visibilityState === 'visible' && currentStationRef.current && !audio.paused) {
-        const t = audio.currentTime;
-        window.setTimeout(() => {
-          if (!audio.paused && audio.currentTime === t) reconnect();
-        }, 1800);
+      if (document.visibilityState === 'visible') {
+        if (iosStreamActiveRef.current && wantPlayingRef.current) {
+          resumeWebAudioIfNeeded();
+          if (iosKeepaliveAudioRef.current?.paused) {
+            iosKeepaliveAudioRef.current.play().catch(() => {});
+          }
+          return;
+        }
+        if (currentStationRef.current && !audio.paused) {
+          const t = audio.currentTime;
+          window.setTimeout(() => {
+            if (!iosStreamActiveRef.current && !audio.paused && audio.currentTime === t) reconnect();
+          }, 1800);
+        }
       }
     };
     const onOnline = () => {
+      if (iosStreamActiveRef.current && wantPlayingRef.current && currentStationRef.current) {
+        startIosStreamForStation(
+          audio,
+          currentStationRef.current,
+          getPlayableUrl(currentStationRef.current.url_resolved, shouldUseEqProxy(currentStationRef.current.stationuuid))
+        );
+        return;
+      }
       if (currentStationRef.current && !audio.paused) reconnect();
     };
 
@@ -2303,6 +2605,7 @@ export default function App() {
 
     return () => {
       stopWebAudioEqStream();
+      iosPlayerRef.current?.detachOutput();
       destroyRadioHls();
       if (reconnectTimerRef.current) {
         window.clearTimeout(reconnectTimerRef.current);
@@ -2320,7 +2623,7 @@ export default function App() {
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('online', onOnline);
     };
-  }, [showToast, shouldUseEqProxy, destroyRadioHls, loadRadioSource, resumeWebAudioIfNeeded, audioElKey, stopWebAudioEqStream]);
+  }, [showToast, shouldUseEqProxy, destroyRadioHls, loadRadioSource, resumeWebAudioIfNeeded, audioElKey, stopWebAudioEqStream, startIosStreamForStation]);
 
   // Live ICY metadata polling via backend /api/icy & song history tracking
   useEffect(() => {
@@ -2490,7 +2793,11 @@ export default function App() {
           audioRef.current.volume = sleepOriginalVolRef.current;
         }
         if (masterGainRef.current && sleepOriginalVolRef.current !== null) {
-          masterGainRef.current.gain.value = 1;
+          masterGainRef.current.gain.value = isIos
+            ? isMutedRef.current
+              ? 0
+              : sleepOriginalVolRef.current
+            : 1;
         }
         sleepOriginalVolRef.current = null;
         setSleepEnd(0);
@@ -2498,15 +2805,21 @@ export default function App() {
         showToast('Uyku zamanlayıcısı yayını durdurdu');
         return;
       }
-      if (sleepFadeOut && remaining <= 15000 && audioRef.current && !audioRef.current.paused) {
+      const isActiveAudio = iosStreamActiveRef.current
+        ? wantPlayingRef.current
+        : Boolean(audioRef.current && !audioRef.current.paused);
+      if (sleepFadeOut && remaining <= 15000 && isActiveAudio) {
         if (sleepOriginalVolRef.current === null) {
           sleepOriginalVolRef.current = volume;
         }
         const ratio = Math.max(0.02, remaining / 15000);
         const faded = Math.max(0, Math.min(1, sleepOriginalVolRef.current * ratio));
-        audioRef.current.volume = faded;
-        if (masterGainRef.current) {
-          masterGainRef.current.gain.value = isMutedRef.current ? 0 : faded;
+        if (iosStreamActiveRef.current) {
+          if (masterGainRef.current) {
+            masterGainRef.current.gain.value = isMutedRef.current ? 0 : faded;
+          }
+        } else if (audioRef.current) {
+          audioRef.current.volume = faded;
         }
       }
       const mins = Math.floor(remaining / 60000);
@@ -2516,7 +2829,7 @@ export default function App() {
     tick();
     const id = window.setInterval(tick, 1000);
     return () => window.clearInterval(id);
-  }, [sleepEnd, sleepFadeOut, volume, showToast, stopWebAudioEqStream]);
+  }, [sleepEnd, sleepFadeOut, volume, showToast, stopWebAudioEqStream, isIos]);
 
   const handleSetSleep = useCallback(
     (minutes: number) => {
@@ -2525,7 +2838,11 @@ export default function App() {
           audioRef.current.volume = sleepOriginalVolRef.current;
         }
         if (masterGainRef.current && sleepOriginalVolRef.current !== null) {
-          masterGainRef.current.gain.value = isMutedRef.current ? 0 : sleepOriginalVolRef.current;
+          masterGainRef.current.gain.value = isIos
+            ? isMutedRef.current
+              ? 0
+              : sleepOriginalVolRef.current
+            : 1;
         }
         sleepOriginalVolRef.current = null;
         setSleepEnd(0);
@@ -2536,7 +2853,7 @@ export default function App() {
       setSleepEnd(Date.now() + minutes * 60000);
       showToast(`${minutes} dakika sonra duracak`);
     },
-    [showToast]
+    [showToast, isIos]
   );
 
   const handleToggleSleepFadeOut = useCallback((val: boolean) => {
@@ -2552,7 +2869,10 @@ export default function App() {
     const id = window.setInterval(() => {
       const audio = audioRef.current;
       const st = currentStationRef.current;
-      if (!st || !audio || audio.paused || audio.readyState < 3) return;
+      const playingNow = iosStreamActiveRef.current
+        ? Boolean(iosPlayerRef.current?.isPlaying)
+        : Boolean(audio && !audio.paused && audio.readyState >= 3);
+      if (!st || !playingNow) return;
       const day = getDayKey();
       setStats((prev) => {
         const next: ListeningStats = {
@@ -2629,7 +2949,16 @@ export default function App() {
             audioRef.current.volume = 0.04;
           }
           if (currentStationRef.current?.stationuuid === st.stationuuid) {
-            audioRef.current?.play().catch(() => showToast("Alarm! Oynat'a dokun"));
+            if (isIos && shouldUseEqProxy(st.stationuuid) && audioRef.current) {
+              wantPlayingRef.current = true;
+              startIosStreamForStation(
+                audioRef.current,
+                st,
+                getPlayableUrl(st.url_resolved, true)
+              );
+            } else {
+              audioRef.current?.play().catch(() => showToast("Alarm! Oynat'a dokun"));
+            }
           } else {
             playStation(st);
           }
@@ -2639,13 +2968,21 @@ export default function App() {
             const duration = 20000;
             alarmFadeTimerRef.current = window.setInterval(() => {
               const audio = audioRef.current;
-              if (!audio || audio.paused) {
+              const active = iosStreamActiveRef.current
+                ? wantPlayingRef.current
+                : Boolean(audio && !audio.paused);
+              if (!active) {
                 if (alarmFadeTimerRef.current) window.clearInterval(alarmFadeTimerRef.current);
                 alarmFadeTimerRef.current = null;
                 return;
               }
               const p = Math.min(1, (Date.now() - start) / duration);
-              audio.volume = 0.04 + (targetVol - 0.04) * p;
+              const nextV = 0.04 + (targetVol - 0.04) * p;
+              if (iosStreamActiveRef.current && masterGainRef.current) {
+                masterGainRef.current.gain.value = isMutedRef.current ? 0 : nextV;
+              } else if (audio) {
+                audio.volume = nextV;
+              }
               if (p >= 1 && alarmFadeTimerRef.current) {
                 window.clearInterval(alarmFadeTimerRef.current);
                 alarmFadeTimerRef.current = null;
@@ -2660,7 +2997,19 @@ export default function App() {
     return () => {
       window.clearInterval(id);
     };
-  }, [alarm, stations, tvChannels, volume, isMuted, playStation, openTvChannel, showToast]);
+  }, [
+    alarm,
+    stations,
+    tvChannels,
+    volume,
+    isMuted,
+    playStation,
+    openTvChannel,
+    showToast,
+    isIos,
+    shouldUseEqProxy,
+    startIosStreamForStation,
+  ]);
 
   const handleSaveAlarm = (config: {
     time: string;
@@ -5272,8 +5621,18 @@ export default function App() {
         </div>
       )}
 
-      {/* Hidden Audio Element */}
-      <audio key={audioElKey} ref={audioRef} crossOrigin="anonymous" preload="none" playsInline />
+      {/* Hidden Audio Elements */}
+      <audio key={audioElKey} ref={audioRef} crossOrigin="anonymous" preload="auto" playsInline />
+      {isIos && (
+        <audio
+          ref={iosKeepaliveAudioRef}
+          loop
+          playsInline
+          preload="auto"
+          aria-hidden="true"
+          className="hidden"
+        />
+      )}
     </div>
   );
 }
