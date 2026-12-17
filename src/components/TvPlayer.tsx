@@ -257,7 +257,8 @@ export const TvPlayer: React.FC<TvPlayerProps> = ({
         return;
       }
       const t = video.currentTime;
-      if (t === lastTime || video.readyState < 3) {
+      const isAdvancing = lastTime >= 0 ? t > lastTime + 0.05 : t > 0 && video.readyState >= 2;
+      if (!isAdvancing) {
         stillSeconds += 1;
         if (stillSeconds === 2) {
           setStatus('buffering');

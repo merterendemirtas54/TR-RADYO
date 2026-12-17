@@ -1599,6 +1599,31 @@ export default function App() {
   const reconnectTimerRef = useRef<number | null>(null);
   const activeUrlRef = useRef<string>('');
 
+  const syncLiveMediaSessionPosition = useCallback(() => {
+    if (!('mediaSession' in navigator) || typeof navigator.mediaSession.setPositionState !== 'function') {
+      return;
+    }
+    try {
+      navigator.mediaSession.setPositionState({
+        duration: Infinity,
+        playbackRate: 1,
+        position: 0,
+      });
+      return;
+    } catch {
+      // Chromium throws on Infinity; fallback to 0 live duration
+    }
+    try {
+      navigator.mediaSession.setPositionState({
+        duration: 0,
+        playbackRate: 1,
+        position: 0,
+      });
+    } catch {
+      // ignore
+    }
+  }, []);
+
   const updateMediaSession = useCallback(
     (station: RadioStation, song?: string) => {
       if (!('mediaSession' in navigator)) return;
@@ -1620,8 +1645,9 @@ export default function App() {
         album: station.state || 'Türkiye',
         artwork,
       });
+      syncLiveMediaSessionPosition();
     },
-    []
+    [syncLiveMediaSessionPosition]
   );
 
   const loadRadioSource = useCallback(
@@ -1722,7 +1748,7 @@ export default function App() {
   );
 
   const startIosStreamForStation = useCallback(
-    (audio: HTMLAudioElement, station: RadioStation, playableUrl: string) => {
+    (audio: HTMLAudioElement, station: RadioStation, playableUrl: string, altTriedCount = 0) => {
       destroyRadioHls();
       if (!audio.paused) {
         try {
@@ -1768,7 +1794,10 @@ export default function App() {
           setIsBuffering(false);
           setIsPlaying(true);
           setPlayerStatusLabel('Şimdi çalıyor');
-          if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
+          if ('mediaSession' in navigator) {
+            navigator.mediaSession.playbackState = 'playing';
+            syncLiveMediaSessionPosition();
+          }
         },
         onBuffering: () => {
           if (currentStationRef.current?.stationuuid !== station.stationuuid) return;
@@ -1797,6 +1826,23 @@ export default function App() {
         },
         onError: () => {
           if (currentStationRef.current?.stationuuid !== station.stationuuid) return;
+          if (station._alts && station._alts.length > 0 && altTriedCount < station._alts.length) {
+            const alt = station._alts.shift()!;
+            station._alts.push(station.url_resolved);
+            station.url_resolved = alt;
+            reconnectingRef.current = true;
+            bufferingRef.current = true;
+            setIsReconnecting(true);
+            setIsBuffering(true);
+            setPlayerStatusLabel('Yedek yayına geçiliyor…');
+            startIosStreamForStation(
+              audio,
+              station,
+              getPlayableUrl(alt, shouldUseEqProxy(station.stationuuid)),
+              altTriedCount + 1
+            );
+            return;
+          }
           if (
             /^https:\/\//i.test(station.url_resolved) &&
             bypassProxyStationRef.current !== station.stationuuid
@@ -1824,7 +1870,7 @@ export default function App() {
       });
       return true;
     },
-    [destroyRadioHls, initWebAudio, loadRadioSource, showToast, startKeepaliveAudio, stopKeepaliveAudio]
+    [destroyRadioHls, initWebAudio, loadRadioSource, shouldUseEqProxy, showToast, startKeepaliveAudio, stopKeepaliveAudio, syncLiveMediaSessionPosition]
   );
 
   const playStation = useCallback(
@@ -1961,8 +2007,10 @@ export default function App() {
       setIsReconnecting(false);
       setIsBuffering(false);
       setIsPlaying(false);
+      setPlayerStatusLabel('Duraklatıldı');
       audio.pause();
     }
+    if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
     setCurrentYtVideo(null);
     setFullPlayerOpen(false);
     setCarModeOpen(false);
@@ -2013,8 +2061,10 @@ export default function App() {
         setIsReconnecting(false);
         setIsBuffering(false);
         setIsPlaying(false);
+        setPlayerStatusLabel('Duraklatıldı');
         audio.pause();
       }
+      if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
       setCurrentTvChannel(null);
       setFullPlayerOpen(false);
       setCarModeOpen(false);
@@ -2037,7 +2087,7 @@ export default function App() {
         return next;
       });
     },
-    [saveYtVideoMeta]
+    [destroyRadioHls, isPlaying, saveYtVideoMeta, stopWebAudioEqStream]
   );
 
   const openYtChannel = useCallback(
@@ -2306,7 +2356,7 @@ export default function App() {
   // MediaSession action handlers
   useEffect(() => {
     if (!('mediaSession' in navigator)) return;
-    const set = (action: MediaSessionAction, handler: () => void) => {
+    const set = (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
       try {
         navigator.mediaSession.setActionHandler(action, handler);
       } catch {
@@ -2352,10 +2402,12 @@ export default function App() {
       audioRef.current?.pause();
       if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
     });
+    // Explicitly clear seek handlers so iOS lock screen shows Previous/Next station instead of 10s skip buttons
+    set('seekbackward', null);
+    set('seekforward', null);
+    set('seekto', null);
     set('previoustrack', () => stepStation(-1));
     set('nexttrack', () => stepStation(1));
-    set('seekbackward', () => stepStation(-1));
-    set('seekforward', () => stepStation(1));
   }, [isIos, resumeWebAudioIfNeeded, shouldUseEqProxy, startKeepaliveAudio, stepStation, stopWebAudioEqStream, togglePlay]);
 
   // Audio event listeners & fast auto-reconnect
@@ -2377,6 +2429,7 @@ export default function App() {
     }
 
     let lastTime = -1;
+    let lastTimeUpdateVal = -1;
     let stillSeconds = 0;
 
     const reconnect = () => {
@@ -2464,6 +2517,7 @@ export default function App() {
         reconnectingRef.current = false;
         stillSeconds = 0;
         lastTime = -1;
+        lastTimeUpdateVal = -1;
       }, delayMs);
     };
 
@@ -2486,6 +2540,7 @@ export default function App() {
     const onPlaying = () => {
       setIsPlaying(true);
       resumeWebAudioIfNeeded();
+      syncLiveMediaSessionPosition();
       proxyErrorCountRef.current = 0;
       markPlayingFlow();
       window.setTimeout(() => {
@@ -2494,7 +2549,8 @@ export default function App() {
 
     };
     const onTimeUpdate = () => {
-      if (!audio.paused && audio.readyState >= 3) {
+      if (!audio.paused && audio.currentTime > lastTimeUpdateVal + 0.01) {
+        lastTimeUpdateVal = audio.currentTime;
         stillSeconds = 0;
         if (bufferingRef.current || reconnectingRef.current) {
           markPlayingFlow();
@@ -2547,25 +2603,25 @@ export default function App() {
       if (iosStreamActiveRef.current || !currentStationRef.current || audio.paused || reconnectingRef.current) {
         stillSeconds = 0;
         lastTime = -1;
+        lastTimeUpdateVal = -1;
         return;
       }
       const t = audio.currentTime;
-      if (t === lastTime || audio.readyState < 3) {
+      const isAdvancing = lastTime >= 0 ? t > lastTime + 0.05 : t > 0 && audio.readyState >= 2;
+      if (!isAdvancing) {
         stillSeconds += 1;
         if (stillSeconds >= 2 && !bufferingRef.current) {
           bufferingRef.current = true;
           setIsBuffering(true);
           setPlayerStatusLabel('Tamponlanıyor…');
         }
-        if (stillSeconds >= 6) {
+        if (stillSeconds >= 8) {
           reconnect();
         }
       } else {
         stillSeconds = 0;
         if (bufferingRef.current) {
-          bufferingRef.current = false;
-          setIsBuffering(false);
-          setPlayerStatusLabel('Şimdi çalıyor');
+          markPlayingFlow();
         }
       }
       lastTime = t;
@@ -2623,7 +2679,7 @@ export default function App() {
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('online', onOnline);
     };
-  }, [showToast, shouldUseEqProxy, destroyRadioHls, loadRadioSource, resumeWebAudioIfNeeded, audioElKey, stopWebAudioEqStream, startIosStreamForStation]);
+  }, [showToast, shouldUseEqProxy, destroyRadioHls, loadRadioSource, resumeWebAudioIfNeeded, audioElKey, stopWebAudioEqStream, startIosStreamForStation, syncLiveMediaSessionPosition]);
 
   // Live ICY metadata polling via backend /api/icy & song history tracking
   useEffect(() => {
@@ -2787,6 +2843,7 @@ export default function App() {
         stopWebAudioEqStream();
         setIsPlaying(false);
         audioRef.current?.pause();
+        if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
         setCurrentTvChannel(null);
         setCurrentYtVideo(null);
         if (audioRef.current && sleepOriginalVolRef.current !== null) {
@@ -2871,7 +2928,7 @@ export default function App() {
       const st = currentStationRef.current;
       const playingNow = iosStreamActiveRef.current
         ? Boolean(iosPlayerRef.current?.isPlaying)
-        : Boolean(audio && !audio.paused && audio.readyState >= 3);
+        : Boolean(audio && !audio.paused && audio.readyState >= 2);
       if (!st || !playingNow) return;
       const day = getDayKey();
       setStats((prev) => {
@@ -2945,9 +3002,6 @@ export default function App() {
         if (st) {
           const targetVol = volume;
           const useFade = alarm.fadeIn !== false && !isMuted && targetVol > 0.08;
-          if (useFade && audioRef.current) {
-            audioRef.current.volume = 0.04;
-          }
           if (currentStationRef.current?.stationuuid === st.stationuuid) {
             if (isIos && shouldUseEqProxy(st.stationuuid) && audioRef.current) {
               wantPlayingRef.current = true;
@@ -2963,6 +3017,16 @@ export default function App() {
             playStation(st);
           }
           if (useFade && audioRef.current) {
+            if (iosStreamActiveRef.current && masterGainRef.current && audioCtxRef.current) {
+              try {
+                masterGainRef.current.gain.cancelScheduledValues(audioCtxRef.current.currentTime);
+                masterGainRef.current.gain.value = 0.04;
+              } catch {
+                masterGainRef.current.gain.value = 0.04;
+              }
+            } else {
+              audioRef.current.volume = 0.04;
+            }
             if (alarmFadeTimerRef.current) window.clearInterval(alarmFadeTimerRef.current);
             const start = Date.now();
             const duration = 20000;
@@ -2972,6 +3036,10 @@ export default function App() {
                 ? wantPlayingRef.current
                 : Boolean(audio && !audio.paused);
               if (!active) {
+                if (audio) audio.volume = isMutedRef.current ? 0 : targetVol;
+                if (masterGainRef.current && isIos) {
+                  masterGainRef.current.gain.value = isMutedRef.current ? 0 : targetVol;
+                }
                 if (alarmFadeTimerRef.current) window.clearInterval(alarmFadeTimerRef.current);
                 alarmFadeTimerRef.current = null;
                 return;
@@ -2996,6 +3064,10 @@ export default function App() {
     const id = window.setInterval(check, 15000);
     return () => {
       window.clearInterval(id);
+      if (alarmFadeTimerRef.current) {
+        window.clearInterval(alarmFadeTimerRef.current);
+        alarmFadeTimerRef.current = null;
+      }
     };
   }, [
     alarm,
@@ -5629,6 +5701,9 @@ export default function App() {
           loop
           playsInline
           preload="auto"
+          onLoadedMetadata={() => queueMicrotask(syncLiveMediaSessionPosition)}
+          onPlay={() => queueMicrotask(syncLiveMediaSessionPosition)}
+          onSeeked={() => queueMicrotask(syncLiveMediaSessionPosition)}
           aria-hidden="true"
           className="hidden"
         />

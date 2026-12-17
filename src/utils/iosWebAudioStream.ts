@@ -21,16 +21,16 @@ const WORKLET_CODE = `
 class IosPcmRingProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
-    this.cap = Math.max(8192, Math.floor(sampleRate * 10));
+    this.cap = Math.max(16384, Math.floor(sampleRate * 16));
     this.leftBuf = new Float32Array(this.cap);
     this.rightBuf = new Float32Array(this.cap);
     this.readIdx = 0;
     this.writeIdx = 0;
     this.available = 0;
     this.started = false;
-    this.startThreshold = Math.floor(sampleRate * 0.25);
-    this.rebufferThreshold = Math.floor(sampleRate * 0.65);
-    this.targetFillAfterOverflow = Math.floor(sampleRate * 3.2);
+    this.startThreshold = Math.floor(sampleRate * 0.45);
+    this.rebufferThreshold = Math.floor(sampleRate * 1.25);
+    this.targetFillAfterOverflow = Math.floor(sampleRate * 6.5);
     this.levelTick = 0;
 
     this.port.onmessage = (e) => {
@@ -108,7 +108,7 @@ class IosPcmRingProcessor extends AudioWorkletProcessor {
     }
 
     this.levelTick++;
-    if (this.levelTick >= 80) {
+    if (this.levelTick >= 40) {
       this.levelTick = 0;
       this.port.postMessage({ type: 'level', bufferedSeconds: this.available / sampleRate });
     }
@@ -156,7 +156,7 @@ let cachedSilentWavUrl: string | null = null;
 export function getSilentKeepaliveWavUrl(): string {
   if (cachedSilentWavUrl) return cachedSilentWavUrl;
   const sampleRate = 8000;
-  const numSamples = 4000; // 0.5 seconds of literal zero-amplitude 8-bit PCM
+  const numSamples = 40000; // 5.0 seconds of literal zero-amplitude 8-bit PCM (reduces loop seeks 10x)
   const dataSize = numSamples;
   const buffer = new ArrayBuffer(44 + dataSize);
   const view = new DataView(buffer);
@@ -326,12 +326,12 @@ class FallbackRingBuffer {
 
   constructor(sampleRate: number, onStatus?: (playing: boolean, buffering: boolean) => void) {
     this.sampleRate = Math.max(8000, sampleRate || 48000);
-    this.cap = Math.max(8192, Math.floor(this.sampleRate * 10));
+    this.cap = Math.max(16384, Math.floor(this.sampleRate * 16));
     this.leftBuf = new Float32Array(this.cap);
     this.rightBuf = new Float32Array(this.cap);
-    this.startThreshold = Math.floor(this.sampleRate * 0.25);
-    this.rebufferThreshold = Math.floor(this.sampleRate * 0.65);
-    this.targetFillAfterOverflow = Math.floor(this.sampleRate * 3.2);
+    this.startThreshold = Math.floor(this.sampleRate * 0.45);
+    this.rebufferThreshold = Math.floor(this.sampleRate * 1.25);
+    this.targetFillAfterOverflow = Math.floor(this.sampleRate * 6.5);
     this.onStatus = onStatus;
   }
 
@@ -461,7 +461,7 @@ export class IosWebAudioStreamPlayer {
     const ring = new FallbackRingBuffer(ctx.sampleRate, (playing, buffering) => {
       this.handleRingStatus(playing, buffering);
     });
-    const sp = ctx.createScriptProcessor(2048, 0, 2);
+    const sp = ctx.createScriptProcessor(4096, 0, 2);
     sp.onaudioprocess = (ev) => {
       const outL = ev.outputBuffer.getChannelData(0);
       const outR =
@@ -710,7 +710,7 @@ export class IosWebAudioStreamPlayer {
     }
   }
 
-  private async waitBackpressure(seq: number, signal: AbortSignal, maxBuffered = 3.5) {
+  private async waitBackpressure(seq: number, signal: AbortSignal, maxBuffered = 5.0) {
     while (this.sessionSeq === seq && !signal.aborted && this.bufferedSeconds > maxBuffered) {
       await new Promise((r) => setTimeout(r, 80));
     }
@@ -723,7 +723,7 @@ export class IosWebAudioStreamPlayer {
     callbacks: IosStreamCallbacks
   ): Promise<void> {
     let retries = 0;
-    const maxRetries = 4;
+    const maxRetries = 5;
 
     while (this.sessionSeq === seq && !controller.signal.aborted) {
       const attemptUrl =
@@ -731,14 +731,15 @@ export class IosWebAudioStreamPlayer {
           ? `${baseUrl}&_r=${Date.now()}`
           : baseUrl;
 
+      let playedSamples = 0;
       try {
-        await this.pumpProgressiveOnce(seq, controller.signal, attemptUrl);
+        playedSamples = await this.pumpProgressiveOnce(seq, controller.signal, attemptUrl);
         if (this.sessionSeq !== seq || controller.signal.aborted) return;
-        retries++;
+        retries = playedSamples > 220500 ? 1 : retries + 1;
       } catch (err) {
         if (this.sessionSeq !== seq || controller.signal.aborted) return;
         if (err instanceof UnsupportedStreamError) throw err;
-        retries++;
+        retries += 1;
       }
 
       if (retries > maxRetries) {
@@ -746,7 +747,7 @@ export class IosWebAudioStreamPlayer {
       }
 
       callbacks.onReconnecting?.();
-      const delayMs = retries === 1 ? 200 : Math.min(2000, retries * 500);
+      const delayMs = retries === 1 ? 200 : Math.min(2000, retries * 450);
       await new Promise((r) => setTimeout(r, delayMs));
     }
   }
@@ -755,7 +756,7 @@ export class IosWebAudioStreamPlayer {
     seq: number,
     signal: AbortSignal,
     url: string
-  ): Promise<void> {
+  ): Promise<number> {
     const res = await this.fetchWithTimeout(url, signal, 6500);
     if (!res.ok || !res.body) {
       if (res.status >= 400 && res.status < 600) {
@@ -778,7 +779,7 @@ export class IosWebAudioStreamPlayer {
 
     try {
       while (this.sessionSeq === seq && !signal.aborted) {
-        const { value, done } = await this.readWithStallTimeout(reader, 7500);
+        const { value, done } = await this.readWithStallTimeout(reader, 11000);
         if (done) break;
         if (!value || value.length === 0) continue;
 
@@ -826,6 +827,7 @@ export class IosWebAudioStreamPlayer {
           throw new UnsupportedStreamError('No decodable frames found');
         }
       }
+      return totalSamples;
     } finally {
       try {
         reader.cancel().catch(() => {});
@@ -843,17 +845,17 @@ export class IosWebAudioStreamPlayer {
     callbacks: IosStreamCallbacks
   ): Promise<void> {
     let retries = 0;
-    const maxRetries = 4;
+    const maxRetries = 5;
 
     while (this.sessionSeq === seq && !controller.signal.aborted) {
       try {
-        await this.pumpHlsOnce(seq, controller.signal, playlistUrl);
+        const playedSamples = await this.pumpHlsOnce(seq, controller.signal, playlistUrl);
         if (this.sessionSeq !== seq || controller.signal.aborted) return;
-        retries++;
+        retries = playedSamples > 220500 ? 1 : retries + 1;
       } catch (err) {
         if (this.sessionSeq !== seq || controller.signal.aborted) return;
         if (err instanceof UnsupportedStreamError) throw err;
-        retries++;
+        retries += 1;
       }
 
       if (retries > maxRetries) {
@@ -861,7 +863,7 @@ export class IosWebAudioStreamPlayer {
       }
 
       callbacks.onReconnecting?.();
-      await new Promise((r) => setTimeout(r, Math.min(2500, retries * 600)));
+      await new Promise((r) => setTimeout(r, Math.min(2000, retries * 450)));
     }
   }
 
@@ -881,7 +883,7 @@ export class IosWebAudioStreamPlayer {
     seq: number,
     signal: AbortSignal,
     initialUrl: string
-  ): Promise<void> {
+  ): Promise<number> {
     let mediaPlaylistUrl = initialUrl;
 
     // Resolve master playlist if needed
@@ -915,6 +917,7 @@ export class IosWebAudioStreamPlayer {
     const seenSegments = new Set<string>();
     const seenOrder: string[] = [];
     let firstPoll = true;
+    let totalSamples = 0;
 
     try {
       while (this.sessionSeq === seq && !signal.aborted) {
@@ -941,11 +944,31 @@ export class IosWebAudioStreamPlayer {
           segments.push(this.resolvePlaylistUri(line, mediaPlaylistUrl));
         }
 
-        const toFetch = firstPoll ? segments.slice(-2) : segments.filter((u) => !seenSegments.has(u));
+        const toFetch = firstPoll ? segments.slice(-3) : segments.filter((u) => !seenSegments.has(u));
         firstPoll = false;
 
         for (const segUrl of toFetch) {
           if (this.sessionSeq !== seq || signal.aborted) break;
+
+          await this.waitBackpressure(seq, signal, 8.5);
+          if (this.sessionSeq !== seq || signal.aborted) break;
+
+          let segRes: Response | null = null;
+          for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+              const r = await this.fetchWithTimeout(segUrl, signal, 7500);
+              if (r.ok) {
+                segRes = r;
+                break;
+              }
+              if (r.status === 404 || r.status === 410) {
+                break;
+              }
+            } catch {
+              if (signal.aborted || this.sessionSeq !== seq) break;
+            }
+          }
+
           seenSegments.add(segUrl);
           seenOrder.push(segUrl);
           if (seenOrder.length > 80) {
@@ -953,8 +976,7 @@ export class IosWebAudioStreamPlayer {
             if (oldest) seenSegments.delete(oldest);
           }
 
-          const segRes = await this.fetchWithTimeout(segUrl, signal, 7500);
-          if (!segRes.ok) continue;
+          if (!segRes) continue;
           const rawBytes = new Uint8Array(await segRes.arrayBuffer());
           if (rawBytes.length === 0) continue;
 
@@ -971,8 +993,8 @@ export class IosWebAudioStreamPlayer {
 
           const decoded = await decoder.decode(audioBytes);
           if (decoded.samplesDecoded > 0) {
+            totalSamples += decoded.samplesDecoded;
             this.pushPcm(decoded.channelData, decoded.sampleRate);
-            await this.waitBackpressure(seq, signal, 4.5);
           }
         }
 
@@ -980,10 +1002,11 @@ export class IosWebAudioStreamPlayer {
 
         const waitMs =
           toFetch.length === 0
-            ? 850
-            : Math.max(800, Math.min(2500, targetDurSec * 400));
+            ? 700
+            : Math.max(700, Math.min(2200, targetDurSec * 380));
         await new Promise((r) => setTimeout(r, waitMs));
       }
+      return totalSamples;
     } finally {
       decoder?.free();
     }

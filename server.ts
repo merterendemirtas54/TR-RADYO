@@ -20,10 +20,11 @@ function isSafePublicUrl(rawUrl: string): URL | null {
       return null;
     }
     const host = parsed.hostname.toLowerCase();
+    const unbracketed = host.replace(/^\[|\]$/g, '');
     if (
       host === 'localhost' ||
-      host === '::1' ||
-      host === '[::1]' ||
+      unbracketed === '::1' ||
+      unbracketed === '::' ||
       host.endsWith('.local') ||
       host.endsWith('.internal') ||
       /^127\./.test(host) ||
@@ -31,7 +32,8 @@ function isSafePublicUrl(rawUrl: string): URL | null {
       /^192\.168\./.test(host) ||
       /^169\.254\./.test(host) ||
       /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
-      /^0\./.test(host)
+      /^0\./.test(host) ||
+      /^(fc|fd|fe80:|::ffff:)/i.test(unbracketed)
     ) {
       return null;
     }
@@ -1281,6 +1283,7 @@ async function fetchYouTubeWatchDetails(videoId: string) {
 async function readIcyTitle(streamUrl: URL): Promise<string | null> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 7000);
+  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
   try {
     const response = await fetch(streamUrl.toString(), {
       signal: controller.signal,
@@ -1295,7 +1298,7 @@ async function readIcyTitle(streamUrl: URL): Promise<string | null> {
       return null;
     }
 
-    const reader = response.body.getReader();
+    reader = response.body.getReader();
     let buffer = new Uint8Array(0);
     const appendChunk = (chunk: Uint8Array) => {
       const next = new Uint8Array(buffer.length + chunk.length);
@@ -1338,6 +1341,9 @@ async function readIcyTitle(streamUrl: URL): Promise<string | null> {
     return null;
   } finally {
     clearTimeout(timeout);
+    if (reader) {
+      reader.cancel().catch(() => {});
+    }
   }
 }
 
@@ -1906,7 +1912,7 @@ async function startServer() {
             let chunkTimer: ReturnType<typeof setTimeout> | undefined;
             const readPromise = reader.read();
             const timeoutPromise = new Promise<{ value?: Uint8Array; done: boolean }>((_, reject) => {
-              chunkTimer = setTimeout(() => reject(new Error('upstream-stall')), 7500);
+              chunkTimer = setTimeout(() => reject(new Error('upstream-stall')), 12000);
             });
 
             let result: { value?: Uint8Array; done: boolean };
