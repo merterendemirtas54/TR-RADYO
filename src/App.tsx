@@ -1595,6 +1595,7 @@ export default function App() {
   currentStationRef.current = currentStation;
   const retriesRef = useRef(0);
   const reconnectingRef = useRef(false);
+  const uiReconnectingRef = useRef(false);
   const bufferingRef = useRef(false);
   const reconnectTimerRef = useRef<number | null>(null);
   const activeUrlRef = useRef<string>('');
@@ -1667,22 +1668,21 @@ export default function App() {
           enableWorker: true,
           lowLatencyMode: false,
           startFragPrefetch: true,
-          maxBufferLength: 24,
+          maxBufferLength: 30,
           maxMaxBufferLength: 60,
           backBufferLength: 30,
           liveSyncDurationCount: 3,
-          liveMaxLatencyDurationCount: 8,
-          manifestLoadingTimeOut: 6500,
-          manifestLoadingMaxRetry: 3,
-          manifestLoadingRetryDelay: 250,
-          levelLoadingTimeOut: 6500,
-          levelLoadingMaxRetry: 3,
-          levelLoadingRetryDelay: 250,
-          fragLoadingTimeOut: 8000,
+          manifestLoadingTimeOut: 7000,
+          manifestLoadingMaxRetry: 4,
+          manifestLoadingRetryDelay: 300,
+          levelLoadingTimeOut: 7000,
+          levelLoadingMaxRetry: 4,
+          levelLoadingRetryDelay: 300,
+          fragLoadingTimeOut: 9000,
           fragLoadingMaxRetry: 4,
-          fragLoadingRetryDelay: 250,
+          fragLoadingRetryDelay: 300,
           nudgeOffset: 0.15,
-          nudgeMaxRetry: 6,
+          nudgeMaxRetry: 8,
         });
         radioHlsRef.current = hls;
         hls.attachMedia(audio);
@@ -1693,31 +1693,29 @@ export default function App() {
         });
         hls.on(Hls.Events.MANIFEST_PARSED, () => {
           if (autoPlay && wantPlayingRef.current && radioHlsRef.current === hls) {
-            audio.play().catch(() => {
+            audio.play().catch((err: unknown) => {
+              const errName =
+                err && typeof err === 'object' && 'name' in err
+                  ? String((err as { name?: unknown }).name)
+                  : '';
+              if (errName === 'AbortError') return;
               bufferingRef.current = false;
               setIsBuffering(false);
+              if (errName === 'NotAllowedError') {
+                wantPlayingRef.current = false;
+                reconnectingRef.current = false;
+                uiReconnectingRef.current = false;
+                setIsReconnecting(false);
+                setPlayerStatusLabel('Oynatmak için dokunun');
+              } else if (wantPlayingRef.current && radioHlsRef.current === hls) {
+                audio.dispatchEvent(new Event('error'));
+              }
             });
           }
         });
         hls.on(Hls.Events.ERROR, (_evt, data) => {
           if (radioHlsRef.current !== hls) return;
-          if (!data.fatal) {
-            if (data.details === Hls.ErrorDetails.BUFFER_STALLED_ERROR) {
-              try {
-                for (let i = 0; i < audio.buffered.length; i++) {
-                  const start = audio.buffered.start(i);
-                  if (start > audio.currentTime + 0.05 && audio.buffered.end(i) > start + 0.2) {
-                    audio.currentTime = start + 0.05;
-                    break;
-                  }
-                }
-                hls.startLoad();
-              } catch {
-                // ignore
-              }
-            }
-            return;
-          }
+          if (!data.fatal) return;
           if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
             try {
               hls.recoverMediaError();
@@ -1737,10 +1735,29 @@ export default function App() {
       destroyRadioHls();
       audio.src = playableUrl;
       if (autoPlay) {
-        audio.play().catch(() => {
+        audio.play().catch((err: unknown) => {
+          const errName =
+            err && typeof err === 'object' && 'name' in err
+              ? String((err as { name?: unknown }).name)
+              : '';
+          if (errName === 'AbortError') return;
           bufferingRef.current = false;
           setIsBuffering(false);
-          showToast('Bu yayın açılamadı, başka istasyon dene');
+          if (errName === 'NotAllowedError') {
+            wantPlayingRef.current = false;
+            reconnectingRef.current = false;
+            uiReconnectingRef.current = false;
+            setIsReconnecting(false);
+            setPlayerStatusLabel('Oynatmak için dokunun');
+            showToast('Bu yayın açılamadı, başka istasyon dene');
+          } else if (
+            wantPlayingRef.current &&
+            currentStationRef.current?.stationuuid === station.stationuuid
+          ) {
+            audio.dispatchEvent(new Event('error'));
+          } else {
+            showToast('Bu yayın açılamadı, başka istasyon dene');
+          }
         });
       }
     },
@@ -1929,8 +1946,13 @@ export default function App() {
         } else {
           wantPlayingRef.current = false;
           stopWebAudioEqStream();
+          reconnectingRef.current = false;
+          uiReconnectingRef.current = false;
+          bufferingRef.current = false;
+          setIsReconnecting(false);
           setIsPlaying(false);
           setIsBuffering(false);
+          setPlayerStatusLabel('Duraklatıldı');
           audio.pause();
           if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
         }
@@ -1945,6 +1967,7 @@ export default function App() {
       wantPlayingRef.current = true;
       retriesRef.current = 0;
       reconnectingRef.current = false;
+      uiReconnectingRef.current = false;
       bufferingRef.current = true;
       setIsReconnecting(false);
       setIsBuffering(true);
@@ -2003,6 +2026,7 @@ export default function App() {
     }
     if (audio && (!audio.paused || isPlaying)) {
       reconnectingRef.current = false;
+      uiReconnectingRef.current = false;
       bufferingRef.current = false;
       setIsReconnecting(false);
       setIsBuffering(false);
@@ -2057,6 +2081,7 @@ export default function App() {
       }
       if (audio && (!audio.paused || isPlaying)) {
         reconnectingRef.current = false;
+        uiReconnectingRef.current = false;
         bufferingRef.current = false;
         setIsReconnecting(false);
         setIsBuffering(false);
@@ -2310,10 +2335,12 @@ export default function App() {
       wantPlayingRef.current = false;
       stopWebAudioEqStream();
       reconnectingRef.current = false;
+      uiReconnectingRef.current = false;
       bufferingRef.current = false;
       setIsReconnecting(false);
       setIsBuffering(false);
       setIsPlaying(false);
+      setPlayerStatusLabel('Duraklatıldı');
       audio.pause();
       if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
     }
@@ -2389,16 +2416,26 @@ export default function App() {
     set('pause', () => {
       wantPlayingRef.current = false;
       stopWebAudioEqStream();
+      reconnectingRef.current = false;
+      uiReconnectingRef.current = false;
+      bufferingRef.current = false;
+      setIsReconnecting(false);
       setIsPlaying(false);
       setIsBuffering(false);
+      setPlayerStatusLabel('Duraklatıldı');
       audioRef.current?.pause();
       if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
     });
     set('stop', () => {
       wantPlayingRef.current = false;
       stopWebAudioEqStream();
+      reconnectingRef.current = false;
+      uiReconnectingRef.current = false;
+      bufferingRef.current = false;
+      setIsReconnecting(false);
       setIsPlaying(false);
       setIsBuffering(false);
+      setPlayerStatusLabel('Duraklatıldı');
       audioRef.current?.pause();
       if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
     });
@@ -2431,6 +2468,7 @@ export default function App() {
     let lastTime = -1;
     let lastTimeUpdateVal = -1;
     let stillSeconds = 0;
+    let pausedStuckSeconds = 0;
 
     const reconnect = () => {
       const st = currentStationRef.current;
@@ -2448,7 +2486,9 @@ export default function App() {
         retriesRef.current = 0;
         proxyErrorCountRef.current = 0;
         stillSeconds = 0;
+        pausedStuckSeconds = 0;
         reconnectingRef.current = false;
+        uiReconnectingRef.current = false;
         bypassProxyStationRef.current = st.stationuuid;
         destroyRadioHls();
         stopWebAudioEqStream();
@@ -2471,8 +2511,10 @@ export default function App() {
       if (retriesRef.current >= 6) {
         retriesRef.current = 0;
         stillSeconds = 0;
+        pausedStuckSeconds = 0;
         wantPlayingRef.current = false;
         reconnectingRef.current = false;
+        uiReconnectingRef.current = false;
         bufferingRef.current = false;
         destroyRadioHls();
         audio.pause();
@@ -2484,6 +2526,7 @@ export default function App() {
       }
 
       reconnectingRef.current = true;
+      uiReconnectingRef.current = true;
       bufferingRef.current = true;
       retriesRef.current += 1;
       setIsReconnecting(true);
@@ -2511,11 +2554,13 @@ export default function App() {
         reconnectTimerRef.current = null;
         if (currentStationRef.current?.stationuuid !== st.stationuuid || (!wantPlayingRef.current && audio.paused)) {
           reconnectingRef.current = false;
+          uiReconnectingRef.current = false;
           return;
         }
         loadRadioSource(audio, st, playable, true);
         reconnectingRef.current = false;
         stillSeconds = 0;
+        pausedStuckSeconds = 0;
         lastTime = -1;
         lastTimeUpdateVal = -1;
       }, delayMs);
@@ -2523,7 +2568,9 @@ export default function App() {
 
     const markPlayingFlow = () => {
       reconnectingRef.current = false;
+      uiReconnectingRef.current = false;
       stillSeconds = 0;
+      pausedStuckSeconds = 0;
       if (bufferingRef.current) {
         bufferingRef.current = false;
         setIsBuffering(false);
@@ -2546,13 +2593,18 @@ export default function App() {
       window.setTimeout(() => {
         if (!audio.paused && audio.currentTime > 0) retriesRef.current = 0;
       }, 15000);
-
+    };
+    const onCanPlay = () => {
+      if (!audio.paused && audio.readyState >= 3 && (bufferingRef.current || reconnectingRef.current || uiReconnectingRef.current)) {
+        markPlayingFlow();
+      }
     };
     const onTimeUpdate = () => {
       if (!audio.paused && audio.currentTime > lastTimeUpdateVal + 0.01) {
         lastTimeUpdateVal = audio.currentTime;
         stillSeconds = 0;
-        if (bufferingRef.current || reconnectingRef.current) {
+        pausedStuckSeconds = 0;
+        if (bufferingRef.current || reconnectingRef.current || uiReconnectingRef.current) {
           markPlayingFlow();
         }
       }
@@ -2568,7 +2620,7 @@ export default function App() {
         bufferingRef.current = true;
         setIsBuffering(true);
       }
-      if (!reconnectingRef.current) {
+      if (!reconnectingRef.current && !uiReconnectingRef.current) {
         setPlayerStatusLabel('Tamponlanıyor…');
       }
     };
@@ -2592,6 +2644,7 @@ export default function App() {
 
     audio.addEventListener('play', onPlay);
     audio.addEventListener('playing', onPlaying);
+    audio.addEventListener('canplay', onCanPlay);
     audio.addEventListener('timeupdate', onTimeUpdate);
     audio.addEventListener('pause', onPause);
     audio.addEventListener('waiting', onWaiting);
@@ -2600,12 +2653,29 @@ export default function App() {
     audio.addEventListener('ended', onEnded);
 
     const stallInterval = window.setInterval(() => {
-      if (iosStreamActiveRef.current || !currentStationRef.current || audio.paused || reconnectingRef.current) {
+      if (iosStreamActiveRef.current || !currentStationRef.current || reconnectingRef.current) {
         stillSeconds = 0;
+        pausedStuckSeconds = 0;
         lastTime = -1;
         lastTimeUpdateVal = -1;
         return;
       }
+      if (audio.paused) {
+        stillSeconds = 0;
+        lastTime = -1;
+        lastTimeUpdateVal = -1;
+        if (wantPlayingRef.current && !reconnectTimerRef.current) {
+          pausedStuckSeconds += 1;
+          if (pausedStuckSeconds >= 6) {
+            pausedStuckSeconds = 0;
+            reconnect();
+          }
+        } else {
+          pausedStuckSeconds = 0;
+        }
+        return;
+      }
+      pausedStuckSeconds = 0;
       const t = audio.currentTime;
       const isAdvancing = lastTime >= 0 ? t > lastTime + 0.05 : t > 0 && audio.readyState >= 2;
       if (!isAdvancing) {
@@ -2613,14 +2683,16 @@ export default function App() {
         if (stillSeconds >= 2 && !bufferingRef.current) {
           bufferingRef.current = true;
           setIsBuffering(true);
-          setPlayerStatusLabel('Tamponlanıyor…');
+          if (!uiReconnectingRef.current) {
+            setPlayerStatusLabel('Tamponlanıyor…');
+          }
         }
         if (stillSeconds >= 8) {
           reconnect();
         }
       } else {
         stillSeconds = 0;
-        if (bufferingRef.current) {
+        if (bufferingRef.current || reconnectingRef.current || uiReconnectingRef.current) {
           markPlayingFlow();
         }
       }
@@ -2669,6 +2741,7 @@ export default function App() {
       }
       audio.removeEventListener('play', onPlay);
       audio.removeEventListener('playing', onPlaying);
+      audio.removeEventListener('canplay', onCanPlay);
       audio.removeEventListener('timeupdate', onTimeUpdate);
       audio.removeEventListener('pause', onPause);
       audio.removeEventListener('waiting', onWaiting);
