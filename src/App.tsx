@@ -175,24 +175,37 @@ function normalizeTvEpgLookup(name: string): string {
   return key;
 }
 
+let initialRadioCacheRead = false;
+let initialRadioCacheValue: Partial<RadioStation>[] = [];
+function getInitialRadioCache(): Partial<RadioStation>[] {
+  if (!initialRadioCacheRead) {
+    initialRadioCacheRead = true;
+    const cached = readJsonStorage<{ t: number; d: Partial<RadioStation>[] } | null>('radyo_cache', null);
+    initialRadioCacheValue = cached && Array.isArray(cached.d) && cached.d.length > 0 ? cached.d : [];
+  }
+  return initialRadioCacheValue;
+}
+
+let initialTvCacheRead = false;
+let initialTvCacheValue: Partial<RawTvChannel>[] = [];
+function getInitialTvCache(): Partial<RawTvChannel>[] {
+  if (!initialTvCacheRead) {
+    initialTvCacheRead = true;
+    const cached = readJsonStorage<{ t: number; d: Partial<RawTvChannel>[] } | null>('radyo_tv_cache', null);
+    initialTvCacheValue = cached && Array.isArray(cached.d) && cached.d.length > 0 ? cached.d : [];
+  }
+  return initialTvCacheValue;
+}
+
 export default function App() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [audioElKey, setAudioElKey] = useState(0);
 
-  // Station data & loading state (instantly load from cache for blazing fast cold start)
-  const [rawStations, setRawStations] = useState<Partial<RadioStation>[]>(() => {
-    const cached = readJsonStorage<{ t: number; d: Partial<RadioStation>[] } | null>('radyo_cache', null);
-    return cached && Array.isArray(cached.d) && cached.d.length > 0 ? cached.d : [];
-  });
-  const [loading, setLoading] = useState<boolean>(() => {
-    const cached = readJsonStorage<{ t: number; d: Partial<RadioStation>[] } | null>('radyo_cache', null);
-    return !cached || !Array.isArray(cached.d) || cached.d.length === 0;
-  });
+  // Station data & loading state (single JSON parse from cache for instant cold start)
+  const [rawStations, setRawStations] = useState<Partial<RadioStation>[]>(() => getInitialRadioCache());
+  const [loading, setLoading] = useState<boolean>(() => getInitialRadioCache().length === 0);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [fromCache, setFromCache] = useState<boolean>(() => {
-    const cached = readJsonStorage<{ t: number; d: Partial<RadioStation>[] } | null>('radyo_cache', null);
-    return Boolean(cached && Array.isArray(cached.d) && cached.d.length > 0);
-  });
+  const [fromCache, setFromCache] = useState<boolean>(() => getInitialRadioCache().length > 0);
 
   // User persisted state
   const [favorites, setFavorites] = useState<string[]>(() =>
@@ -261,21 +274,9 @@ export default function App() {
     readJsonStorage<SongHistoryEntry[]>('radyo_song_history', [])
   );
 
-  // TV channels state (hydrated from cache if available)
-  const [rawTvChannels, setRawTvChannels] = useState<Partial<RawTvChannel>[]>(() => {
-    const cached = readJsonStorage<{ t: number; d: Partial<RawTvChannel>[] } | null>(
-      'radyo_tv_cache',
-      null
-    );
-    return cached && Array.isArray(cached.d) && cached.d.length > 0 ? cached.d : [];
-  });
-  const [tvLoading, setTvLoading] = useState<boolean>(() => {
-    const cached = readJsonStorage<{ t: number; d: Partial<RawTvChannel>[] } | null>(
-      'radyo_tv_cache',
-      null
-    );
-    return !cached || !Array.isArray(cached.d) || cached.d.length === 0;
-  });
+  // TV channels state (single JSON parse from cache if available)
+  const [rawTvChannels, setRawTvChannels] = useState<Partial<RawTvChannel>[]>(() => getInitialTvCache());
+  const [tvLoading, setTvLoading] = useState<boolean>(() => getInitialTvCache().length === 0);
   const [tvLoadError, setTvLoadError] = useState<string | null>(null);
   const [activeTvCategory, setActiveTvCategory] = useState<string>('all');
   const [currentTvChannel, setCurrentTvChannel] = useState<TvChannel | null>(null);
@@ -845,17 +846,23 @@ export default function App() {
   const [infoSheetOpen, setInfoSheetOpen] = useState(false);
   const [songHistoryOpen, setSongHistoryOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [splashPhase, setSplashPhase] = useState<'visible' | 'fading' | 'gone'>('visible');
-  const [splashMinReady, setSplashMinReady] = useState(false);
+  const [splashPhase, setSplashPhase] = useState<'visible' | 'fading' | 'gone'>(() =>
+    getInitialRadioCache().length > 0 ? 'gone' : 'visible'
+  );
+  const [splashMinReady, setSplashMinReady] = useState<boolean>(() =>
+    getInitialRadioCache().length > 0
+  );
 
   useEffect(() => {
     const bootEl = document.getElementById('boot-splash');
     if (bootEl) bootEl.remove();
 
-    const minTimer = window.setTimeout(() => setSplashMinReady(true), 1100);
+    if (getInitialRadioCache().length > 0) return;
+
+    const minTimer = window.setTimeout(() => setSplashMinReady(true), 250);
     const maxTimer = window.setTimeout(() => {
       setSplashPhase((prev) => (prev === 'visible' ? 'fading' : prev));
-    }, 2600);
+    }, 1500);
     return () => {
       window.clearTimeout(minTimer);
       window.clearTimeout(maxTimer);
@@ -870,7 +877,7 @@ export default function App() {
 
   useEffect(() => {
     if (splashPhase !== 'fading') return;
-    const fadeTimer = window.setTimeout(() => setSplashPhase('gone'), 400);
+    const fadeTimer = window.setTimeout(() => setSplashPhase('gone'), 220);
     return () => window.clearTimeout(fadeTimer);
   }, [splashPhase]);
 
@@ -913,8 +920,23 @@ export default function App() {
       volume,
       muted: isMuted,
       alarm,
+      dataSaverMode,
+      tvReminders,
     }),
-    [favorites, favoriteFolders, recents, themeMode, themeSchedule, accentColor, eqPreset, volume, isMuted, alarm]
+    [
+      favorites,
+      favoriteFolders,
+      recents,
+      themeMode,
+      themeSchedule,
+      accentColor,
+      eqPreset,
+      volume,
+      isMuted,
+      alarm,
+      dataSaverMode,
+      tvReminders,
+    ]
   );
 
   const handleApplyRemotePrefs = useCallback((remote: SyncablePreferences) => {
@@ -945,11 +967,25 @@ export default function App() {
     setIsMuted(remote.muted);
     setAlarm(remote.alarm);
     writeJsonStorage('radyo_alarm', remote.alarm);
+    setDataSaverMode(remote.dataSaverMode);
+    writeJsonStorage('radyo_data_saver', remote.dataSaverMode);
+    setTvReminders(remote.tvReminders);
+    writeJsonStorage('radyo_tv_reminders', remote.tvReminders);
   }, []);
 
   const handleApplyRemoteCustomStations = useCallback((remoteStations: CustomStationRecord[]) => {
     setCustomStations(remoteStations);
     writeJsonStorage('radyo_custom', remoteStations);
+  }, []);
+
+  const handleApplyRemotePlaylists = useCallback((remotePlaylists: MusicPlaylist[]) => {
+    setMusicPlaylists(remotePlaylists);
+    writeJsonStorage('radyo_music_playlists', remotePlaylists);
+  }, []);
+
+  const handleApplyRemoteLikedSongs = useCallback((remoteSongs: LikedSong[]) => {
+    setLikedSongs(remoteSongs);
+    writeJsonStorage('radyo_liked_songs', remoteSongs);
   }, []);
 
   const {
@@ -960,13 +996,28 @@ export default function App() {
     handleSignOut,
     syncAddCustomStation,
     syncDeleteCustomStation,
+    syncUpsertPlaylist,
+    syncDeletePlaylist,
+    syncUpsertLikedSong,
+    syncDeleteLikedSong,
+    syncClearLikedSongs,
   } = useCloudSync({
     localPrefs: syncablePrefs,
     localCustomStations: customStations,
+    localPlaylists: musicPlaylists,
+    localLikedSongs: likedSongs,
     onApplyRemotePrefs: handleApplyRemotePrefs,
     onApplyRemoteCustomStations: handleApplyRemoteCustomStations,
+    onApplyRemotePlaylists: handleApplyRemotePlaylists,
+    onApplyRemoteLikedSongs: handleApplyRemoteLikedSongs,
     onToast: showToast,
   });
+
+  const musicPlaylistsRef = useRef(musicPlaylists);
+  musicPlaylistsRef.current = musicPlaylists;
+
+  const likedSongsRef = useRef(likedSongs);
+  likedSongsRef.current = likedSongs;
 
   // Theme application (instant switch + scheduled hours)
   useEffect(() => {
@@ -1058,7 +1109,7 @@ export default function App() {
     let cancelled = false;
 
     async function loadStations() {
-      setLoading(true);
+      if (getInitialRadioCache().length === 0) setLoading(true);
       setLoadError(null);
 
       // 1. Try server proxy first
@@ -1148,7 +1199,7 @@ export default function App() {
     let cancelled = false;
 
     async function loadTvChannels() {
-      setTvLoading(true);
+      if (getInitialTvCache().length === 0) setTvLoading(true);
       setTvLoadError(null);
 
       try {
@@ -1768,7 +1819,7 @@ export default function App() {
         : [];
       navigator.mediaSession.metadata = new MediaMetadata({
         title: station.name || 'Radyo',
-        artist: song || 'Canlı yayın · TV&RADYO TR',
+        artist: song || 'Canlı yayın · TR+',
         album: station.state || 'Türkiye',
         artwork,
       });
@@ -3355,15 +3406,17 @@ export default function App() {
     showToast('Alarm iptal edildi');
   };
 
-  // Load saved radio recordings from IndexedDB on mount
+  // Load saved radio recordings lazily when recordings sheet opens
   useEffect(() => {
+    if (!recordingsOpen) return;
     loadRecordingsFromDb().then((items) => {
       if (items.length > 0) setRecordings(items);
     });
-  }, []);
+  }, [recordingsOpen]);
 
-  // Load live TV EPG guide on TV tab / mount
+  // Load live TV EPG guide lazily only when TV tab is opened or a TV channel plays
   useEffect(() => {
+    if (activeTab !== 'tv' && !currentTvChannel) return;
     let cancelled = false;
     const fetchEpg = async () => {
       try {
@@ -3387,7 +3440,7 @@ export default function App() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, []);
+  }, [activeTab, currentTvChannel]);
 
   const findTvEpgForChannel = useCallback(
     (ch: TvChannel | null): TvEpgNow | null => {
@@ -3491,29 +3544,36 @@ export default function App() {
       const clean = song.trim();
       if (!clean) return;
       const lower = clean.toLocaleLowerCase('tr-TR');
-      setLikedSongs((prev) => {
-        const exists = prev.some((item) => item.song.toLocaleLowerCase('tr-TR') === lower);
-        const next = exists
-          ? prev.filter((item) => item.song.toLocaleLowerCase('tr-TR') !== lower)
-          : [
-              {
-                id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-                song: clean,
-                stationName,
-                stationUuid,
-                artwork,
-                ytId: extra?.ytId,
-                previewUrl: extra?.previewUrl,
-                timestamp: Date.now(),
-              },
-              ...prev,
-            ].slice(0, 150);
+      const existing = likedSongsRef.current.find(
+        (item) => item.song.toLocaleLowerCase('tr-TR') === lower
+      );
+      if (existing) {
+        const next = likedSongsRef.current.filter(
+          (item) => item.song.toLocaleLowerCase('tr-TR') !== lower
+        );
+        setLikedSongs(next);
         writeJsonStorage('radyo_liked_songs', next);
-        showToast(exists ? 'Beğenilen şarkılardan çıkarıldı' : 'Şarkı beğenilenlere eklendi');
-        return next;
-      });
+        showToast('Beğenilen şarkılardan çıkarıldı');
+        void syncDeleteLikedSong(existing.id);
+      } else {
+        const newItem: LikedSong = {
+          id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+          song: clean,
+          stationName,
+          stationUuid,
+          artwork,
+          ytId: extra?.ytId,
+          previewUrl: extra?.previewUrl,
+          timestamp: Date.now(),
+        };
+        const next = [newItem, ...likedSongsRef.current].slice(0, 150);
+        setLikedSongs(next);
+        writeJsonStorage('radyo_liked_songs', next);
+        showToast('Şarkı beğenilenlere eklendi');
+        void syncUpsertLikedSong(newItem);
+      }
     },
-    [showToast]
+    [showToast, syncDeleteLikedSong, syncUpsertLikedSong]
   );
 
   // Live Radio Recording helpers
@@ -3728,12 +3788,7 @@ export default function App() {
 
     for (const idx of indicesToUpgrade) {
       const candidate = musicQueue[idx];
-      if (
-        !candidate ||
-        candidate.source === 'youtube' ||
-        candidate.ytId ||
-        !candidate.id.startsWith('chart:')
-      ) {
+      if (!candidate || candidate.ytId || !candidate.id.startsWith('chart:')) {
         continue;
       }
       void resolveFullTrackByQuery(`${candidate.artist} ${candidate.title}`, {
@@ -3743,10 +3798,18 @@ export default function App() {
         artwork: candidate.artwork,
         previewUrl: candidate.previewUrl,
       }).then((resolved) => {
-        if (cancelled || !resolved || !resolved.ytId) return;
-        setMusicQueue((prev) =>
-          prev.map((item) => (item.id === candidate.id ? resolved : item))
-        );
+        if (cancelled) return;
+        if (resolved && resolved.ytId) {
+          setMusicQueue((prev) =>
+            prev.map((item) => (item.id === candidate.id ? resolved : item))
+          );
+        } else if (candidate.source === 'youtube') {
+          setMusicQueue((prev) =>
+            prev.map((item) =>
+              item.id === candidate.id ? { ...item, source: 'preview' } : item
+            )
+          );
+        }
       });
     }
     return () => {
@@ -3866,14 +3929,13 @@ export default function App() {
         tracks: [],
         createdAt: Date.now(),
       };
-      setMusicPlaylists((prev) => {
-        const updated = [next, ...prev];
-        writeJsonStorage('radyo_music_playlists', updated);
-        return updated;
-      });
+      const updated = [next, ...musicPlaylistsRef.current];
+      setMusicPlaylists(updated);
+      writeJsonStorage('radyo_music_playlists', updated);
       showToast(`"${clean}" listesi oluşturuldu`);
+      void syncUpsertPlaylist(next);
     },
-    [showToast]
+    [showToast, syncUpsertPlaylist]
   );
 
   const handleCreatePlaylistWithTrack = useCallback(
@@ -3886,70 +3948,71 @@ export default function App() {
         tracks: [track],
         createdAt: Date.now(),
       };
-      setMusicPlaylists((prev) => {
-        const updated = [next, ...prev];
-        writeJsonStorage('radyo_music_playlists', updated);
-        return updated;
-      });
+      const updated = [next, ...musicPlaylistsRef.current];
+      setMusicPlaylists(updated);
+      writeJsonStorage('radyo_music_playlists', updated);
       setPlaylistPickerTrack(null);
       showToast(`"${clean}" listesine eklendi`);
+      void syncUpsertPlaylist(next);
     },
-    [showToast]
+    [showToast, syncUpsertPlaylist]
   );
 
   const handleDeletePlaylist = useCallback(
     (playlistId: string) => {
-      setMusicPlaylists((prev) => {
-        const updated = prev.filter((p) => p.id !== playlistId);
-        writeJsonStorage('radyo_music_playlists', updated);
-        return updated;
-      });
+      const updated = musicPlaylistsRef.current.filter((p) => p.id !== playlistId);
+      setMusicPlaylists(updated);
+      writeJsonStorage('radyo_music_playlists', updated);
       showToast('Çalma listesi silindi');
+      void syncDeletePlaylist(playlistId);
     },
-    [showToast]
+    [showToast, syncDeletePlaylist]
   );
 
   const handleToggleTrackInPlaylist = useCallback(
     (playlistId: string, track: MusicTrack) => {
-      setMusicPlaylists((prev) => {
-        const updated = prev.map((pl) => {
-          if (pl.id !== playlistId) return pl;
-          const exists = pl.tracks.some(
-            (t) => t.id === track.id || (t.ytId && track.ytId && t.ytId === track.ytId)
-          );
-          showToast(
-            exists
-              ? `"${pl.name}" listesinden çıkarıldı`
-              : `"${pl.name}" listesine eklendi`
-          );
-          return {
-            ...pl,
-            tracks: exists
-              ? pl.tracks.filter(
-                  (t) => !(t.id === track.id || (t.ytId && track.ytId && t.ytId === track.ytId))
-                )
-              : [...pl.tracks, track],
-          };
-        });
-        writeJsonStorage('radyo_music_playlists', updated);
-        return updated;
+      let changedPlaylist: MusicPlaylist | null = null;
+      const updated = musicPlaylistsRef.current.map((pl) => {
+        if (pl.id !== playlistId) return pl;
+        const exists = pl.tracks.some(
+          (t) => t.id === track.id || (t.ytId && track.ytId && t.ytId === track.ytId)
+        );
+        showToast(
+          exists
+            ? `"${pl.name}" listesinden çıkarıldı`
+            : `"${pl.name}" listesine eklendi`
+        );
+        changedPlaylist = {
+          ...pl,
+          tracks: exists
+            ? pl.tracks.filter(
+                (t) => !(t.id === track.id || (t.ytId && track.ytId && t.ytId === track.ytId))
+              )
+            : [...pl.tracks, track].slice(0, 200),
+        };
+        return changedPlaylist;
       });
+      setMusicPlaylists(updated);
+      writeJsonStorage('radyo_music_playlists', updated);
+      if (changedPlaylist) void syncUpsertPlaylist(changedPlaylist);
     },
-    [showToast]
+    [showToast, syncUpsertPlaylist]
   );
 
   const handleRemoveTrackFromPlaylist = useCallback(
     (playlistId: string, trackId: string) => {
-      setMusicPlaylists((prev) => {
-        const updated = prev.map((pl) =>
-          pl.id === playlistId ? { ...pl, tracks: pl.tracks.filter((t) => t.id !== trackId) } : pl
-        );
-        writeJsonStorage('radyo_music_playlists', updated);
-        return updated;
+      let changedPlaylist: MusicPlaylist | null = null;
+      const updated = musicPlaylistsRef.current.map((pl) => {
+        if (pl.id !== playlistId) return pl;
+        changedPlaylist = { ...pl, tracks: pl.tracks.filter((t) => t.id !== trackId) };
+        return changedPlaylist;
       });
+      setMusicPlaylists(updated);
+      writeJsonStorage('radyo_music_playlists', updated);
       showToast('Şarkı listeden çıkarıldı');
+      if (changedPlaylist) void syncUpsertPlaylist(changedPlaylist);
     },
-    [showToast]
+    [showToast, syncUpsertPlaylist]
   );
 
   // Custom radio handlers
@@ -4216,7 +4279,7 @@ export default function App() {
                 </div>
                 <div className="min-w-0">
                   <h1 className="text-[17px] font-extrabold tracking-tight truncate">
-                    TV&RADYO TR
+                    TR+
                   </h1>
                   <p className="text-xs text-stone-500 dark:text-stone-400 font-mono-num">
                     {stations.length > 0
@@ -4364,7 +4427,7 @@ export default function App() {
               </div>
               <div className="min-w-0">
                 <h1 className="text-xl font-extrabold tracking-tight truncate">
-                  TV&RADYO TR
+                  TR+
                 </h1>
                 <p className="text-xs text-stone-500 dark:text-stone-400 font-mono-num">
                   {stations.length > 0
@@ -6660,14 +6723,14 @@ export default function App() {
           }
         }}
         onRemoveSong={(id) => {
-          setLikedSongs((prev) => {
-            const next = prev.filter((s) => s.id !== id);
-            writeJsonStorage('radyo_liked_songs', next);
-            return next;
-          });
+          const next = likedSongsRef.current.filter((s) => s.id !== id);
+          setLikedSongs(next);
+          writeJsonStorage('radyo_liked_songs', next);
           showToast('Şarkı kaldırıldı');
+          void syncDeleteLikedSong(id);
         }}
         onClearAll={() => {
+          const ids = likedSongsRef.current.map((s) => s.id);
           setLikedSongs([]);
           try {
             localStorage.removeItem('radyo_liked_songs');
@@ -6675,6 +6738,7 @@ export default function App() {
             // ignore
           }
           showToast('Beğenilen şarkılar temizlendi');
+          void syncClearLikedSongs(ids);
         }}
       />
 
@@ -6746,6 +6810,7 @@ export default function App() {
         shuffle={musicShuffle}
         repeat={musicRepeat}
         likedSongsSet={likedSongsSet}
+        preloadApi={activeTab === 'discover'}
         onTogglePlay={() => setMusicPlaying((p) => !p)}
         onSetPlaying={(p) => setMusicPlaying(p)}
         onNext={handleMusicNext}
@@ -6783,6 +6848,47 @@ export default function App() {
           setMusicQueue((prev) =>
             prev.map((item) => (item.id === trackId ? replacement : item))
           );
+          if (replacement.ytId) {
+            const changedPlaylists: MusicPlaylist[] = [];
+            const nextPlaylists = musicPlaylistsRef.current.map((pl) => {
+              let touched = false;
+              const nextTracks = pl.tracks.map((t) => {
+                if (t.id === trackId) {
+                  touched = true;
+                  return replacement;
+                }
+                return t;
+              });
+              if (!touched) return pl;
+              const updatedPl = { ...pl, tracks: nextTracks };
+              changedPlaylists.push(updatedPl);
+              return updatedPl;
+            });
+            if (changedPlaylists.length > 0) {
+              setMusicPlaylists(nextPlaylists);
+              writeJsonStorage('radyo_music_playlists', nextPlaylists);
+              for (const pl of changedPlaylists) void syncUpsertPlaylist(pl);
+            }
+
+            const changedLiked: LikedSong[] = [];
+            const nextLiked = likedSongsRef.current.map((s) => {
+              if (s.stationUuid === trackId || `liked:${s.id}` === trackId) {
+                const updatedSong: LikedSong = {
+                  ...s,
+                  ytId: replacement.ytId,
+                  artwork: s.artwork || replacement.artwork,
+                };
+                changedLiked.push(updatedSong);
+                return updatedSong;
+              }
+              return s;
+            });
+            if (changedLiked.length > 0) {
+              setLikedSongs(nextLiked);
+              writeJsonStorage('radyo_liked_songs', nextLiked);
+              for (const s of changedLiked) void syncUpsertLikedSong(s);
+            }
+          }
         }}
         onClose={handleCloseMusic}
         onNotify={showToast}

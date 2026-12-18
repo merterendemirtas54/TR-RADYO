@@ -12,6 +12,7 @@ import {
   setDoc,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import {
   auth,
@@ -27,8 +28,12 @@ import type {
   CustomStationRecord,
   EqPresetId,
   FavoriteFolder,
+  LikedSong,
+  MusicPlaylist,
+  MusicTrack,
   ThemeMode,
   ThemeSchedule,
+  TvReminder,
 } from '../types/radio';
 
 export interface SyncablePreferences {
@@ -42,13 +47,19 @@ export interface SyncablePreferences {
   volume: number;
   muted: boolean;
   alarm: AlarmConfig | null;
+  dataSaverMode: boolean;
+  tvReminders: TvReminder[];
 }
 
 interface UseCloudSyncOptions {
   localPrefs: SyncablePreferences;
   localCustomStations: CustomStationRecord[];
+  localPlaylists: MusicPlaylist[];
+  localLikedSongs: LikedSong[];
   onApplyRemotePrefs: (prefs: SyncablePreferences) => void;
   onApplyRemoteCustomStations: (stations: CustomStationRecord[]) => void;
+  onApplyRemotePlaylists: (playlists: MusicPlaylist[]) => void;
+  onApplyRemoteLikedSongs: (songs: LikedSong[]) => void;
   onToast: (msg: string) => void;
 }
 
@@ -120,6 +131,34 @@ function sanitizePreferences(uid: string, prefs: SyncablePreferences) {
     };
   }
 
+  const dataSaverMode = Boolean(prefs.dataSaverMode);
+
+  const tvReminders: TvReminder[] = (Array.isArray(prefs.tvReminders) ? prefs.tvReminders : [])
+    .filter(
+      (r) =>
+        r &&
+        typeof r.id === 'string' &&
+        r.id.trim().length >= 1 &&
+        typeof r.channelId === 'string' &&
+        r.channelId.trim().length >= 1 &&
+        typeof r.startTime === 'string' &&
+        /^[0-9]{2}:[0-9]{2}$/.test(r.startTime)
+    )
+    .map((r) => {
+      const cleaned: TvReminder = {
+        id: r.id.trim().slice(0, 200),
+        channelId: r.channelId.trim().slice(0, 128),
+        channelName: String(r.channelName || '').trim().slice(0, 120),
+        programTitle: String(r.programTitle || '').trim().slice(0, 200),
+        startTime: r.startTime,
+      };
+      if (typeof r.triggeredDate === 'string' && r.triggeredDate.trim()) {
+        cleaned.triggeredDate = r.triggeredDate.trim().slice(0, 64);
+      }
+      return cleaned;
+    })
+    .slice(0, 30);
+
   return {
     ownerId: uid,
     favorites,
@@ -132,6 +171,8 @@ function sanitizePreferences(uid: string, prefs: SyncablePreferences) {
     volume: Math.round(volume * 100) / 100,
     muted,
     alarm,
+    dataSaverMode,
+    tvReminders,
   };
 }
 
@@ -147,13 +188,19 @@ function prefsSignature(p: ReturnType<typeof sanitizePreferences>): string {
     volume: p.volume,
     muted: p.muted,
     alarm: p.alarm,
+    dataSaverMode: p.dataSaverMode,
+    tvReminders: p.tvReminders,
   });
 }
 
+function sanitizeHttpUrl(raw: unknown, maxLen = 1000): string {
+  const s = String(raw || '').trim();
+  return /^https?:\/\/.+/i.test(s) ? s.slice(0, maxLen) : '';
+}
+
 function sanitizeCustomStationPayload(uid: string, rec: CustomStationRecord) {
-  const url = /^https?:\/\/.+/i.test(rec.url.trim()) ? rec.url.trim().slice(0, 1000) : '';
-  const logoRaw = rec.logo.trim();
-  const logo = /^https?:\/\/.+/i.test(logoRaw) ? logoRaw.slice(0, 1000) : '';
+  const url = sanitizeHttpUrl(rec.url, 1000);
+  const logo = sanitizeHttpUrl(rec.logo, 1000);
   return {
     ownerId: uid,
     name: rec.name.trim().slice(0, 120) || 'Özel Radyo',
@@ -164,11 +211,87 @@ function sanitizeCustomStationPayload(uid: string, rec: CustomStationRecord) {
   };
 }
 
+function sanitizeMusicTrack(t: MusicTrack): MusicTrack | null {
+  if (!t || typeof t.id !== 'string' || !t.id.trim()) return null;
+  const title = String(t.title || '').trim().slice(0, 200);
+  if (!title) return null;
+  const out: MusicTrack = {
+    id: t.id.trim().slice(0, 160),
+    title,
+    artist: String(t.artist || '').trim().slice(0, 160),
+    artwork: sanitizeHttpUrl(t.artwork, 1000),
+    source: t.source === 'preview' ? 'preview' : 'youtube',
+  };
+  if (typeof t.ytId === 'string' && t.ytId.trim()) {
+    out.ytId = t.ytId.trim().slice(0, 32);
+  }
+  if (typeof t.duration === 'string' && t.duration.trim()) {
+    out.duration = t.duration.trim().slice(0, 32);
+  }
+  if (typeof t.views === 'string' && t.views.trim()) {
+    out.views = t.views.trim().slice(0, 64);
+  }
+  const previewUrl = sanitizeHttpUrl(t.previewUrl, 1000);
+  if (previewUrl) {
+    out.previewUrl = previewUrl;
+  }
+  return out;
+}
+
+function sanitizePlaylistPayload(uid: string, pl: MusicPlaylist) {
+  const tracks = (Array.isArray(pl.tracks) ? pl.tracks : [])
+    .map(sanitizeMusicTrack)
+    .filter((x): x is MusicTrack => x !== null)
+    .slice(0, 200);
+  return {
+    ownerId: uid,
+    name: String(pl.name || '').trim().slice(0, 60) || 'Liste',
+    tracks,
+  };
+}
+
+function sanitizeLikedSongPayload(uid: string, s: LikedSong) {
+  const song = String(s.song || '').trim().slice(0, 200);
+  if (!song) return null;
+  return {
+    ownerId: uid,
+    song,
+    stationName: String(s.stationName || '').trim().slice(0, 120),
+    stationUuid: String(s.stationUuid || '').trim().slice(0, 128),
+    artwork: sanitizeHttpUrl(s.artwork, 1000),
+    ytId: typeof s.ytId === 'string' ? s.ytId.trim().slice(0, 32) : '',
+    previewUrl: sanitizeHttpUrl(s.previewUrl, 1000),
+    timestamp: Number.isFinite(s.timestamp) && s.timestamp >= 0 ? Math.floor(s.timestamp) : Date.now(),
+  };
+}
+
+function parseRemoteTrack(raw: unknown): MusicTrack | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const v = raw as Record<string, unknown>;
+  if (typeof v.id !== 'string' || typeof v.title !== 'string') return null;
+  const track: MusicTrack = {
+    id: v.id,
+    title: v.title,
+    artist: typeof v.artist === 'string' ? v.artist : '',
+    artwork: typeof v.artwork === 'string' ? v.artwork : '',
+    source: v.source === 'preview' ? 'preview' : 'youtube',
+  };
+  if (typeof v.ytId === 'string' && v.ytId) track.ytId = v.ytId;
+  if (typeof v.duration === 'string' && v.duration) track.duration = v.duration;
+  if (typeof v.views === 'string' && v.views) track.views = v.views;
+  if (typeof v.previewUrl === 'string' && v.previewUrl) track.previewUrl = v.previewUrl;
+  return track;
+}
+
 export function useCloudSync({
   localPrefs,
   localCustomStations,
+  localPlaylists,
+  localLikedSongs,
   onApplyRemotePrefs,
   onApplyRemoteCustomStations,
+  onApplyRemotePlaylists,
+  onApplyRemoteLikedSongs,
   onToast,
 }: UseCloudSyncOptions) {
   const [authReady, setAuthReady] = useState(false);
@@ -183,15 +306,31 @@ export function useCloudSync({
   const localCustomRef = useRef(localCustomStations);
   localCustomRef.current = localCustomStations;
 
+  const localPlaylistsRef = useRef(localPlaylists);
+  localPlaylistsRef.current = localPlaylists;
+
+  const localLikedRef = useRef(localLikedSongs);
+  localLikedRef.current = localLikedSongs;
+
   const onApplyRemotePrefsRef = useRef(onApplyRemotePrefs);
   onApplyRemotePrefsRef.current = onApplyRemotePrefs;
 
   const onApplyRemoteCustomRef = useRef(onApplyRemoteCustomStations);
   onApplyRemoteCustomRef.current = onApplyRemoteCustomStations;
 
+  const onApplyRemotePlaylistsRef = useRef(onApplyRemotePlaylists);
+  onApplyRemotePlaylistsRef.current = onApplyRemotePlaylists;
+
+  const onApplyRemoteLikedRef = useRef(onApplyRemoteLikedSongs);
+  onApplyRemoteLikedRef.current = onApplyRemoteLikedSongs;
+
   const prefsExistsRef = useRef(false);
   const lastSyncedSignatureRef = useRef<string>('');
   const seededCustomRef = useRef(false);
+  const seededPlaylistsRef = useRef(false);
+  const seededLikedRef = useRef(false);
+  const remotePlaylistIdsRef = useRef<Set<string>>(new Set());
+  const remoteLikedIdsRef = useRef<Set<string>>(new Set());
 
   // 1. Auth readiness listener
   useEffect(() => {
@@ -202,6 +341,10 @@ export function useCloudSync({
       prefsExistsRef.current = false;
       lastSyncedSignatureRef.current = '';
       seededCustomRef.current = false;
+      seededPlaylistsRef.current = false;
+      seededLikedRef.current = false;
+      remotePlaylistIdsRef.current.clear();
+      remoteLikedIdsRef.current.clear();
       setSyncState(nextUser ? 'connecting' : 'signed-out');
     });
     return unsubscribe;
@@ -338,6 +481,31 @@ export function useCloudSync({
                   fired: String(data.alarm.fired || ''),
                 }
               : null,
+          dataSaverMode: Boolean(data.dataSaverMode),
+          tvReminders: Array.isArray(data.tvReminders)
+            ? data.tvReminders
+                .filter(
+                  (r): r is Record<string, unknown> =>
+                    Boolean(
+                      r &&
+                        typeof r === 'object' &&
+                        typeof (r as Record<string, unknown>).id === 'string' &&
+                        typeof (r as Record<string, unknown>).channelId === 'string' &&
+                        typeof (r as Record<string, unknown>).startTime === 'string'
+                    )
+                )
+                .map((r) => ({
+                  id: String(r.id),
+                  channelId: String(r.channelId),
+                  channelName: String(r.channelName || ''),
+                  programTitle: String(r.programTitle || ''),
+                  startTime: String(r.startTime),
+                  ...(typeof r.triggeredDate === 'string' && r.triggeredDate
+                    ? { triggeredDate: r.triggeredDate }
+                    : {}),
+                }))
+                .slice(0, 30)
+            : localPrefsRef.current.tvReminders,
         };
 
         const sig = prefsSignature(sanitizePreferences(uid, remotePrefs));
@@ -376,6 +544,7 @@ export function useCloudSync({
           };
         });
 
+        let uploadedCount = 0;
         // Upload any local-only custom stations once upon initial sign-in
         if (!seededCustomRef.current) {
           seededCustomRef.current = true;
@@ -383,6 +552,7 @@ export function useCloudSync({
           const toUpload = localCustomRef.current.filter(
             (c) => /^https?:\/\/.+/i.test(c.url) && !remoteUrls.has(c.url)
           );
+          uploadedCount = toUpload.length;
           for (const localRec of toUpload) {
             const safeId = sanitizeId(localRec.id);
             const payload = sanitizeCustomStationPayload(uid, localRec);
@@ -395,7 +565,7 @@ export function useCloudSync({
           }
         }
 
-        if (remoteList.length > 0 || snap.docs.length === 0) {
+        if (remoteList.length > 0 || uploadedCount === 0) {
           onApplyRemoteCustomRef.current(remoteList);
         }
       },
@@ -405,9 +575,161 @@ export function useCloudSync({
       }
     );
 
+    const playlistsPath = `users/${uid}/musicPlaylists`;
+    const playlistsQuery = query(
+      collection(db, 'users', uid, 'musicPlaylists'),
+      where('ownerId', '==', uid),
+      limit(50)
+    );
+
+    const unsubPlaylists = onSnapshot(
+      playlistsQuery,
+      (snap) => {
+        if (snap.metadata.hasPendingWrites) return;
+        const nextIds = new Set<string>();
+        const remoteList: MusicPlaylist[] = snap.docs
+          .map((d) => {
+            nextIds.add(d.id);
+            const v = d.data();
+            const rawCreated = v.createdAt as { toMillis?: () => number } | number | undefined;
+            const createdAt =
+              typeof rawCreated === 'number'
+                ? rawCreated
+                : typeof rawCreated?.toMillis === 'function'
+                  ? rawCreated.toMillis()
+                  : Date.now();
+            const tracks = (Array.isArray(v.tracks) ? v.tracks : [])
+              .map(parseRemoteTrack)
+              .filter((x): x is MusicTrack => x !== null);
+            return {
+              id: d.id,
+              name: String(v.name || 'Liste'),
+              tracks,
+              createdAt,
+            };
+          })
+          .sort((a, b) => b.createdAt - a.createdAt);
+
+        remotePlaylistIdsRef.current = nextIds;
+
+        let uploadedCount = 0;
+        if (!seededPlaylistsRef.current) {
+          seededPlaylistsRef.current = true;
+          const remoteIdSet = new Set(remoteList.map((r) => r.id));
+          const remoteNameSet = new Set(remoteList.map((r) => r.name.toLocaleLowerCase('tr-TR')));
+          const toUpload = localPlaylistsRef.current
+            .filter(
+              (pl) =>
+                pl &&
+                pl.name.trim() &&
+                !remoteIdSet.has(sanitizeId(pl.id)) &&
+                !remoteNameSet.has(pl.name.trim().toLocaleLowerCase('tr-TR'))
+            )
+            .slice(0, 30);
+          uploadedCount = toUpload.length;
+          for (const pl of toUpload) {
+            const safeId = sanitizeId(pl.id);
+            const payload = sanitizePlaylistPayload(uid, pl);
+            remotePlaylistIdsRef.current.add(safeId);
+            void setDoc(doc(db, 'users', uid, 'musicPlaylists', safeId), {
+              ...payload,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            }).catch((err) => {
+              remotePlaylistIdsRef.current.delete(safeId);
+              handleFirestoreError(err, OperationType.CREATE, `${playlistsPath}/${safeId}`);
+            });
+          }
+        }
+
+        if (remoteList.length > 0 || uploadedCount === 0) {
+          onApplyRemotePlaylistsRef.current(remoteList);
+        }
+      },
+      (error) => {
+        setSyncState('error');
+        handleFirestoreError(error, OperationType.LIST, playlistsPath);
+      }
+    );
+
+    const likedPath = `users/${uid}/likedSongs`;
+    const likedQuery = query(
+      collection(db, 'users', uid, 'likedSongs'),
+      where('ownerId', '==', uid),
+      limit(200)
+    );
+
+    const unsubLiked = onSnapshot(
+      likedQuery,
+      (snap) => {
+        if (snap.metadata.hasPendingWrites) return;
+        const nextIds = new Set<string>();
+        const remoteList: LikedSong[] = snap.docs
+          .map((d) => {
+            nextIds.add(d.id);
+            const v = d.data();
+            const item: LikedSong = {
+              id: d.id,
+              song: String(v.song || ''),
+              stationName: String(v.stationName || ''),
+              stationUuid: String(v.stationUuid || ''),
+              timestamp: typeof v.timestamp === 'number' ? v.timestamp : Date.now(),
+            };
+            if (typeof v.artwork === 'string' && v.artwork) item.artwork = v.artwork;
+            if (typeof v.ytId === 'string' && v.ytId) item.ytId = v.ytId;
+            if (typeof v.previewUrl === 'string' && v.previewUrl) item.previewUrl = v.previewUrl;
+            return item;
+          })
+          .filter((item) => Boolean(item.song))
+          .sort((a, b) => b.timestamp - a.timestamp);
+
+        remoteLikedIdsRef.current = nextIds;
+
+        let uploadedCount = 0;
+        if (!seededLikedRef.current) {
+          seededLikedRef.current = true;
+          const remoteSongKeys = new Set(remoteList.map((r) => r.song.toLocaleLowerCase('tr-TR')));
+          const seenLocal = new Set<string>();
+          const toUpload = localLikedRef.current
+            .filter((s) => {
+              const key = (s.song || '').trim().toLocaleLowerCase('tr-TR');
+              if (!key || remoteSongKeys.has(key) || seenLocal.has(key)) return false;
+              seenLocal.add(key);
+              return true;
+            })
+            .slice(0, 150);
+          uploadedCount = toUpload.length;
+          for (const s of toUpload) {
+            const safeId = sanitizeId(s.id);
+            const payload = sanitizeLikedSongPayload(uid, s);
+            if (!payload) continue;
+            remoteLikedIdsRef.current.add(safeId);
+            void setDoc(doc(db, 'users', uid, 'likedSongs', safeId), {
+              ...payload,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            }).catch((err) => {
+              remoteLikedIdsRef.current.delete(safeId);
+              handleFirestoreError(err, OperationType.CREATE, `${likedPath}/${safeId}`);
+            });
+          }
+        }
+
+        if (remoteList.length > 0 || uploadedCount === 0) {
+          onApplyRemoteLikedRef.current(remoteList);
+        }
+      },
+      (error) => {
+        setSyncState('error');
+        handleFirestoreError(error, OperationType.LIST, likedPath);
+      }
+    );
+
     return () => {
       unsubPrefs();
       unsubCustom();
+      unsubPlaylists();
+      unsubLiked();
     };
   }, [authReady, user, profileReady]);
 
@@ -440,6 +762,8 @@ export function useCloudSync({
             volume: latest.volume,
             muted: latest.muted,
             alarm: latest.alarm,
+            dataSaverMode: latest.dataSaverMode,
+            tvReminders: latest.tvReminders,
             updatedAt: serverTimestamp(),
           });
         } else {
@@ -497,6 +821,156 @@ export function useCloudSync({
     [authReady, user, profileReady]
   );
 
+  const syncUpsertPlaylist = useCallback(
+    async (pl: MusicPlaylist) => {
+      if (!authReady || !user || !user.emailVerified || !profileReady) return;
+      const uid = user.uid;
+      const safeId = sanitizeId(pl.id);
+      const payload = sanitizePlaylistPayload(uid, pl);
+      const path = `users/${uid}/musicPlaylists/${safeId}`;
+      const ref = doc(db, 'users', uid, 'musicPlaylists', safeId);
+      try {
+        if (remotePlaylistIdsRef.current.has(safeId)) {
+          await updateDoc(ref, {
+            name: payload.name,
+            tracks: payload.tracks,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          remotePlaylistIdsRef.current.add(safeId);
+          await setDoc(ref, {
+            ...payload,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch (err) {
+        const code = (err as { code?: string })?.code;
+        if (code === 'not-found') {
+          try {
+            remotePlaylistIdsRef.current.add(safeId);
+            await setDoc(ref, {
+              ...payload,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+            return;
+          } catch (retryErr) {
+            remotePlaylistIdsRef.current.delete(safeId);
+            handleFirestoreError(retryErr, OperationType.CREATE, path);
+          }
+        }
+        handleFirestoreError(err, OperationType.WRITE, path);
+      }
+    },
+    [authReady, user, profileReady]
+  );
+
+  const syncDeletePlaylist = useCallback(
+    async (playlistId: string) => {
+      if (!authReady || !user || !user.emailVerified || !profileReady) return;
+      const uid = user.uid;
+      const safeId = sanitizeId(playlistId);
+      remotePlaylistIdsRef.current.delete(safeId);
+      const path = `users/${uid}/musicPlaylists/${safeId}`;
+      try {
+        await deleteDoc(doc(db, 'users', uid, 'musicPlaylists', safeId));
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, path);
+      }
+    },
+    [authReady, user, profileReady]
+  );
+
+  const syncUpsertLikedSong = useCallback(
+    async (song: LikedSong) => {
+      if (!authReady || !user || !user.emailVerified || !profileReady) return;
+      const uid = user.uid;
+      const safeId = sanitizeId(song.id);
+      const payload = sanitizeLikedSongPayload(uid, song);
+      if (!payload) return;
+      const path = `users/${uid}/likedSongs/${safeId}`;
+      const ref = doc(db, 'users', uid, 'likedSongs', safeId);
+      try {
+        if (remoteLikedIdsRef.current.has(safeId)) {
+          await updateDoc(ref, {
+            song: payload.song,
+            stationName: payload.stationName,
+            stationUuid: payload.stationUuid,
+            artwork: payload.artwork,
+            ytId: payload.ytId,
+            previewUrl: payload.previewUrl,
+            timestamp: payload.timestamp,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          remoteLikedIdsRef.current.add(safeId);
+          await setDoc(ref, {
+            ...payload,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch (err) {
+        const code = (err as { code?: string })?.code;
+        if (code === 'not-found') {
+          try {
+            remoteLikedIdsRef.current.add(safeId);
+            await setDoc(ref, {
+              ...payload,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+            return;
+          } catch (retryErr) {
+            remoteLikedIdsRef.current.delete(safeId);
+            handleFirestoreError(retryErr, OperationType.CREATE, path);
+          }
+        }
+        handleFirestoreError(err, OperationType.WRITE, path);
+      }
+    },
+    [authReady, user, profileReady]
+  );
+
+  const syncDeleteLikedSong = useCallback(
+    async (songId: string) => {
+      if (!authReady || !user || !user.emailVerified || !profileReady) return;
+      const uid = user.uid;
+      const safeId = sanitizeId(songId);
+      remoteLikedIdsRef.current.delete(safeId);
+      const path = `users/${uid}/likedSongs/${safeId}`;
+      try {
+        await deleteDoc(doc(db, 'users', uid, 'likedSongs', safeId));
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, path);
+      }
+    },
+    [authReady, user, profileReady]
+  );
+
+  const syncClearLikedSongs = useCallback(
+    async (songIds: string[]) => {
+      if (!authReady || !user || !user.emailVerified || !profileReady) return;
+      if (songIds.length === 0) return;
+      const uid = user.uid;
+      const uniqueIds = Array.from(new Set(songIds.map(sanitizeId)));
+      try {
+        for (let i = 0; i < uniqueIds.length; i += 400) {
+          const batch = writeBatch(db);
+          for (const id of uniqueIds.slice(i, i + 400)) {
+            remoteLikedIdsRef.current.delete(id);
+            batch.delete(doc(db, 'users', uid, 'likedSongs', id));
+          }
+          await batch.commit();
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `users/${uid}/likedSongs`);
+      }
+    },
+    [authReady, user, profileReady]
+  );
+
   const handleSignIn = useCallback(async () => {
     try {
       setSyncState('connecting');
@@ -528,5 +1002,10 @@ export function useCloudSync({
     handleSignOut,
     syncAddCustomStation,
     syncDeleteCustomStation,
+    syncUpsertPlaylist,
+    syncDeletePlaylist,
+    syncUpsertLikedSong,
+    syncDeleteLikedSong,
+    syncClearLikedSongs,
   };
 }

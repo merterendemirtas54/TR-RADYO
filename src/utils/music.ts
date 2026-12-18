@@ -78,57 +78,74 @@ export function getMusicSearchKey(artist: string, title: string): string {
 }
 
 const resolvedChartCache = new Map<string, MusicTrack>();
-const embeddableCache = new Map<string, boolean>();
+const inFlightChartMap = new Map<string, Promise<MusicTrack>>();
+const badYtIds = new Set<string>();
 
 export function rememberBadYtId(ytId: string) {
-  if (ytId) embeddableCache.set(ytId, false);
+  if (ytId) badYtIds.add(ytId);
 }
 
-export async function isVideoEmbeddable(videoId: string): Promise<boolean> {
-  if (!videoId) return false;
-  const cached = embeddableCache.get(videoId);
-  if (typeof cached === 'boolean') return cached;
-  try {
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 4000);
-    const res = await fetch(`/api/youtube/watch?id=${encodeURIComponent(videoId)}`, {
-      signal: controller.signal,
-    });
-    window.clearTimeout(timer);
-    if (!res.ok) return true; // inconclusive -> let iframe try
-    const data = (await res.json()) as { video?: { embeddable?: boolean } };
-    const ok = data?.video?.embeddable !== false;
-    embeddableCache.set(videoId, ok);
-    return ok;
-  } catch {
-    return true; // inconclusive -> let iframe try
-  }
-}
-
-async function pickFirstEmbeddable(
-  candidates: MusicTrack[],
-  preferredTitle?: string
-): Promise<MusicTrack | null> {
-  if (candidates.length === 0) return null;
-  const ordered = preferredTitle
-    ? [
-        ...candidates.filter((t) =>
-          t.title.toLocaleLowerCase('tr-TR').includes(preferredTitle.toLocaleLowerCase('tr-TR'))
-        ),
-        ...candidates.filter(
-          (t) =>
-            !t.title.toLocaleLowerCase('tr-TR').includes(preferredTitle.toLocaleLowerCase('tr-TR'))
-        ),
-      ]
-    : candidates;
-
-  const top = ordered.slice(0, 5);
-  const checks = await Promise.all(
-    top.map((t) => (t.ytId ? isVideoEmbeddable(t.ytId) : Promise.resolve(false)))
-  );
-  const idx = checks.findIndex(Boolean);
-  if (idx >= 0) return top[idx];
+export function getCachedChartTrack(song: ChartSong): MusicTrack | null {
+  const cacheKey = song.id || `${song.artist}::${song.title}`;
+  const cached = resolvedChartCache.get(cacheKey);
+  if (cached && cached.ytId && !badYtIds.has(cached.ytId)) return cached;
   return null;
+}
+
+const BAD_TITLE_WORDS = /\b(1\s*saat|1\s*hour|10\s*hour|karaoke|instrumental|enstrümantal|slowed|reverb|sped\s*up|nightcore|8d\s*audio|bass\s*boosted|piano\s*cover|guitar\s*cover|cover|parody|parodi|reaction|tepki|teaser|fragman|shorts?)\b/i;
+
+function scoreCandidate(track: MusicTrack, artist?: string, title?: string): number {
+  if (!track.ytId || badYtIds.has(track.ytId)) return -9999;
+  const raw = `${track.artist} ${track.title}`.toLocaleLowerCase('tr-TR');
+  let score = 0;
+
+  // Strongly penalize unwanted long/cover/remix variants unless user asked for them
+  if (BAD_TITLE_WORDS.test(raw)) score -= 80;
+  if (/\bremix\b/i.test(raw) && !(title && /\bremix\b/i.test(title))) score -= 35;
+  if (/\b(live|canlı\s*performans|konser)\b/i.test(raw) && !(title && /\b(live|canlı)\b/i.test(title))) score -= 20;
+
+  // Match title & artist tokens
+  if (title) {
+    const tLow = title.toLocaleLowerCase('tr-TR').trim();
+    if (tLow && raw.includes(tLow)) score += 45;
+  }
+  if (artist) {
+    const firstArtist = artist.split(/[,&xX]/)[0].toLocaleLowerCase('tr-TR').trim();
+    if (firstArtist && raw.includes(firstArtist)) score += 25;
+  }
+
+  // Prefer official audio / lyrics uploads (usually fastest & fewest embed restrictions)
+  if (/official\s*audio|topic/i.test(raw)) score += 18;
+  else if (/lyric|sözleri/i.test(raw)) score += 12;
+  else if (/official\s*music|official\s*video/i.test(raw)) score += 10;
+
+  // Reasonable song duration (1:00 to 9:59)
+  if (track.duration) {
+    const parts = track.duration.split(':').map(Number);
+    if (parts.length === 2 && Number.isFinite(parts[0]) && Number.isFinite(parts[1])) {
+      const secs = parts[0] * 60 + parts[1];
+      if (secs >= 60 && secs <= 600) score += 15;
+      else if (secs > 900) score -= 50;
+    } else if (parts.length === 3) {
+      score -= 60;
+    }
+  }
+  return score;
+}
+
+function pickBestCandidate(candidates: MusicTrack[], artist?: string, title?: string): MusicTrack | null {
+  const valid = candidates.filter((t) => t.ytId && !badYtIds.has(t.ytId));
+  if (valid.length === 0) return null;
+  let best = valid[0];
+  let bestScore = scoreCandidate(best, artist, title);
+  for (let i = 1; i < valid.length; i++) {
+    const s = scoreCandidate(valid[i], artist, title);
+    if (s > bestScore) {
+      bestScore = s;
+      best = valid[i];
+    }
+  }
+  return best;
 }
 
 export async function searchMusicTracks(query: string): Promise<MusicTrack[]> {
@@ -159,8 +176,8 @@ export async function findAlternateEmbeddableTrack(
   for (const q of queries) {
     try {
       const results = await searchMusicTracks(q);
-      const filtered = results.filter((t) => t.ytId && !excludeIds.has(t.ytId));
-      const picked = await pickFirstEmbeddable(filtered, title);
+      const filtered = results.filter((t) => t.ytId && !excludeIds.has(t.ytId) && !badYtIds.has(t.ytId));
+      const picked = pickBestCandidate(filtered, artist, title);
       if (picked && picked.ytId) return picked;
     } catch {
       // try next query
@@ -172,32 +189,61 @@ export async function findAlternateEmbeddableTrack(
 export async function resolveFullTrackForChartSong(song: ChartSong): Promise<MusicTrack> {
   const cacheKey = song.id || `${song.artist}::${song.title}`;
   const cached = resolvedChartCache.get(cacheKey);
-  if (cached && (!cached.ytId || embeddableCache.get(cached.ytId) !== false)) return cached;
+  if (cached && cached.ytId && !badYtIds.has(cached.ytId)) return cached;
 
-  try {
-    const tracks = await searchMusicTracks(`${song.artist} ${song.title} official audio`);
-    let picked = await pickFirstEmbeddable(tracks, song.title);
-    if (!picked && tracks.length > 0) {
-      const exclude = new Set(tracks.map((t) => t.ytId).filter(Boolean) as string[]);
-      picked = await findAlternateEmbeddableTrack(song.artist, song.title, exclude);
-    }
-    if (picked) {
-      const merged: MusicTrack = {
-        ...picked,
-        id: `chart:${song.id}`,
-        title: song.title,
-        artist: song.artist,
-        artwork: song.artwork || picked.artwork,
-        previewUrl: song.previewUrl,
-      };
-      resolvedChartCache.set(cacheKey, merged);
-      return merged;
-    }
-  } catch {
-    // Fallback to preview below
-  }
+  const existing = inFlightChartMap.get(cacheKey);
+  if (existing) return existing;
 
-  return chartSongToFallbackTrack(song);
+  const promise = (async () => {
+    try {
+      const tracks = await searchMusicTracks(`${song.artist} ${song.title} official audio`);
+      const picked = pickBestCandidate(tracks, song.artist, song.title);
+      if (picked && picked.ytId) {
+        const merged: MusicTrack = {
+          ...picked,
+          id: `chart:${song.id}`,
+          title: song.title,
+          artist: song.artist,
+          artwork: song.artwork || picked.artwork,
+          previewUrl: song.previewUrl,
+        };
+        resolvedChartCache.set(cacheKey, merged);
+        return merged;
+      }
+    } catch {
+      // Fallback to preview below
+    } finally {
+      inFlightChartMap.delete(cacheKey);
+    }
+    return chartSongToFallbackTrack(song);
+  })();
+
+  inFlightChartMap.set(cacheKey, promise);
+  return promise;
+}
+
+/**
+ * Gently warms up the top N chart songs one at a time in the background
+ * so tapping popular songs feels instant without competing with user actions.
+ */
+export function prefetchChartTracks(songs: ChartSong[], limit = 4, shouldStop?: () => boolean): void {
+  const targets = songs.slice(0, limit).filter((s) => !getCachedChartTrack(s));
+  if (targets.length === 0) return;
+
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < targets.length) {
+      if (shouldStop?.()) return;
+      const song = targets[cursor++];
+      if (!song) break;
+      try {
+        await resolveFullTrackForChartSong(song);
+      } catch {
+        // ignore prefetch errors
+      }
+    }
+  };
+  void worker();
 }
 
 export async function resolveFullTrackByQuery(
@@ -206,16 +252,12 @@ export async function resolveFullTrackByQuery(
 ): Promise<MusicTrack | null> {
   const cacheKey = meta?.id || `q:${query.toLocaleLowerCase('tr-TR')}`;
   const cached = resolvedChartCache.get(cacheKey);
-  if (cached && (!cached.ytId || embeddableCache.get(cached.ytId) !== false)) return cached;
+  if (cached && cached.ytId && !badYtIds.has(cached.ytId)) return cached;
 
   try {
     const tracks = await searchMusicTracks(`${query} official audio`);
-    let picked = await pickFirstEmbeddable(tracks, meta?.title);
-    if (!picked && meta?.artist && meta?.title) {
-      const exclude = new Set(tracks.map((t) => t.ytId).filter(Boolean) as string[]);
-      picked = await findAlternateEmbeddableTrack(meta.artist, meta.title, exclude);
-    }
-    if (picked) {
+    const picked = pickBestCandidate(tracks, meta?.artist, meta?.title);
+    if (picked && picked.ytId) {
       const merged: MusicTrack = {
         ...picked,
         id: meta?.id || picked.id,

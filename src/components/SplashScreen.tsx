@@ -30,16 +30,16 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ visible, fading }) =
           />
           <img
             src="/icon.svg"
-            alt="TV&RADYO TR"
+            alt="TR+"
             className="relative w-[88px] h-[88px] rounded-[24px] shadow-2xl shadow-rose-900/30 ring-1 ring-black/10 dark:ring-white/15"
           />
         </div>
 
         <h1 className="text-2xl font-extrabold tracking-tight text-stone-900 dark:text-white">
-          TV&amp;RADYO TR
+          TR+
         </h1>
         <p className="mt-1.5 text-xs font-medium text-stone-500 dark:text-stone-400">
-          Canlı Radyo · TV · YouTube
+          Radyo · Müzik · TV · YouTube
         </p>
 
         <div className="mt-7 flex items-center justify-center gap-1 h-5" aria-hidden="true">

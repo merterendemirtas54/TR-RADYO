@@ -24,7 +24,9 @@ import type {
 } from '../types/radio';
 import {
   chartSongToFallbackTrack,
+  getCachedChartTrack,
   getMusicSearchKey,
+  prefetchChartTracks,
   resolveFullTrackForChartSong,
   searchMusicTracks,
 } from '../utils/music';
@@ -116,6 +118,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
   // Load Türkiye Top 25
   useEffect(() => {
     let cancelled = false;
+    let prefetchTimer: number | null = null;
     setChartsLoading(true);
     setChartsError(null);
     fetch('/api/charts/tr')
@@ -125,8 +128,14 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
       })
       .then((data: { songs?: ChartSong[] }) => {
         if (!cancelled) {
-          setCharts(Array.isArray(data.songs) ? data.songs : []);
+          const list = Array.isArray(data.songs) ? data.songs : [];
+          setCharts(list);
           setChartsLoading(false);
+          if (list.length > 0) {
+            prefetchTimer = window.setTimeout(() => {
+              if (!cancelled) prefetchChartTracks(list, 4, () => cancelled);
+            }, 900);
+          }
         }
       })
       .catch(() => {
@@ -138,6 +147,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
       });
     return () => {
       cancelled = true;
+      if (prefetchTimer !== null) window.clearTimeout(prefetchTimer);
     };
   }, []);
 
@@ -234,21 +244,26 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
           (activeMusicTrack.ytId && track.ytId && activeMusicTrack.ytId === track.ytId))
     );
 
-  const handlePlayChartSong = async (song: ChartSong, idx: number, shuffle = false) => {
+  const handlePlayChartSong = (song: ChartSong, idx: number, shuffle = false) => {
     if (isChartSongActive(song) && !shuffle) {
       onToggleMusicPlay();
       return;
     }
-    setResolvingId(song.id);
-    try {
-      const resolved = await resolveFullTrackForChartSong(song);
-      const baseQueue: MusicTrack[] = charts.map((c, i) =>
-        i === idx ? resolved : chartSongToFallbackTrack(c)
-      );
-      onPlayQueue(baseQueue, idx, shuffle);
-    } finally {
-      setResolvingId(null);
-    }
+    const cached = getCachedChartTrack(song);
+    const activeItem: MusicTrack = cached || {
+      id: `chart:${song.id}`,
+      title: song.title,
+      artist: song.artist,
+      artwork: song.artwork,
+      source: 'youtube',
+      previewUrl: song.previewUrl,
+    };
+    const baseQueue: MusicTrack[] = charts.map((c, i) => {
+      if (i === idx) return activeItem;
+      return getCachedChartTrack(c) || chartSongToFallbackTrack(c);
+    });
+    // Open player instantaneously (<16ms) to preserve mobile tap gesture and eliminate delay!
+    onPlayQueue(baseQueue, idx, shuffle);
   };
 
   const handleResolveChartAction = async (
@@ -265,10 +280,10 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
     }
   };
 
-  const handlePlayAllTop25 = async (shuffle: boolean) => {
+  const handlePlayAllTop25 = (shuffle: boolean) => {
     if (charts.length === 0) return;
     const startIdx = shuffle ? Math.floor(Math.random() * charts.length) : 0;
-    await handlePlayChartSong(charts[startIdx], startIdx, shuffle);
+    handlePlayChartSong(charts[startIdx], startIdx, shuffle);
   };
 
   const handleCreatePlaylistSubmit = (e: React.FormEvent) => {

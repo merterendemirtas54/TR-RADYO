@@ -3,17 +3,17 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>TV&RADYO TR</title>
-    <meta name="description" content="Türkiye'deki canlı TV kanallarını ve radyo istasyonlarını dinle, favorilerini kaydet, uyku zamanlayıcısı ve alarm kur." />
-    <meta property="og:title" content="TV&RADYO TR" />
-    <meta property="og:description" content="Türkiye'deki canlı TV kanallarını ve radyo istasyonlarını dinle, favorilerini kaydet, uyku zamanlayıcısı ve alarm kur." />
+    <title>TR+</title>
+    <meta name="description" content="Türkiye'deki canlı TV kanallarını ve radyo istasyonlarını dinle, müzik keşfet, favorilerini kaydet, uyku zamanlayıcısı ve alarm kur." />
+    <meta property="og:title" content="TR+" />
+    <meta property="og:description" content="Türkiye'deki canlı TV kanallarını ve radyo istasyonlarını dinle, müzik keşfet, favorilerini kaydet, uyku zamanlayıcısı ve alarm kur." />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="theme-color" content="#090b10" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="TV&RADYO TR" />
+    <meta name="apple-mobile-web-app-title" content="TR+" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -152,8 +152,8 @@
       <div class="boot-icon-wrap">
         <img src="/icon.svg" alt="" />
       </div>
-      <div class="boot-title">TV&amp;RADYO TR</div>
-      <div class="boot-sub">Canlı Radyo · TV · YouTube</div>
+      <div class="boot-title">TR+</div>
+      <div class="boot-sub">Radyo · Müzik · TV · YouTube</div>
       <div class="boot-bars">
         <span style="animation-duration:0.72s;animation-delay:0s"></span>
         <span style="animation-duration:0.88s;animation-delay:-0.2s"></span>
@@ -162,11 +162,42 @@
         <span style="animation-duration:0.78s;animation-delay:-0.3s"></span>
       </div>
       <div class="boot-msg">
-        <span class="boot-spin"></span>
-        <span>Açılıyor, lütfen bekleyiniz…</span>
+        <span class="boot-spin" id="boot-spin-el"></span>
+        <span id="boot-status-el">Açılıyor, lütfen bekleyiniz…</span>
+      </div>
+      <div id="boot-fallback" style="display:none;margin-top:16px;max-width:300px;font-size:12px;opacity:.85;line-height:1.4">
+        <div id="boot-err-text" style="margin-bottom:10px;word-break:break-word"></div>
+        <button type="button" onclick="location.reload()" style="padding:10px 20px;border:0;border-radius:12px;background:#e11d48;color:#fff;font-weight:700;font-size:13px;cursor:pointer">Yenile</button>
       </div>
     </div>
     <div id="root"></div>
+    <script>
+      (function () {
+        var shown = false;
+        function showFallback(msg) {
+          var el = document.getElementById('boot-splash');
+          if (!el || shown) return;
+          shown = true;
+          var sp = document.getElementById('boot-spin-el');
+          var st = document.getElementById('boot-status-el');
+          var fb = document.getElementById('boot-fallback');
+          var tx = document.getElementById('boot-err-text');
+          if (sp) sp.style.display = 'none';
+          if (st) st.textContent = msg ? 'Başlatma hatası oluştu' : 'Açılış beklenenden uzun sürdü';
+          if (tx) tx.textContent = msg || 'Bağlantıyı kontrol edip sayfayı yenileyebilirsin.';
+          if (fb) fb.style.display = 'block';
+        }
+        window.addEventListener('error', function (e) {
+          if (e && e.message && e.message !== 'Script error.') {
+            showFallback(String(e.message).slice(0, 180));
+          }
+        });
+        window.setTimeout(function () {
+          var el = document.getElementById('boot-splash');
+          if (el && el.parentNode) showFallback('');
+        }, 6000);
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

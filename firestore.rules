@@ -73,7 +73,7 @@ service cloud.firestore {
           'ownerId', 'favorites', 'recents', 'themeMode', 'eqPreset', 'volume', 'muted', 'alarm', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'ownerId', 'favorites', 'favoriteFolders', 'recents', 'themeMode', 'themeSchedule', 'accentColor', 'eqPreset', 'volume', 'muted', 'alarm', 'updatedAt'
+          'ownerId', 'favorites', 'favoriteFolders', 'recents', 'themeMode', 'themeSchedule', 'accentColor', 'eqPreset', 'volume', 'muted', 'alarm', 'dataSaverMode', 'tvReminders', 'updatedAt'
         ]) &&
         data.ownerId is string && isValidId(data.ownerId) && data.ownerId == userId && data.ownerId == request.auth.uid &&
         data.favorites is list && data.favorites.size() <= 300 &&
@@ -98,6 +98,21 @@ service cloud.firestore {
         data.volume is number && data.volume >= 0 && data.volume <= 1 &&
         data.muted is bool &&
         isValidAlarm(data.alarm) &&
+        (!('dataSaverMode' in data) || data.dataSaverMode is bool) &&
+        (!('tvReminders' in data) || (
+          data.tvReminders is list && data.tvReminders.size() <= 30 &&
+          (data.tvReminders.size() == 0 || (
+            data.tvReminders[0] is map &&
+            data.tvReminders[0].keys().hasAll(['id', 'channelId', 'channelName', 'programTitle', 'startTime']) &&
+            data.tvReminders[0].keys().hasOnly(['id', 'channelId', 'channelName', 'programTitle', 'startTime', 'triggeredDate']) &&
+            data.tvReminders[0].id is string && data.tvReminders[0].id.size() >= 1 && data.tvReminders[0].id.size() <= 200 &&
+            data.tvReminders[0].channelId is string && data.tvReminders[0].channelId.size() >= 1 && data.tvReminders[0].channelId.size() <= 128 &&
+            data.tvReminders[0].channelName is string && data.tvReminders[0].channelName.size() <= 120 &&
+            data.tvReminders[0].programTitle is string && data.tvReminders[0].programTitle.size() <= 200 &&
+            data.tvReminders[0].startTime is string && data.tvReminders[0].startTime.size() == 5 && data.tvReminders[0].startTime.matches('^[0-9]{2}:[0-9]{2}$') &&
+            (!('triggeredDate' in data.tvReminders[0]) || (data.tvReminders[0].triggeredDate is string && data.tvReminders[0].triggeredDate.size() <= 64))
+          ))
+        )) &&
         data.updatedAt is timestamp;
     }
 
@@ -110,6 +125,45 @@ service cloud.firestore {
         data.logo is string && data.logo.size() <= 1000 && (data.logo == '' || data.logo.matches('^https?://.+')) &&
         data.city is string && data.city.size() <= 60 &&
         data.tags is string && data.tags.size() <= 200 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMusicPlaylist(data, userId) {
+      return data.keys().hasAll(['ownerId', 'name', 'tracks', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'name', 'tracks', 'createdAt', 'updatedAt']) &&
+        data.ownerId is string && isValidId(data.ownerId) && data.ownerId == userId && data.ownerId == request.auth.uid &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+        data.tracks is list && data.tracks.size() <= 200 &&
+        (data.tracks.size() == 0 || (
+          data.tracks[0] is map &&
+          data.tracks[0].keys().hasAll(['id', 'title', 'artist', 'artwork', 'source']) &&
+          data.tracks[0].keys().hasOnly(['id', 'title', 'artist', 'artwork', 'duration', 'views', 'source', 'ytId', 'previewUrl']) &&
+          data.tracks[0].id is string && data.tracks[0].id.size() >= 1 && data.tracks[0].id.size() <= 160 &&
+          data.tracks[0].title is string && data.tracks[0].title.size() >= 1 && data.tracks[0].title.size() <= 200 &&
+          data.tracks[0].artist is string && data.tracks[0].artist.size() <= 160 &&
+          data.tracks[0].artwork is string && data.tracks[0].artwork.size() <= 1000 && (data.tracks[0].artwork == '' || data.tracks[0].artwork.matches('^https?://.+')) &&
+          data.tracks[0].source is string && data.tracks[0].source in ['youtube', 'preview'] &&
+          (!('ytId' in data.tracks[0]) || (data.tracks[0].ytId is string && data.tracks[0].ytId.size() <= 32)) &&
+          (!('duration' in data.tracks[0]) || (data.tracks[0].duration is string && data.tracks[0].duration.size() <= 32)) &&
+          (!('views' in data.tracks[0]) || (data.tracks[0].views is string && data.tracks[0].views.size() <= 64)) &&
+          (!('previewUrl' in data.tracks[0]) || (data.tracks[0].previewUrl is string && data.tracks[0].previewUrl.size() <= 1000 && (data.tracks[0].previewUrl == '' || data.tracks[0].previewUrl.matches('^https?://.+'))))
+        )) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLikedSong(data, userId) {
+      return data.keys().hasAll(['ownerId', 'song', 'stationName', 'stationUuid', 'artwork', 'ytId', 'previewUrl', 'timestamp', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'song', 'stationName', 'stationUuid', 'artwork', 'ytId', 'previewUrl', 'timestamp', 'createdAt', 'updatedAt']) &&
+        data.ownerId is string && isValidId(data.ownerId) && data.ownerId == userId && data.ownerId == request.auth.uid &&
+        data.song is string && data.song.size() >= 1 && data.song.size() <= 200 &&
+        data.stationName is string && data.stationName.size() <= 120 &&
+        data.stationUuid is string && data.stationUuid.size() <= 128 &&
+        data.artwork is string && data.artwork.size() <= 1000 && (data.artwork == '' || data.artwork.matches('^https?://.+')) &&
+        data.ytId is string && data.ytId.size() <= 32 &&
+        data.previewUrl is string && data.previewUrl.size() <= 1000 && (data.previewUrl == '' || data.previewUrl.matches('^https?://.+')) &&
+        data.timestamp is number && data.timestamp >= 0 &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -153,7 +207,7 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           hasValidParentUser(userId) &&
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'favorites', 'favoriteFolders', 'recents', 'themeMode', 'themeSchedule', 'accentColor', 'eqPreset', 'volume', 'muted', 'alarm', 'updatedAt'
+            'favorites', 'favoriteFolders', 'recents', 'themeMode', 'themeSchedule', 'accentColor', 'eqPreset', 'volume', 'muted', 'alarm', 'dataSaverMode', 'tvReminders', 'updatedAt'
           ]);
         allow delete: if isVerified() &&
           isValidId(userId) &&
@@ -192,6 +246,74 @@ service cloud.firestore {
         allow delete: if isVerified() &&
           isValidId(userId) &&
           isValidId(stationId) &&
+          isOwner(userId) &&
+          hasValidParentUser(userId);
+      }
+
+      match /musicPlaylists/{playlistId} {
+        allow get: if isValidId(userId) &&
+          isValidId(playlistId) &&
+          isOwner(userId) &&
+          hasValidParentUser(userId);
+        allow list: if isValidId(userId) &&
+          isOwner(userId) &&
+          existing().ownerId == request.auth.uid &&
+          hasValidParentUser(userId);
+        allow create: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(playlistId) &&
+          isOwner(userId) &&
+          isValidMusicPlaylist(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasValidParentUser(userId);
+        allow update: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(playlistId) &&
+          isOwner(userId) &&
+          isValidMusicPlaylist(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          hasValidParentUser(userId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'tracks', 'updatedAt']);
+        allow delete: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(playlistId) &&
+          isOwner(userId) &&
+          hasValidParentUser(userId);
+      }
+
+      match /likedSongs/{songId} {
+        allow get: if isValidId(userId) &&
+          isValidId(songId) &&
+          isOwner(userId) &&
+          hasValidParentUser(userId);
+        allow list: if isValidId(userId) &&
+          isOwner(userId) &&
+          existing().ownerId == request.auth.uid &&
+          hasValidParentUser(userId);
+        allow create: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(songId) &&
+          isOwner(userId) &&
+          isValidLikedSong(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasValidParentUser(userId);
+        allow update: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(songId) &&
+          isOwner(userId) &&
+          isValidLikedSong(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          hasValidParentUser(userId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['song', 'stationName', 'stationUuid', 'artwork', 'ytId', 'previewUrl', 'timestamp', 'updatedAt']);
+        allow delete: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(songId) &&
           isOwner(userId) &&
           hasValidParentUser(userId);
       }

@@ -44,6 +44,7 @@ interface MusicPlayerProps {
   shuffle: boolean;
   repeat: MusicRepeatMode;
   likedSongsSet: Set<string>;
+  preloadApi?: boolean;
   onTogglePlay: () => void;
   onSetPlaying: (playing: boolean) => void;
   onNext: (fromEnded?: boolean) => void;
@@ -69,6 +70,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   shuffle,
   repeat,
   likedSongsSet,
+  preloadApi = false,
   onTogglePlay,
   onSetPlaying,
   onNext,
@@ -117,9 +119,17 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const failedYtIdsRef = useRef<Set<string>>(new Set());
   const retryingAltRef = useRef<string | null>(null);
   const previewFallbackActiveRef = useRef(false);
+  const lastKnownTimeRef = useRef(0);
+  const lastKnownDurationRef = useRef(0);
+  const userWantsPlayingRef = useRef(isPlaying);
+  const wasPlayingWhenHiddenRef = useRef(false);
+  const pendingResumeTimeRef = useRef<number | null>(null);
 
   useEffect(() => {
     shouldPlayRef.current = isPlaying;
+    if (!document.hidden) {
+      userWantsPlayingRef.current = isPlaying;
+    }
   }, [isPlaying]);
   useEffect(() => {
     repeatRef.current = repeat;
@@ -145,6 +155,12 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
   useScrollLock(Boolean(track) && isExpanded);
 
+  // Preload YouTube IFrame API lazily when user opens Müzik tab (never blocks initial app startup)
+  useEffect(() => {
+    if (!preloadApi && !track) return;
+    void loadYouTubeIframeApi().catch(() => {});
+  }, [preloadApi, Boolean(track)]);
+
   // Reset UI per track change
   useEffect(() => {
     setCurrentTime(0);
@@ -153,6 +169,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     setYtError(null);
     previewFallbackActiveRef.current = false;
     retryingAltRef.current = null;
+    lastKnownTimeRef.current = 0;
+    lastKnownDurationRef.current = 0;
+    pendingResumeTimeRef.current = null;
+    wasPlayingWhenHiddenRef.current = false;
     if (!track) {
       setDrawer('none');
       setShowVideoFrame(false);
@@ -163,12 +183,20 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   useEffect(() => {
     const audio = previewAudioRef.current;
     if (!audio) return;
-    if (!track || isYtTrack || !track.previewUrl) {
+    if (!track || track.source !== 'preview' || !track.previewUrl) {
       if (!audio.paused) audio.pause();
       audio.removeAttribute('src');
+      if (track && track.source === 'youtube' && !track.ytId) {
+        setIsBuffering(true);
+        setYtError(null);
+      } else if (track && track.source === 'preview' && !track.previewUrl) {
+        setIsBuffering(false);
+        setYtError('Bu şarkı için oynatılabilir kaynak bulunamadı.');
+      }
       return;
     }
     setIsBuffering(true);
+    setYtError(null);
     audio.src = track.previewUrl;
     audio.muted = muted;
     if (isPlaying) {
@@ -178,18 +206,18 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [track?.id, isYtTrack, track?.previewUrl]);
+  }, [track?.id, track?.source, isYtTrack, track?.previewUrl]);
 
   useEffect(() => {
     const audio = previewAudioRef.current;
-    if (!audio || isYtTrack || !track?.previewUrl) return;
+    if (!audio || track?.source !== 'preview' || !track?.previewUrl) return;
     audio.muted = muted;
     if (isPlaying) {
       audio.play().catch(() => onSetPlayingRef.current(false));
     } else {
       audio.pause();
     }
-  }, [isPlaying, isYtTrack, track?.previewUrl, muted]);
+  }, [isPlaying, track?.source, track?.previewUrl, muted]);
 
   // Initialize / reuse YouTube IFrame Player safely (destroys stale ref when player closes!)
   useEffect(() => {
@@ -332,9 +360,20 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                 try {
                   if (muted) ev.target.mute();
                   else ev.target.unMute();
-                  if (shouldPlayRef.current) ev.target.playVideo();
+                  const resumeAt = pendingResumeTimeRef.current ?? (lastKnownTimeRef.current > 2 ? lastKnownTimeRef.current : 0);
+                  if (resumeAt > 1.5) {
+                    ev.target.seekTo(resumeAt, true);
+                    setCurrentTime(resumeAt);
+                    pendingResumeTimeRef.current = null;
+                  }
+                  if (shouldPlayRef.current || wasPlayingWhenHiddenRef.current) {
+                    ev.target.playVideo();
+                  }
                   const d = ev.target.getDuration();
-                  if (Number.isFinite(d) && d > 0) setDuration(d);
+                  if (Number.isFinite(d) && d > 0) {
+                    lastKnownDurationRef.current = d;
+                    setDuration(d);
+                  }
                 } catch {
                   // ignore
                 }
@@ -345,15 +384,41 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                 if (ev.data === st.PLAYING) {
                   setIsBuffering(false);
                   setYtError(null);
+                  const resumeAt = pendingResumeTimeRef.current;
+                  try {
+                    const nowPos = ev.target.getCurrentTime();
+                    if (resumeAt !== null && resumeAt > 2 && Number.isFinite(nowPos) && nowPos < 2) {
+                      ev.target.seekTo(resumeAt, true);
+                      setCurrentTime(resumeAt);
+                      lastKnownTimeRef.current = resumeAt;
+                      pendingResumeTimeRef.current = null;
+                    } else if (Number.isFinite(nowPos) && nowPos >= 0) {
+                      lastKnownTimeRef.current = nowPos;
+                      if (resumeAt !== null && Math.abs(nowPos - resumeAt) < 4) {
+                        pendingResumeTimeRef.current = null;
+                      }
+                    }
+                    const d = ev.target.getDuration();
+                    if (Number.isFinite(d) && d > 0) {
+                      lastKnownDurationRef.current = d;
+                      setDuration(d);
+                    }
+                  } catch {
+                    // ignore
+                  }
+                  userWantsPlayingRef.current = true;
+                  wasPlayingWhenHiddenRef.current = false;
                   onSetPlayingRef.current(true);
-                  const d = ev.target.getDuration();
-                  if (Number.isFinite(d) && d > 0) setDuration(d);
                 } else if (ev.data === st.BUFFERING) {
                   setIsBuffering(true);
                 } else if (ev.data === st.CUED) {
                   setIsBuffering(false);
-                  if (shouldPlayRef.current) {
+                  if (shouldPlayRef.current || wasPlayingWhenHiddenRef.current) {
                     try {
+                      const resumeAt = pendingResumeTimeRef.current ?? lastKnownTimeRef.current;
+                      if (resumeAt > 1.5) {
+                        ev.target.seekTo(resumeAt, true);
+                      }
                       ev.target.playVideo();
                     } catch {
                       // ignore
@@ -361,11 +426,24 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                   }
                 } else if (ev.data === st.PAUSED) {
                   setIsBuffering(false);
+                  // Do not wipe playback intent if OS paused the iframe while screen was locked/hidden
+                  if (document.hidden || wasPlayingWhenHiddenRef.current) {
+                    try {
+                      const t = ev.target.getCurrentTime();
+                      if (Number.isFinite(t) && t > 1) lastKnownTimeRef.current = t;
+                    } catch {
+                      // ignore
+                    }
+                    return;
+                  }
                   if (!previewFallbackActiveRef.current) {
+                    userWantsPlayingRef.current = false;
                     onSetPlayingRef.current(false);
                   }
                 } else if (ev.data === st.ENDED) {
                   setIsBuffering(false);
+                  pendingResumeTimeRef.current = null;
+                  lastKnownTimeRef.current = 0;
                   if (repeatRef.current === 'one') {
                     try {
                       ev.target.seekTo(0, true);
@@ -465,7 +543,78 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     };
   }, []);
 
-  // Poll YouTube playback progress
+  // Startup watchdog: retry playVideo if stuck buffering/unstarted, then surface helpful alternate prompt
+  useEffect(() => {
+    if (!track || !isYtTrack || !ytVideoId || !isPlaying || previewFallbackActiveRef.current) return;
+    const retryTimer = window.setTimeout(() => {
+      if (document.hidden || previewFallbackActiveRef.current) return;
+      const p = ytPlayerRef.current;
+      if (!p || !ytReadyRef.current) return;
+      try {
+        const st = window.YT?.PlayerState;
+        const state = p.getPlayerState();
+        if (st && state !== st.PLAYING && state !== st.PAUSED) {
+          p.playVideo();
+        }
+      } catch {
+        // ignore
+      }
+    }, 4500);
+
+    const warnTimer = window.setTimeout(() => {
+      if (document.hidden || previewFallbackActiveRef.current) return;
+      const p = ytPlayerRef.current;
+      const st = window.YT?.PlayerState;
+      const state = p && ytReadyRef.current ? p.getPlayerState() : -1;
+      if (!st || state !== st.PLAYING) {
+        setIsBuffering(false);
+        setYtError('Yavaş açılıyor veya engelli olabilir. Alternatif sürüm deneyebilirsin.');
+      }
+    }, 8500);
+
+    return () => {
+      window.clearTimeout(retryTimer);
+      window.clearTimeout(warnTimer);
+    };
+  }, [track?.id, ytVideoId, isYtTrack, isPlaying]);
+
+  const handleManualTryAlternate = useCallback(async () => {
+    const active = trackRef.current;
+    if (!active) return;
+    if (active.ytId) {
+      failedYtIdsRef.current.add(active.ytId);
+      rememberBadYtId(active.ytId);
+    }
+    setIsBuffering(true);
+    setYtError('Alternatif sürüm aranıyor…');
+    const alt = await findAlternateEmbeddableTrack(
+      active.artist,
+      active.title,
+      failedYtIdsRef.current
+    );
+    if (alt && alt.ytId) {
+      retryingAltRef.current = null;
+      setYtError(null);
+      const updated: MusicTrack = {
+        ...active,
+        source: 'youtube',
+        ytId: alt.ytId,
+        duration: active.duration || alt.duration,
+        artwork: active.artwork || alt.artwork,
+      };
+      onReplaceTrackRef.current?.(active.id, updated);
+    } else if (active.previewUrl && previewAudioRef.current) {
+      previewFallbackActiveRef.current = true;
+      setYtError('Alternatif tam sürüm bulunamadı, 30 sn önizleme çalınıyor.');
+      previewAudioRef.current.src = active.previewUrl;
+      previewAudioRef.current.play().catch(() => setIsBuffering(false));
+    } else {
+      setIsBuffering(false);
+      setYtError('Başka oynatılabilir sürüm bulunamadı.');
+    }
+  }, []);
+
+  // Poll YouTube playback progress & keep last known position fresh
   useEffect(() => {
     if (!track || !isYtTrack) return;
     const id = window.setInterval(() => {
@@ -475,13 +624,151 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       try {
         const t = p.getCurrentTime();
         const d = p.getDuration();
-        if (Number.isFinite(t) && t >= 0) setCurrentTime(t);
-        if (Number.isFinite(d) && d > 0) setDuration(d);
+        if (Number.isFinite(t) && t >= 0) {
+          // Protect against iframe temporarily reporting 0 during lock/unlock reset
+          if (!(pendingResumeTimeRef.current !== null && pendingResumeTimeRef.current > 2 && t < 1.5)) {
+            lastKnownTimeRef.current = t;
+            setCurrentTime(t);
+          }
+        }
+        if (Number.isFinite(d) && d > 0) {
+          lastKnownDurationRef.current = d;
+          setDuration(d);
+        }
+        if (
+          'mediaSession' in navigator &&
+          typeof navigator.mediaSession.setPositionState === 'function' &&
+          lastKnownDurationRef.current > 0
+        ) {
+          try {
+            navigator.mediaSession.setPositionState({
+              duration: lastKnownDurationRef.current,
+              position: Math.min(lastKnownTimeRef.current, lastKnownDurationRef.current),
+              playbackRate: 1,
+            });
+          } catch {
+            // ignore unsupported positionState updates
+          }
+        }
       } catch {
         // ignore
       }
     }, 400);
     return () => window.clearInterval(id);
+  }, [track?.id, isYtTrack]);
+
+  // Recover seamlessly after screen lock / unlock without restarting from 0:00
+  useEffect(() => {
+    if (!track) return;
+
+    const snapshotPosition = () => {
+      if (userWantsPlayingRef.current || shouldPlayRef.current) {
+        wasPlayingWhenHiddenRef.current = true;
+      }
+      if (!previewFallbackActiveRef.current && isYtTrack && ytPlayerRef.current && ytReadyRef.current) {
+        try {
+          const t = ytPlayerRef.current.getCurrentTime();
+          if (Number.isFinite(t) && t > 0.5) {
+            lastKnownTimeRef.current = t;
+          }
+        } catch {
+          // ignore
+        }
+      } else if (previewAudioRef.current) {
+        const t = previewAudioRef.current.currentTime;
+        if (Number.isFinite(t) && t > 0.5) {
+          lastKnownTimeRef.current = t;
+        }
+      }
+      if (lastKnownTimeRef.current > 1.5) {
+        pendingResumeTimeRef.current = lastKnownTimeRef.current;
+      }
+    };
+
+    const timers: number[] = [];
+    const clearTimers = () => {
+      while (timers.length > 0) {
+        const tid = timers.pop();
+        if (tid !== undefined) window.clearTimeout(tid);
+      }
+    };
+
+    const recoverPlayback = () => {
+      clearTimers();
+      const savedPos = lastKnownTimeRef.current;
+      const shouldResume = wasPlayingWhenHiddenRef.current || userWantsPlayingRef.current;
+
+      if (!shouldResume) {
+        wasPlayingWhenHiddenRef.current = false;
+        return;
+      }
+
+      if (savedPos > 1.5) {
+        pendingResumeTimeRef.current = savedPos;
+      }
+
+      const restoreOnce = () => {
+        if (!wasPlayingWhenHiddenRef.current && !userWantsPlayingRef.current) return;
+        if (previewFallbackActiveRef.current || !isYtTrack) {
+          const audio = previewAudioRef.current;
+          if (!audio) return;
+          if (savedPos > 1.5 && Math.abs(audio.currentTime - savedPos) > 2) {
+            try {
+              audio.currentTime = savedPos;
+            } catch {
+              // ignore
+            }
+          }
+          if (audio.paused) {
+            audio.play().catch(() => {});
+          }
+          return;
+        }
+
+        const p = ytPlayerRef.current;
+        if (!p || !ytReadyRef.current) return;
+        try {
+          const nowPos = p.getCurrentTime();
+          const state = p.getPlayerState();
+          const st = window.YT?.PlayerState;
+          if (savedPos > 2 && (!Number.isFinite(nowPos) || Math.abs(nowPos - savedPos) > 3)) {
+            p.seekTo(savedPos, true);
+            setCurrentTime(savedPos);
+          }
+          if (!st || state !== st.PLAYING) {
+            p.playVideo();
+            onSetPlayingRef.current(true);
+          } else {
+            wasPlayingWhenHiddenRef.current = false;
+          }
+        } catch {
+          // ignore
+        }
+      };
+
+      restoreOnce();
+      timers.push(window.setTimeout(restoreOnce, 350));
+      timers.push(window.setTimeout(restoreOnce, 1000));
+    };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        clearTimers();
+        snapshotPosition();
+      } else {
+        recoverPlayback();
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pagehide', snapshotPosition);
+    window.addEventListener('pageshow', recoverPlayback);
+    return () => {
+      clearTimers();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pagehide', snapshotPosition);
+      window.removeEventListener('pageshow', recoverPlayback);
+    };
   }, [track?.id, isYtTrack]);
 
   // Media Session integration for lock-screen controls
@@ -491,12 +778,19 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       navigator.mediaSession.metadata = new MediaMetadata({
         title: track.title,
         artist: track.artist,
-        album: 'TV&RADYO TR Müzik',
+        album: 'TR+ Müzik',
         artwork: track.artwork ? [{ src: track.artwork, sizes: '512x512', type: 'image/jpeg' }] : [],
       });
       navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
-      navigator.mediaSession.setActionHandler('play', () => onSetPlayingRef.current(true));
-      navigator.mediaSession.setActionHandler('pause', () => onSetPlayingRef.current(false));
+      navigator.mediaSession.setActionHandler('play', () => {
+        userWantsPlayingRef.current = true;
+        onSetPlayingRef.current(true);
+      });
+      navigator.mediaSession.setActionHandler('pause', () => {
+        userWantsPlayingRef.current = false;
+        wasPlayingWhenHiddenRef.current = false;
+        onSetPlayingRef.current(false);
+      });
       navigator.mediaSession.setActionHandler('previoustrack', () => onPrevRef.current());
       navigator.mediaSession.setActionHandler('nexttrack', () => onNextRef.current(false));
       navigator.mediaSession.setActionHandler('seekto', (details) => {
@@ -517,6 +811,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     (sec: number) => {
       setSeekingValue(null);
       setCurrentTime(sec);
+      lastKnownTimeRef.current = sec;
+      pendingResumeTimeRef.current = null;
       if (!previewFallbackActiveRef.current && isYtTrack && ytPlayerRef.current && ytReadyRef.current) {
         try {
           ytPlayerRef.current.seekTo(sec, true);
@@ -584,7 +880,11 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         onWaiting={() => setIsBuffering(true)}
         onCanPlay={() => setIsBuffering(false)}
         onTimeUpdate={(e) => {
-          if (!isYtTrack || previewFallbackActiveRef.current) setCurrentTime(e.currentTarget.currentTime);
+          if (!isYtTrack || previewFallbackActiveRef.current) {
+            const t = e.currentTarget.currentTime;
+            lastKnownTimeRef.current = t;
+            setCurrentTime(t);
+          }
         }}
         onLoadedMetadata={(e) => {
           if ((!isYtTrack || previewFallbackActiveRef.current) && Number.isFinite(e.currentTarget.duration)) {
@@ -785,18 +1085,29 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           {isExpanded && (
             <div className="space-y-4">
               {ytError && (
-                <div className="rounded-xl bg-amber-500/15 border border-amber-500/30 px-3 py-2 text-xs text-amber-800 dark:text-amber-200 flex items-center justify-between gap-2">
-                  <span>{ytError}</span>
-                  {track.ytId && (
-                    <a
-                      href={`https://www.youtube.com/watch?v=${encodeURIComponent(track.ytId)}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="font-bold underline shrink-0"
-                    >
-                      YouTube'da aç
-                    </a>
-                  )}
+                <div className="rounded-xl bg-amber-500/15 border border-amber-500/30 px-3 py-2 text-xs text-amber-800 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2">
+                  <span className="flex-1 min-w-[160px]">{ytError}</span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {track.source === 'youtube' && (
+                      <button
+                        type="button"
+                        onClick={() => void handleManualTryAlternate()}
+                        className="font-bold underline cursor-pointer"
+                      >
+                        Alternatif dene
+                      </button>
+                    )}
+                    {track.ytId && (
+                      <a
+                        href={`https://www.youtube.com/watch?v=${encodeURIComponent(track.ytId)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-bold underline"
+                      >
+                        YouTube'da aç
+                      </a>
+                    )}
+                  </div>
                 </div>
               )}
 

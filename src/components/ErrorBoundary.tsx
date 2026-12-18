@@ -2,6 +2,7 @@ import React from 'react';
 
 interface ErrorBoundaryState {
   hasError: boolean;
+  errorMessage: string;
 }
 
 export class ErrorBoundary extends React.Component<
@@ -10,14 +11,23 @@ export class ErrorBoundary extends React.Component<
 > {
   constructor(props: { children: React.ReactNode }) {
     super(props);
-    this.state = { hasError: false };
+    this.state = { hasError: false, errorMessage: '' };
   }
 
-  static getDerivedStateFromError(): ErrorBoundaryState {
-    return { hasError: true };
+  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    return {
+      hasError: true,
+      errorMessage: error?.message ? String(error.message).slice(0, 180) : '',
+    };
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
+    try {
+      const bootEl = document.getElementById('boot-splash');
+      if (bootEl) bootEl.remove();
+    } catch {
+      // ignore
+    }
     console.error('Application error caught by ErrorBoundary:', error, info);
   }
 
@@ -30,6 +40,11 @@ export class ErrorBoundary extends React.Component<
             <p className="text-sm text-slate-600 dark:text-slate-300">
               Uygulama beklenmeyen bir hatayla karşılaştı. Sayfayı yenileyerek kaldığın yerden devam edebilirsin.
             </p>
+            {this.state.errorMessage && (
+              <p className="text-xs text-rose-600 dark:text-rose-400 break-words">
+                {this.state.errorMessage}
+              </p>
+            )}
             <button
               type="button"
               onClick={() => window.location.reload()}

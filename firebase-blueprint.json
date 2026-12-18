@@ -82,6 +82,14 @@
           "type": "object",
           "description": "Nullable alarm configuration { time, uuid, kind, label, fadeIn, repeat, fired }."
         },
+        "dataSaverMode": {
+          "type": "boolean",
+          "description": "Low-data streaming preference."
+        },
+        "tvReminders": {
+          "type": "array",
+          "description": "Saved TV program reminders (max 30)."
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time"
@@ -152,6 +160,98 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "MusicPlaylist": {
+      "title": "MusicPlaylist",
+      "description": "Custom user-created music playlist synced across devices.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "tracks": {
+          "type": "array",
+          "description": "Ordered list of sanitized music tracks in this playlist (max 200)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "name", "tracks", "createdAt", "updatedAt"]
+    },
+    "LikedSong": {
+      "title": "LikedSong",
+      "description": "User-liked song from music hub or live radio, synced across devices.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "song": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "stationName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "stationUuid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "artwork": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "ytId": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "previewUrl": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "timestamp": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "song",
+        "stationName",
+        "stationUuid",
+        "artwork",
+        "ytId",
+        "previewUrl",
+        "timestamp",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -161,11 +261,19 @@
     },
     "/users/{userId}/sync/preferences": {
       "schema": { "$ref": "#/entities/UserPreferences" },
-      "description": "Synced radio preferences, ordered favorites, recents, EQ preset, volume, and alarm."
+      "description": "Synced radio preferences, ordered favorites, recents, EQ preset, volume, alarm, data saver, and TV reminders."
     },
     "/users/{userId}/customStations/{stationId}": {
       "schema": { "$ref": "#/entities/CustomStation" },
       "description": "Custom radio stations added by the user."
+    },
+    "/users/{userId}/musicPlaylists/{playlistId}": {
+      "schema": { "$ref": "#/entities/MusicPlaylist" },
+      "description": "Custom music playlists created by the user."
+    },
+    "/users/{userId}/likedSongs/{songId}": {
+      "schema": { "$ref": "#/entities/LikedSong" },
+      "description": "Liked songs saved by the user."
     }
   }
 }
