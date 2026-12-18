@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   AlignLeft,
   Check,
@@ -102,13 +102,22 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const [lyricsLoading, setLyricsLoading] = useState(false);
   const [lyricsForKey, setLyricsForKey] = useState('');
   const [seekingValue, setSeekingValue] = useState<number | null>(null);
+  const [previewFallbackActive, setPreviewFallbackActive] = useState(false);
+  const [slotRect, setSlotRect] = useState<{
+    top: number;
+    left: number;
+    width: number;
+    height: number;
+  } | null>(null);
 
   const ytHostRef = useRef<HTMLDivElement | null>(null);
+  const videoSlotRef = useRef<HTMLDivElement | null>(null);
   const ytPlayerRef = useRef<YTPlayerInstance | null>(null);
   const ytReadyRef = useRef(false);
   const currentYtLoadedRef = useRef<string>('');
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const shouldPlayRef = useRef(isPlaying);
+  const mutedRef = useRef(muted);
   const repeatRef = useRef(repeat);
   const onNextRef = useRef(onNext);
   const onPrevRef = useRef(onPrev);
@@ -119,6 +128,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const failedYtIdsRef = useRef<Set<string>>(new Set());
   const retryingAltRef = useRef<string | null>(null);
   const previewFallbackActiveRef = useRef(false);
+  const showVideoFrameRef = useRef(showVideoFrame);
   const lastKnownTimeRef = useRef(0);
   const lastKnownDurationRef = useRef(0);
   const userWantsPlayingRef = useRef(isPlaying);
@@ -131,6 +141,12 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       userWantsPlayingRef.current = isPlaying;
     }
   }, [isPlaying]);
+  useEffect(() => {
+    mutedRef.current = muted;
+  }, [muted]);
+  useEffect(() => {
+    showVideoFrameRef.current = showVideoFrame;
+  }, [showVideoFrame]);
   useEffect(() => {
     repeatRef.current = repeat;
   }, [repeat]);
@@ -168,6 +184,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     setSeekingValue(null);
     setYtError(null);
     previewFallbackActiveRef.current = false;
+    setPreviewFallbackActive(false);
     retryingAltRef.current = null;
     lastKnownTimeRef.current = 0;
     lastKnownDurationRef.current = 0;
@@ -179,13 +196,15 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     }
   }, [track?.id, track?.ytId]);
 
-  // Helper to play/pause preview <audio> fallback
+  // Helper to play/pause direct <audio> stream (only for preview-only tracks without YouTube)
   useEffect(() => {
     const audio = previewAudioRef.current;
     if (!audio) return;
     if (!track || track.source !== 'preview' || !track.previewUrl) {
-      if (!audio.paused) audio.pause();
-      audio.removeAttribute('src');
+      if (!previewFallbackActiveRef.current) {
+        if (!audio.paused) audio.pause();
+        audio.removeAttribute('src');
+      }
       if (track && track.source === 'youtube' && !track.ytId) {
         setIsBuffering(true);
         setYtError(null);
@@ -198,19 +217,22 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     setIsBuffering(true);
     setYtError(null);
     audio.src = track.previewUrl;
-    audio.muted = muted;
+    audio.muted = mutedRef.current;
     if (isPlaying) {
       audio.play().catch(() => {
         setIsBuffering(false);
         onSetPlayingRef.current(false);
       });
+    } else {
+      setIsBuffering(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [track?.id, track?.source, isYtTrack, track?.previewUrl]);
 
   useEffect(() => {
     const audio = previewAudioRef.current;
-    if (!audio || track?.source !== 'preview' || !track?.previewUrl) return;
+    if (!audio || !track?.previewUrl) return;
+    if (track.source !== 'preview' && !previewFallbackActiveRef.current) return;
     audio.muted = muted;
     if (isPlaying) {
       audio.play().catch(() => onSetPlayingRef.current(false));
@@ -218,6 +240,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       audio.pause();
     }
   }, [isPlaying, track?.source, track?.previewUrl, muted]);
+
+
 
   // Initialize / reuse YouTube IFrame Player safely (destroys stale ref when player closes!)
   useEffect(() => {
@@ -252,9 +276,15 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     }
 
     let cancelled = false;
-    setIsBuffering(true);
+    const isAlreadyLoadedReady = Boolean(
+      ytPlayerRef.current && ytReadyRef.current && currentYtLoadedRef.current === ytVideoId
+    );
+    if (!isAlreadyLoadedReady) {
+      setIsBuffering(true);
+    }
     setYtError(null);
     previewFallbackActiveRef.current = false;
+    setPreviewFallbackActive(false);
 
     const handleYtFailure = async (code: number) => {
       const active = trackRef.current;
@@ -306,8 +336,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       retryingAltRef.current = null;
       if (active.previewUrl && previewAudioRef.current) {
         previewFallbackActiveRef.current = true;
+        setPreviewFallbackActive(true);
         setYtError('Tam sürüm gömülemedi, 30 sn önizleme çalınıyor.');
         previewAudioRef.current.src = active.previewUrl;
+        previewAudioRef.current.muted = mutedRef.current;
         previewAudioRef.current.play().catch(() => setIsBuffering(false));
         return;
       }
@@ -321,44 +353,101 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       onNotifyRef.current?.('Bu şarkı oynatılamıyor, sıradakine geçebilirsin');
     };
 
+    const createEmbedIframe = (videoId: string, autoplay: boolean) => {
+      const iframe = document.createElement('iframe');
+      iframe.id = 'trplus-yt-player-iframe';
+      iframe.src = `https://www.youtube.com/embed/${encodeURIComponent(
+        videoId
+      )}?enablejsapi=1&playsinline=1&rel=0&modestbranding=1&controls=1&fs=1&iv_load_policy=3&hl=tr&autoplay=${
+        autoplay ? 1 : 0
+      }`;
+      iframe.title = trackRef.current?.title || 'TR+ Müzik';
+      iframe.setAttribute('data-video-id', videoId);
+      iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+      iframe.setAttribute(
+        'allow',
+        'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share'
+      );
+      iframe.setAttribute('allowfullscreen', 'true');
+      iframe.setAttribute('frameborder', '0');
+      iframe.className = 'w-full h-full border-0 block';
+      return iframe;
+    };
+
     const mountOrLoad = async () => {
       try {
-        const YT = await loadYouTubeIframeApi();
         if (cancelled || !ytHostRef.current) return;
 
         // Guard against stale player ref whose iframe was unmounted
-        const hasLiveIframe = Boolean(ytHostRef.current.querySelector('iframe'));
-        if (ytPlayerRef.current && !hasLiveIframe) {
+        const existingIframe = ytHostRef.current.querySelector('iframe');
+        if (ytPlayerRef.current && !existingIframe) {
           destroyPlayer();
         }
 
-        if (!ytPlayerRef.current) {
-          const inner = document.createElement('div');
-          inner.style.width = '100%';
-          inner.style.height = '100%';
-          ytHostRef.current.innerHTML = '';
-          ytHostRef.current.appendChild(inner);
+        // Reuse live ready player when switching tracks
+        if (ytPlayerRef.current && ytReadyRef.current) {
+          if (currentYtLoadedRef.current !== ytVideoId) {
+            currentYtLoadedRef.current = ytVideoId;
+            try {
+              if (shouldPlayRef.current) {
+                ytPlayerRef.current.loadVideoById(ytVideoId);
+              } else {
+                ytPlayerRef.current.cueVideoById(ytVideoId);
+              }
+              return;
+            } catch {
+              destroyPlayer();
+            }
+          } else {
+            if (shouldPlayRef.current) {
+              try {
+                ytPlayerRef.current.playVideo();
+              } catch {
+                // ignore
+              }
+            }
+            return;
+          }
+        }
 
+        // Mount iframe IMMEDIATELY with referrerpolicy & allow BEFORE awaiting JS API
+        // so Safari / iOS WebViews always see a playable embed right away
+        let iframe = ytHostRef.current.querySelector('iframe') as HTMLIFrameElement | null;
+        if (!iframe || iframe.getAttribute('data-video-id') !== ytVideoId) {
+          destroyPlayer();
+          iframe = createEmbedIframe(ytVideoId, shouldPlayRef.current);
+          ytHostRef.current.innerHTML = '';
+          ytHostRef.current.appendChild(iframe);
           currentYtLoadedRef.current = ytVideoId;
-          ytPlayerRef.current = new YT.Player(inner, {
-            width: '100%',
-            height: '100%',
-            videoId: ytVideoId,
-            playerVars: {
-              autoplay: shouldPlayRef.current ? 1 : 0,
-              playsinline: 1,
-              rel: 0,
-              modestbranding: 1,
-              controls: 1,
-              fs: 1,
-              iv_load_policy: 3,
-              hl: 'tr',
-            },
+        }
+
+        let YT: Awaited<ReturnType<typeof loadYouTubeIframeApi>>;
+        try {
+          YT = await loadYouTubeIframeApi();
+        } catch {
+          if (!cancelled) {
+            // Keep the mounted iframe live so user can tap Play directly!
+            setIsBuffering(false);
+          }
+          return;
+        }
+
+        if (
+          cancelled ||
+          !ytHostRef.current ||
+          !iframe.isConnected ||
+          currentYtLoadedRef.current !== ytVideoId
+        ) {
+          return;
+        }
+
+        if (!ytPlayerRef.current) {
+          ytPlayerRef.current = new YT.Player(iframe, {
             events: {
               onReady: (ev) => {
                 ytReadyRef.current = true;
                 try {
-                  if (muted) ev.target.mute();
+                  if (mutedRef.current) ev.target.mute();
                   else ev.target.unMute();
                   const resumeAt = pendingResumeTimeRef.current ?? (lastKnownTimeRef.current > 2 ? lastKnownTimeRef.current : 0);
                   if (resumeAt > 1.5) {
@@ -461,26 +550,11 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
               },
             },
           });
-        } else if (ytReadyRef.current) {
-          if (currentYtLoadedRef.current !== ytVideoId) {
-            currentYtLoadedRef.current = ytVideoId;
-            if (shouldPlayRef.current) {
-              ytPlayerRef.current.loadVideoById(ytVideoId);
-            } else {
-              ytPlayerRef.current.cueVideoById(ytVideoId);
-            }
-          } else if (shouldPlayRef.current) {
-            try {
-              ytPlayerRef.current.playVideo();
-            } catch {
-              // ignore
-            }
-          }
         }
       } catch {
         if (!cancelled) {
           setIsBuffering(false);
-          setYtError('Müzik oynatıcı başlatılamadı.');
+          setYtError('Başlatmak için yukarıdaki oynatıcıya dokun.');
         }
       }
     };
@@ -490,7 +564,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [Boolean(track), isYtTrack, ytVideoId]);
+  }, [Boolean(track), isYtTrack, ytVideoId, showVideoFrame]);
 
   // Sync play/pause for YouTube player (or preview fallback) when toggled from app UI
   useEffect(() => {
@@ -543,7 +617,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     };
   }, []);
 
-  // Startup watchdog: retry playVideo if stuck buffering/unstarted, then surface helpful alternate prompt
+  // Startup watchdog: retry YouTube playVideo cleanly, never force-hijack with 30s preview.
   useEffect(() => {
     if (!track || !isYtTrack || !ytVideoId || !isPlaying || previewFallbackActiveRef.current) return;
     const retryTimer = window.setTimeout(() => {
@@ -559,24 +633,76 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       } catch {
         // ignore
       }
-    }, 4500);
+    }, 2800);
 
     const warnTimer = window.setTimeout(() => {
       if (document.hidden || previewFallbackActiveRef.current) return;
       const p = ytPlayerRef.current;
       const st = window.YT?.PlayerState;
-      const state = p && ytReadyRef.current ? p.getPlayerState() : -1;
-      if (!st || state !== st.PLAYING) {
-        setIsBuffering(false);
-        setYtError('Yavaş açılıyor veya engelli olabilir. Alternatif sürüm deneyebilirsin.');
+      let state = -1;
+      try {
+        state = p && ytReadyRef.current ? p.getPlayerState() : -1;
+      } catch {
+        state = -1;
       }
-    }, 8500);
+      if (st && (state === st.PLAYING || state === st.PAUSED)) return;
+
+      setIsBuffering(false);
+      setYtError(
+        showVideoFrameRef.current
+          ? 'Başlatmak için yukarıdaki oynatıcıya dokun.'
+          : 'Telefon arka planda YouTube sesini başlatmadı.'
+      );
+    }, 5500);
 
     return () => {
       window.clearTimeout(retryTimer);
       window.clearTimeout(warnTimer);
     };
   }, [track?.id, ytVideoId, isYtTrack, isPlaying]);
+
+  const handleSwitchToFullClip = useCallback(() => {
+    previewFallbackActiveRef.current = false;
+    setPreviewFallbackActive(false);
+    setYtError(null);
+    const audio = previewAudioRef.current;
+    if (audio) {
+      if (!audio.paused) audio.pause();
+      audio.removeAttribute('src');
+    }
+    setShowVideoFrame(true);
+    onSetPlayingRef.current(true);
+  }, []);
+
+  const handleManualPlayPreview = useCallback(() => {
+    const active = trackRef.current;
+    const audio = previewAudioRef.current;
+    if (!active?.previewUrl || !audio) return;
+    if (ytPlayerRef.current && ytReadyRef.current) {
+      try {
+        ytPlayerRef.current.pauseVideo();
+      } catch {
+        // ignore
+      }
+    }
+    previewFallbackActiveRef.current = true;
+    setPreviewFallbackActive(true);
+    setShowVideoFrame(false);
+    setIsBuffering(true);
+    setYtError('30 sn önizleme çalınıyor.');
+    audio.src = active.previewUrl;
+    audio.muted = mutedRef.current;
+    audio
+      .play()
+      .then(() => {
+        setIsBuffering(false);
+        onSetPlayingRef.current(true);
+      })
+      .catch(() => {
+        setIsBuffering(false);
+        setYtError('Önizleme başlatılamadı. Tekrar dokunabilirsin.');
+      });
+  }, []);
 
   const handleManualTryAlternate = useCallback(async () => {
     const active = trackRef.current;
@@ -594,6 +720,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     );
     if (alt && alt.ytId) {
       retryingAltRef.current = null;
+      previewFallbackActiveRef.current = false;
+      setPreviewFallbackActive(false);
       setYtError(null);
       const updated: MusicTrack = {
         ...active,
@@ -605,8 +733,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       onReplaceTrackRef.current?.(active.id, updated);
     } else if (active.previewUrl && previewAudioRef.current) {
       previewFallbackActiveRef.current = true;
+      setPreviewFallbackActive(true);
       setYtError('Alternatif tam sürüm bulunamadı, 30 sn önizleme çalınıyor.');
       previewAudioRef.current.src = active.previewUrl;
+      previewAudioRef.current.muted = mutedRef.current;
       previewAudioRef.current.play().catch(() => setIsBuffering(false));
     } else {
       setIsBuffering(false);
@@ -856,6 +986,43 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     };
   }, [drawer, track, lyricsForKey]);
 
+  const shouldShowYtOverlay = Boolean(track && isExpanded && isYtTrack && showVideoFrame);
+
+  useLayoutEffect(() => {
+    if (!shouldShowYtOverlay) {
+      setSlotRect(null);
+      return;
+    }
+    const measure = () => {
+      const el = videoSlotRef.current;
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        setSlotRect({
+          top: Math.round(r.top),
+          left: Math.round(r.left),
+          width: Math.round(r.width),
+          height: Math.round(r.height),
+        });
+      }
+    };
+    measure();
+    const rafId = window.requestAnimationFrame(measure);
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && videoSlotRef.current) {
+      ro = new ResizeObserver(measure);
+      ro.observe(videoSlotRef.current);
+    }
+    window.addEventListener('resize', measure);
+    window.addEventListener('orientationchange', measure);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      ro?.disconnect();
+      window.removeEventListener('resize', measure);
+      window.removeEventListener('orientationchange', measure);
+    };
+  }, [shouldShowYtOverlay, drawer, track?.id]);
+
   const activeLiked = track ? likedSongsSet.has(getMusicSearchKey(track.artist, track.title)) : false;
   const displayedTime = seekingValue !== null ? seekingValue : currentTime;
   const progressPct = duration > 0 ? Math.min(100, Math.max(0, (displayedTime / duration) * 100)) : 0;
@@ -901,7 +1068,30 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         className="hidden"
       />
 
-      {/* Single persistent container: morphs cleanly between mini-bar and full-screen sheet so YouTube iframe NEVER reloads */}
+      {/* Single persistent YT iframe host outside mini-bar overflow/backdrop clipping so it stays >=280x200px & NEVER reloads */}
+      <div
+        ref={ytHostRef}
+        aria-hidden={!shouldShowYtOverlay}
+        className={
+          shouldShowYtOverlay
+            ? 'fixed z-[76] rounded-3xl overflow-hidden bg-black shadow-2xl ring-1 ring-black/10 dark:ring-white/15 opacity-100 pointer-events-auto'
+            : 'fixed right-2 bottom-[calc(4.5rem+max(0.5rem,env(safe-area-inset-bottom)))] w-[280px] h-[200px] rounded-2xl overflow-hidden opacity-[0.005] pointer-events-none z-[1]'
+        }
+        style={
+          shouldShowYtOverlay && slotRect
+            ? {
+                top: `${slotRect.top}px`,
+                left: `${slotRect.left}px`,
+                width: `${slotRect.width}px`,
+                height: `${slotRect.height}px`,
+              }
+            : shouldShowYtOverlay
+              ? { top: '76px', left: '20px', width: 'calc(100vw - 40px)', height: '200px' }
+              : undefined
+        }
+      />
+
+      {/* Single persistent container: morphs cleanly between mini-bar and full-screen sheet */}
       <div
         role={isExpanded ? 'dialog' : 'region'}
         aria-modal={isExpanded}
@@ -932,7 +1122,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
         {/* Expanded Top Header */}
         {isExpanded && (
-          <div className="relative z-10 flex items-center justify-between px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-2">
+          <div className="relative z-10 flex items-center justify-between px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-2 shrink-0">
             <button
               type="button"
               onClick={() => onToggleExpand(false)}
@@ -944,7 +1134,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
             <div className="text-center min-w-0 px-2">
               <div className="text-[11px] font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400">
-                {track.source === 'youtube' ? 'Müzik Çalıyor' : 'Önizleme Çalıyor'}
+                {track.source === 'youtube' && !previewFallbackActive
+                  ? 'Müzik Çalıyor'
+                  : '30 sn Önizleme'}
               </div>
               <div className="text-xs text-stone-500 dark:text-stone-400 truncate">
                 Sıra {currentIndex + 1} / {queue.length}
@@ -955,7 +1147,13 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
               {isYtTrack && (
                 <button
                   type="button"
-                  onClick={() => setShowVideoFrame((v) => !v)}
+                  onClick={() => {
+                    if (showVideoFrame) {
+                      setShowVideoFrame(false);
+                    } else {
+                      handleSwitchToFullClip();
+                    }
+                  }}
                   aria-label={showVideoFrame ? 'Kapağı göster' : 'Klibi göster'}
                   className={`min-h-[38px] px-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition ${
                     showVideoFrame
@@ -979,41 +1177,36 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           </div>
         )}
 
+        {/* Fixed non-scrolling YouTube slot in expanded Klip mode so persistent overlay stays pixel-aligned */}
+        {shouldShowYtOverlay && (
+          <div className="relative z-10 px-5 pt-1 pb-2 max-w-lg w-full mx-auto shrink-0">
+            <div
+              ref={videoSlotRef}
+              className="w-full aspect-video rounded-3xl bg-black/90 ring-1 ring-black/10 dark:ring-white/15"
+            />
+          </div>
+        )}
+
         {/* Main Layout wrapper: row in mini-mode, centered column in expanded mode */}
         <div
           className={
             isExpanded
-              ? 'relative z-10 flex-1 overflow-y-auto px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] flex flex-col justify-between max-w-lg w-full mx-auto gap-4'
+              ? 'relative z-10 flex-1 min-h-0 overflow-y-auto px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] flex flex-col justify-between max-w-lg w-full mx-auto gap-4'
               : 'flex items-center gap-2.5 px-2.5 py-2'
           }
         >
-          {/* Media Frame (Single DOM host keeps YT iframe intact across expand/collapse!) */}
-          <div
-            onClick={() => {
-              if (!isExpanded) onToggleExpand(true);
-            }}
-            className={
-              isExpanded
-                ? `relative mx-auto mt-1 shrink-0 overflow-hidden rounded-3xl shadow-2xl ring-1 ring-black/10 dark:ring-white/15 bg-black transition-all ${
-                    isYtTrack && showVideoFrame
-                      ? 'w-full aspect-video'
-                      : 'w-[min(64vw,268px)] aspect-square'
-                  }`
-                : 'relative w-12 h-12 rounded-xl overflow-hidden shrink-0 ring-1 ring-black/10 dark:ring-white/15 bg-black cursor-pointer'
-            }
-          >
-            {/* Always-mounted YT iframe host */}
+          {/* Artwork Frame (shown in mini-bar and expanded Kapak/Preview mode) */}
+          {!shouldShowYtOverlay && (
             <div
-              ref={ytHostRef}
-              className={`absolute inset-0 w-full h-full ${
-                isExpanded && isYtTrack && showVideoFrame
-                  ? 'opacity-100 pointer-events-auto z-10'
-                  : 'opacity-0 pointer-events-none z-0'
-              }`}
-            />
-
-            {/* Cover artwork layered above when in Kapak or Mini mode */}
-            {(!isExpanded || !isYtTrack || !showVideoFrame) && (
+              onClick={() => {
+                if (!isExpanded) onToggleExpand(true);
+              }}
+              className={
+                isExpanded
+                  ? 'relative mx-auto mt-1 shrink-0 overflow-hidden rounded-3xl shadow-2xl ring-1 ring-black/10 dark:ring-white/15 bg-black w-[min(64vw,268px)] aspect-square'
+                  : 'relative w-12 h-12 rounded-xl overflow-hidden shrink-0 ring-1 ring-black/10 dark:ring-white/15 bg-black cursor-pointer'
+              }
+            >
               <div className="relative z-10 w-full h-full">
                 {track.artwork ? (
                   <img
@@ -1028,8 +1221,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                   </div>
                 )}
               </div>
-            )}
-          </div>
+            </div>
+          )}
 
           {/* Mini-bar track meta */}
           {!isExpanded && (
@@ -1087,8 +1280,26 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
               {ytError && (
                 <div className="rounded-xl bg-amber-500/15 border border-amber-500/30 px-3 py-2 text-xs text-amber-800 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2">
                   <span className="flex-1 min-w-[160px]">{ytError}</span>
-                  <div className="flex items-center gap-2 shrink-0">
-                    {track.source === 'youtube' && (
+                  <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                    {isYtTrack && !showVideoFrame && (
+                      <button
+                        type="button"
+                        onClick={handleSwitchToFullClip}
+                        className="font-bold underline cursor-pointer"
+                      >
+                        Tam sürümü aç
+                      </button>
+                    )}
+                    {track.previewUrl && !previewFallbackActive && (
+                      <button
+                        type="button"
+                        onClick={handleManualPlayPreview}
+                        className="font-bold underline cursor-pointer"
+                      >
+                        30 sn dinle
+                      </button>
+                    )}
+                    {track.source === 'youtube' && showVideoFrame && (
                       <button
                         type="button"
                         onClick={() => void handleManualTryAlternate()}

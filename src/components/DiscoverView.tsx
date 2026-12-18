@@ -23,13 +23,13 @@ import type {
   MusicTrack,
 } from '../types/radio';
 import {
-  chartSongToFallbackTrack,
   getCachedChartTrack,
   getMusicSearchKey,
   prefetchChartTracks,
   resolveFullTrackForChartSong,
   searchMusicTracks,
 } from '../utils/music';
+
 
 type DiscoverSubTab = 'music' | 'archive';
 type MusicMoodId =
@@ -260,7 +260,16 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
     };
     const baseQueue: MusicTrack[] = charts.map((c, i) => {
       if (i === idx) return activeItem;
-      return getCachedChartTrack(c) || chartSongToFallbackTrack(c);
+      return (
+        getCachedChartTrack(c) || {
+          id: `chart:${c.id}`,
+          title: c.title,
+          artist: c.artist,
+          artwork: c.artwork,
+          source: 'youtube',
+          previewUrl: c.previewUrl,
+        }
+      );
     });
     // Open player instantaneously (<16ms) to preserve mobile tap gesture and eliminate delay!
     onPlayQueue(baseQueue, idx, shuffle);

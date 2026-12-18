@@ -202,6 +202,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </section>
 
+
+
       {/* Görünüm */}
       <section>
         <h3 className="text-xs font-bold tracking-wider uppercase text-stone-500 dark:text-stone-400 px-1 mb-2">
