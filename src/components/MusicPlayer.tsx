@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AlignLeft,
   Check,
@@ -90,6 +90,13 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const track = currentIndex >= 0 && currentIndex < queue.length ? queue[currentIndex] : null;
   const isYtTrack = Boolean(track && track.source === 'youtube' && track.ytId);
   const ytVideoId = isYtTrack ? track!.ytId! : '';
+  const isAppleMobile = useMemo(() => {
+    if (typeof navigator === 'undefined') return false;
+    return (
+      /iP(ad|hone|od)/i.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+    );
+  }, []);
 
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -103,6 +110,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const [lyricsForKey, setLyricsForKey] = useState('');
   const [seekingValue, setSeekingValue] = useState<number | null>(null);
   const [previewFallbackActive, setPreviewFallbackActive] = useState(false);
+  const [ytAwaitingTap, setYtAwaitingTap] = useState(false);
   const [slotRect, setSlotRect] = useState<{
     top: number;
     left: number;
@@ -129,6 +137,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const retryingAltRef = useRef<string | null>(null);
   const previewFallbackActiveRef = useRef(false);
   const showVideoFrameRef = useRef(showVideoFrame);
+  const hasUnlockedYtGestureRef = useRef(false);
   const lastKnownTimeRef = useRef(0);
   const lastKnownDurationRef = useRef(0);
   const userWantsPlayingRef = useRef(isPlaying);
@@ -183,6 +192,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     setDuration(0);
     setSeekingValue(null);
     setYtError(null);
+    setYtAwaitingTap(false);
     previewFallbackActiveRef.current = false;
     setPreviewFallbackActive(false);
     retryingAltRef.current = null;
@@ -191,10 +201,14 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     pendingResumeTimeRef.current = null;
     wasPlayingWhenHiddenRef.current = false;
     if (!track) {
+      hasUnlockedYtGestureRef.current = false;
       setDrawer('none');
       setShowVideoFrame(false);
+    } else if (isAppleMobile && track.source === 'youtube' && !hasUnlockedYtGestureRef.current) {
+      // On iOS Safari/WebKit, initial full-song YouTube playback requires a direct tap on a visible frame
+      setShowVideoFrame(true);
     }
-  }, [track?.id, track?.ytId]);
+  }, [track?.id, track?.ytId, isAppleMobile]);
 
   // Helper to play/pause direct <audio> stream (only for preview-only tracks without YouTube)
   useEffect(() => {
@@ -456,6 +470,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                     pendingResumeTimeRef.current = null;
                   }
                   if (shouldPlayRef.current || wasPlayingWhenHiddenRef.current) {
+                    if (isAppleMobile && !hasUnlockedYtGestureRef.current) {
+                      setIsBuffering(false);
+                      setYtAwaitingTap(true);
+                    }
                     ev.target.playVideo();
                   }
                   const d = ev.target.getDuration();
@@ -471,7 +489,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                 const st = window.YT?.PlayerState;
                 if (!st) return;
                 if (ev.data === st.PLAYING) {
+                  hasUnlockedYtGestureRef.current = true;
                   setIsBuffering(false);
+                  setYtAwaitingTap(false);
                   setYtError(null);
                   const resumeAt = pendingResumeTimeRef.current;
                   try {
@@ -503,6 +523,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                 } else if (ev.data === st.CUED) {
                   setIsBuffering(false);
                   if (shouldPlayRef.current || wasPlayingWhenHiddenRef.current) {
+                    if (isAppleMobile && !hasUnlockedYtGestureRef.current) {
+                      setYtAwaitingTap(true);
+                      return;
+                    }
                     try {
                       const resumeAt = pendingResumeTimeRef.current ?? lastKnownTimeRef.current;
                       if (resumeAt > 1.5) {
@@ -524,6 +548,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                       // ignore
                     }
                     return;
+                  }
+                  if (isAppleMobile && !hasUnlockedYtGestureRef.current) {
+                    setYtAwaitingTap(true);
                   }
                   if (!previewFallbackActiveRef.current) {
                     userWantsPlayingRef.current = false;
@@ -617,9 +644,12 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     };
   }, []);
 
-  // Startup watchdog: retry YouTube playVideo cleanly, never force-hijack with 30s preview.
+  // Startup watchdog: keep spinner crisp and surface the sleek mini-player cleanly if iOS requires a tap.
   useEffect(() => {
     if (!track || !isYtTrack || !ytVideoId || !isPlaying || previewFallbackActiveRef.current) return;
+    const retryDelay = isAppleMobile ? 800 : 2200;
+    const settleDelay = showVideoFrame ? 1500 : isAppleMobile ? 1600 : 4500;
+
     const retryTimer = window.setTimeout(() => {
       if (document.hidden || previewFallbackActiveRef.current) return;
       const p = ytPlayerRef.current;
@@ -633,7 +663,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       } catch {
         // ignore
       }
-    }, 2800);
+    }, retryDelay);
 
     const warnTimer = window.setTimeout(() => {
       if (document.hidden || previewFallbackActiveRef.current) return;
@@ -648,18 +678,29 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       if (st && (state === st.PLAYING || state === st.PAUSED)) return;
 
       setIsBuffering(false);
-      setYtError(
-        showVideoFrameRef.current
-          ? 'Başlatmak için yukarıdaki oynatıcıya dokun.'
-          : 'Telefon arka planda YouTube sesini başlatmadı.'
-      );
-    }, 5500);
+      if (showVideoFrameRef.current) {
+        // Video frame is already visible right in front of the user — show a calm caption instead of a warning box
+        setYtAwaitingTap(true);
+        setYtError(null);
+        return;
+      }
+
+      if (isAppleMobile) {
+        // Seamlessly reveal the compact mini-player so 1 tap starts full playback without throwing an error
+        setShowVideoFrame(true);
+        setYtAwaitingTap(true);
+        setYtError(null);
+        return;
+      }
+
+      setYtError('Oynatıcı otomatik başlatılamadı.');
+    }, settleDelay);
 
     return () => {
       window.clearTimeout(retryTimer);
       window.clearTimeout(warnTimer);
     };
-  }, [track?.id, ytVideoId, isYtTrack, isPlaying]);
+  }, [track?.id, ytVideoId, isYtTrack, isPlaying, isAppleMobile, showVideoFrame]);
 
   const handleSwitchToFullClip = useCallback(() => {
     previewFallbackActiveRef.current = false;
@@ -1086,7 +1127,15 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                 height: `${slotRect.height}px`,
               }
             : shouldShowYtOverlay
-              ? { top: '76px', left: '20px', width: 'calc(100vw - 40px)', height: '200px' }
+              ? {
+                  top: '76px',
+                  left: '50%',
+                  transform: 'translateX(-50%)',
+                  width: 'min(88vw, 340px)',
+                  height: '191px',
+                  opacity: 0,
+                  pointerEvents: 'none',
+                }
               : undefined
         }
       />
@@ -1177,13 +1226,18 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           </div>
         )}
 
-        {/* Fixed non-scrolling YouTube slot in expanded Klip mode so persistent overlay stays pixel-aligned */}
+        {/* Compact centered YouTube mini-player slot so persistent overlay stays pixel-aligned & sleek */}
         {shouldShowYtOverlay && (
-          <div className="relative z-10 px-5 pt-1 pb-2 max-w-lg w-full mx-auto shrink-0">
+          <div className="relative z-10 px-5 pt-1 pb-1 max-w-lg w-full mx-auto shrink-0 flex flex-col items-center">
             <div
               ref={videoSlotRef}
-              className="w-full aspect-video rounded-3xl bg-black/90 ring-1 ring-black/10 dark:ring-white/15"
+              className="w-[min(88vw,340px)] aspect-video rounded-3xl bg-black/90 ring-1 ring-black/10 dark:ring-white/15 shadow-2xl"
             />
+            {ytAwaitingTap && (
+              <p className="mt-2 text-[11.5px] font-medium text-stone-500 dark:text-stone-400 text-center">
+                Tam sürümü başlatmak için oynatıcıya dokun · Küçültünce arkada çalar
+              </p>
+            )}
           </div>
         )}
 
@@ -1243,7 +1297,14 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             <div className="flex items-center gap-0.5 shrink-0">
               <button
                 type="button"
-                onClick={onTogglePlay}
+                onClick={() => {
+                  if (isAppleMobile && isYtTrack && ytAwaitingTap) {
+                    setShowVideoFrame(true);
+                    onToggleExpand(true);
+                    return;
+                  }
+                  onTogglePlay();
+                }}
                 aria-label={isPlaying ? 'Duraklat' : 'Çal'}
                 className="min-w-[40px] min-h-[40px] rounded-full bg-rose-600 text-white flex items-center justify-center cursor-pointer active:scale-95 transition"
               >
@@ -1278,14 +1339,14 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           {isExpanded && (
             <div className="space-y-4">
               {ytError && (
-                <div className="rounded-xl bg-amber-500/15 border border-amber-500/30 px-3 py-2 text-xs text-amber-800 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2">
-                  <span className="flex-1 min-w-[160px]">{ytError}</span>
-                  <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                <div className="rounded-2xl bg-stone-200/70 dark:bg-white/[0.07] border border-stone-300/70 dark:border-white/10 px-3.5 py-2.5 text-xs text-stone-700 dark:text-stone-200 flex flex-wrap items-center justify-between gap-2">
+                  <span className="flex-1 min-w-[160px] font-medium">{ytError}</span>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
                     {isYtTrack && !showVideoFrame && (
                       <button
                         type="button"
                         onClick={handleSwitchToFullClip}
-                        className="font-bold underline cursor-pointer"
+                        className="px-2.5 py-1 rounded-lg bg-rose-600 text-white font-bold cursor-pointer"
                       >
                         Tam sürümü aç
                       </button>
@@ -1294,16 +1355,16 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                       <button
                         type="button"
                         onClick={handleManualPlayPreview}
-                        className="font-bold underline cursor-pointer"
+                        className="px-2.5 py-1 rounded-lg bg-stone-300/70 dark:bg-white/10 font-bold cursor-pointer"
                       >
-                        30 sn dinle
+                        30 sn önizleme
                       </button>
                     )}
                     {track.source === 'youtube' && showVideoFrame && (
                       <button
                         type="button"
                         onClick={() => void handleManualTryAlternate()}
-                        className="font-bold underline cursor-pointer"
+                        className="px-2.5 py-1 rounded-lg bg-stone-300/70 dark:bg-white/10 font-bold cursor-pointer"
                       >
                         Alternatif dene
                       </button>
@@ -1313,9 +1374,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                         href={`https://www.youtube.com/watch?v=${encodeURIComponent(track.ytId)}`}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="font-bold underline"
+                        className="font-bold underline px-1"
                       >
-                        YouTube'da aç
+                        YouTube
                       </a>
                     )}
                   </div>
