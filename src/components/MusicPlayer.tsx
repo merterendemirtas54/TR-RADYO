@@ -1,0 +1,1195 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  AlignLeft,
+  Check,
+  ChevronDown,
+  ExternalLink,
+  Heart,
+  ListMusic,
+  ListPlus,
+  Loader2,
+  Music2,
+  Pause,
+  Play,
+  Plus,
+  Repeat,
+  Repeat1,
+  Shuffle,
+  SkipBack,
+  SkipForward,
+  Trash2,
+  Video,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import type { MusicPlaylist, MusicTrack } from '../types/radio';
+import {
+  findAlternateEmbeddableTrack,
+  formatTrackTime,
+  getMusicSearchKey,
+  loadYouTubeIframeApi,
+  rememberBadYtId,
+  type YTPlayerInstance,
+} from '../utils/music';
+import { useScrollLock } from '../utils/scrollLock';
+
+export type MusicRepeatMode = 'off' | 'all' | 'one';
+
+interface MusicPlayerProps {
+  queue: MusicTrack[];
+  currentIndex: number;
+  isPlaying: boolean;
+  isExpanded: boolean;
+  shuffle: boolean;
+  repeat: MusicRepeatMode;
+  likedSongsSet: Set<string>;
+  onTogglePlay: () => void;
+  onSetPlaying: (playing: boolean) => void;
+  onNext: (fromEnded?: boolean) => void;
+  onPrev: () => void;
+  onJumpToIndex: (index: number) => void;
+  onRemoveFromQueue: (index: number) => void;
+  onClearQueue: () => void;
+  onToggleShuffle: () => void;
+  onCycleRepeat: () => void;
+  onToggleExpand: (expanded: boolean) => void;
+  onToggleLike: (track: MusicTrack) => void;
+  onOpenPlaylistPicker: (track: MusicTrack) => void;
+  onReplaceTrack?: (trackId: string, replacement: MusicTrack) => void;
+  onClose: () => void;
+  onNotify?: (msg: string) => void;
+}
+
+export const MusicPlayer: React.FC<MusicPlayerProps> = ({
+  queue,
+  currentIndex,
+  isPlaying,
+  isExpanded,
+  shuffle,
+  repeat,
+  likedSongsSet,
+  onTogglePlay,
+  onSetPlaying,
+  onNext,
+  onPrev,
+  onJumpToIndex,
+  onRemoveFromQueue,
+  onClearQueue,
+  onToggleShuffle,
+  onCycleRepeat,
+  onToggleExpand,
+  onToggleLike,
+  onOpenPlaylistPicker,
+  onReplaceTrack,
+  onClose,
+  onNotify,
+}) => {
+  const track = currentIndex >= 0 && currentIndex < queue.length ? queue[currentIndex] : null;
+  const isYtTrack = Boolean(track && track.source === 'youtube' && track.ytId);
+  const ytVideoId = isYtTrack ? track!.ytId! : '';
+
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [isBuffering, setIsBuffering] = useState(false);
+  const [ytError, setYtError] = useState<string | null>(null);
+  const [showVideoFrame, setShowVideoFrame] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [drawer, setDrawer] = useState<'none' | 'queue' | 'lyrics'>('none');
+  const [lyricsText, setLyricsText] = useState('');
+  const [lyricsLoading, setLyricsLoading] = useState(false);
+  const [lyricsForKey, setLyricsForKey] = useState('');
+  const [seekingValue, setSeekingValue] = useState<number | null>(null);
+
+  const ytHostRef = useRef<HTMLDivElement | null>(null);
+  const ytPlayerRef = useRef<YTPlayerInstance | null>(null);
+  const ytReadyRef = useRef(false);
+  const currentYtLoadedRef = useRef<string>('');
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const shouldPlayRef = useRef(isPlaying);
+  const repeatRef = useRef(repeat);
+  const onNextRef = useRef(onNext);
+  const onPrevRef = useRef(onPrev);
+  const onSetPlayingRef = useRef(onSetPlaying);
+  const onNotifyRef = useRef(onNotify);
+  const onReplaceTrackRef = useRef(onReplaceTrack);
+  const trackRef = useRef(track);
+  const failedYtIdsRef = useRef<Set<string>>(new Set());
+  const retryingAltRef = useRef<string | null>(null);
+  const previewFallbackActiveRef = useRef(false);
+
+  useEffect(() => {
+    shouldPlayRef.current = isPlaying;
+  }, [isPlaying]);
+  useEffect(() => {
+    repeatRef.current = repeat;
+  }, [repeat]);
+  useEffect(() => {
+    onNextRef.current = onNext;
+  }, [onNext]);
+  useEffect(() => {
+    onPrevRef.current = onPrev;
+  }, [onPrev]);
+  useEffect(() => {
+    onSetPlayingRef.current = onSetPlaying;
+  }, [onSetPlaying]);
+  useEffect(() => {
+    onNotifyRef.current = onNotify;
+  }, [onNotify]);
+  useEffect(() => {
+    onReplaceTrackRef.current = onReplaceTrack;
+  }, [onReplaceTrack]);
+  useEffect(() => {
+    trackRef.current = track;
+  }, [track]);
+
+  useScrollLock(Boolean(track) && isExpanded);
+
+  // Reset UI per track change
+  useEffect(() => {
+    setCurrentTime(0);
+    setDuration(0);
+    setSeekingValue(null);
+    setYtError(null);
+    previewFallbackActiveRef.current = false;
+    retryingAltRef.current = null;
+    if (!track) {
+      setDrawer('none');
+      setShowVideoFrame(false);
+    }
+  }, [track?.id, track?.ytId]);
+
+  // Helper to play/pause preview <audio> fallback
+  useEffect(() => {
+    const audio = previewAudioRef.current;
+    if (!audio) return;
+    if (!track || isYtTrack || !track.previewUrl) {
+      if (!audio.paused) audio.pause();
+      audio.removeAttribute('src');
+      return;
+    }
+    setIsBuffering(true);
+    audio.src = track.previewUrl;
+    audio.muted = muted;
+    if (isPlaying) {
+      audio.play().catch(() => {
+        setIsBuffering(false);
+        onSetPlayingRef.current(false);
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [track?.id, isYtTrack, track?.previewUrl]);
+
+  useEffect(() => {
+    const audio = previewAudioRef.current;
+    if (!audio || isYtTrack || !track?.previewUrl) return;
+    audio.muted = muted;
+    if (isPlaying) {
+      audio.play().catch(() => onSetPlayingRef.current(false));
+    } else {
+      audio.pause();
+    }
+  }, [isPlaying, isYtTrack, track?.previewUrl, muted]);
+
+  // Initialize / reuse YouTube IFrame Player safely (destroys stale ref when player closes!)
+  useEffect(() => {
+    const destroyPlayer = () => {
+      if (ytPlayerRef.current) {
+        try {
+          ytPlayerRef.current.destroy();
+        } catch {
+          // ignore
+        }
+      }
+      ytPlayerRef.current = null;
+      ytReadyRef.current = false;
+      currentYtLoadedRef.current = '';
+    };
+
+    if (!track) {
+      // Returning null unmounts ytHostRef DOM node, so destroy stale YT.Player cleanly!
+      destroyPlayer();
+      return;
+    }
+
+    if (!isYtTrack || !ytVideoId) {
+      if (ytPlayerRef.current && ytReadyRef.current) {
+        try {
+          ytPlayerRef.current.pauseVideo();
+        } catch {
+          // ignore
+        }
+      }
+      return;
+    }
+
+    let cancelled = false;
+    setIsBuffering(true);
+    setYtError(null);
+    previewFallbackActiveRef.current = false;
+
+    const handleYtFailure = async (code: number) => {
+      const active = trackRef.current;
+      if (!active || cancelled) return;
+      const failedId = currentYtLoadedRef.current || active.ytId || '';
+      if (failedId) {
+        failedYtIdsRef.current.add(failedId);
+        rememberBadYtId(failedId);
+      }
+
+      // Avoid concurrent duplicate fallback lookups for the exact same failed video
+      if (retryingAltRef.current === failedId) return;
+      retryingAltRef.current = failedId;
+
+      setIsBuffering(true);
+      setYtError('Alternatif sürüm aranıyor…');
+
+      const alt = await findAlternateEmbeddableTrack(
+        active.artist,
+        active.title,
+        failedYtIdsRef.current
+      );
+      if (cancelled || trackRef.current?.id !== active.id) return;
+
+      if (alt && alt.ytId) {
+        retryingAltRef.current = null;
+        setYtError(null);
+        const updated: MusicTrack = {
+          ...active,
+          source: 'youtube',
+          ytId: alt.ytId,
+          duration: active.duration || alt.duration,
+          artwork: active.artwork || alt.artwork,
+        };
+        currentYtLoadedRef.current = alt.ytId;
+        onReplaceTrackRef.current?.(active.id, updated);
+        if (ytPlayerRef.current && ytReadyRef.current) {
+          try {
+            ytPlayerRef.current.loadVideoById(alt.ytId);
+            return;
+          } catch {
+            // fall through to recreate player on effect rerun
+          }
+        }
+        return;
+      }
+
+      // Last resort: 30s preview URL if available
+      retryingAltRef.current = null;
+      if (active.previewUrl && previewAudioRef.current) {
+        previewFallbackActiveRef.current = true;
+        setYtError('Tam sürüm gömülemedi, 30 sn önizleme çalınıyor.');
+        previewAudioRef.current.src = active.previewUrl;
+        previewAudioRef.current.play().catch(() => setIsBuffering(false));
+        return;
+      }
+
+      setIsBuffering(false);
+      if (code === 101 || code === 150) {
+        setYtError('Bu parça telif nedeniyle uygulama içi oynatılamıyor.');
+      } else {
+        setYtError('Şarkı yüklenemedi.');
+      }
+      onNotifyRef.current?.('Bu şarkı oynatılamıyor, sıradakine geçebilirsin');
+    };
+
+    const mountOrLoad = async () => {
+      try {
+        const YT = await loadYouTubeIframeApi();
+        if (cancelled || !ytHostRef.current) return;
+
+        // Guard against stale player ref whose iframe was unmounted
+        const hasLiveIframe = Boolean(ytHostRef.current.querySelector('iframe'));
+        if (ytPlayerRef.current && !hasLiveIframe) {
+          destroyPlayer();
+        }
+
+        if (!ytPlayerRef.current) {
+          const inner = document.createElement('div');
+          inner.style.width = '100%';
+          inner.style.height = '100%';
+          ytHostRef.current.innerHTML = '';
+          ytHostRef.current.appendChild(inner);
+
+          currentYtLoadedRef.current = ytVideoId;
+          ytPlayerRef.current = new YT.Player(inner, {
+            width: '100%',
+            height: '100%',
+            videoId: ytVideoId,
+            playerVars: {
+              autoplay: shouldPlayRef.current ? 1 : 0,
+              playsinline: 1,
+              rel: 0,
+              modestbranding: 1,
+              controls: 1,
+              fs: 1,
+              iv_load_policy: 3,
+              hl: 'tr',
+            },
+            events: {
+              onReady: (ev) => {
+                ytReadyRef.current = true;
+                try {
+                  if (muted) ev.target.mute();
+                  else ev.target.unMute();
+                  if (shouldPlayRef.current) ev.target.playVideo();
+                  const d = ev.target.getDuration();
+                  if (Number.isFinite(d) && d > 0) setDuration(d);
+                } catch {
+                  // ignore
+                }
+              },
+              onStateChange: (ev) => {
+                const st = window.YT?.PlayerState;
+                if (!st) return;
+                if (ev.data === st.PLAYING) {
+                  setIsBuffering(false);
+                  setYtError(null);
+                  onSetPlayingRef.current(true);
+                  const d = ev.target.getDuration();
+                  if (Number.isFinite(d) && d > 0) setDuration(d);
+                } else if (ev.data === st.BUFFERING) {
+                  setIsBuffering(true);
+                } else if (ev.data === st.CUED) {
+                  setIsBuffering(false);
+                  if (shouldPlayRef.current) {
+                    try {
+                      ev.target.playVideo();
+                    } catch {
+                      // ignore
+                    }
+                  }
+                } else if (ev.data === st.PAUSED) {
+                  setIsBuffering(false);
+                  if (!previewFallbackActiveRef.current) {
+                    onSetPlayingRef.current(false);
+                  }
+                } else if (ev.data === st.ENDED) {
+                  setIsBuffering(false);
+                  if (repeatRef.current === 'one') {
+                    try {
+                      ev.target.seekTo(0, true);
+                      ev.target.playVideo();
+                    } catch {
+                      // ignore
+                    }
+                  } else {
+                    onNextRef.current(true);
+                  }
+                }
+              },
+              onError: (ev) => {
+                void handleYtFailure(ev.data);
+              },
+            },
+          });
+        } else if (ytReadyRef.current) {
+          if (currentYtLoadedRef.current !== ytVideoId) {
+            currentYtLoadedRef.current = ytVideoId;
+            if (shouldPlayRef.current) {
+              ytPlayerRef.current.loadVideoById(ytVideoId);
+            } else {
+              ytPlayerRef.current.cueVideoById(ytVideoId);
+            }
+          } else if (shouldPlayRef.current) {
+            try {
+              ytPlayerRef.current.playVideo();
+            } catch {
+              // ignore
+            }
+          }
+        }
+      } catch {
+        if (!cancelled) {
+          setIsBuffering(false);
+          setYtError('Müzik oynatıcı başlatılamadı.');
+        }
+      }
+    };
+
+    void mountOrLoad();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [Boolean(track), isYtTrack, ytVideoId]);
+
+  // Sync play/pause for YouTube player (or preview fallback) when toggled from app UI
+  useEffect(() => {
+    if (previewFallbackActiveRef.current && previewAudioRef.current) {
+      if (isPlaying) previewAudioRef.current.play().catch(() => {});
+      else previewAudioRef.current.pause();
+      return;
+    }
+    if (!isYtTrack || !ytPlayerRef.current || !ytReadyRef.current) return;
+    try {
+      const state = ytPlayerRef.current.getPlayerState();
+      const st = window.YT?.PlayerState;
+      if (isPlaying) {
+        if (!st || (state !== st.PLAYING && state !== st.BUFFERING)) {
+          ytPlayerRef.current.playVideo();
+        }
+      } else if (!st || state === st.PLAYING || state === st.BUFFERING) {
+        ytPlayerRef.current.pauseVideo();
+      }
+    } catch {
+      // ignore
+    }
+  }, [isPlaying, isYtTrack]);
+
+  // Sync mute state
+  useEffect(() => {
+    if (ytPlayerRef.current && ytReadyRef.current) {
+      try {
+        if (muted) ytPlayerRef.current.mute();
+        else ytPlayerRef.current.unMute();
+      } catch {
+        // ignore
+      }
+    }
+  }, [muted]);
+
+  // Destroy YouTube player on unmount
+  useEffect(() => {
+    return () => {
+      if (ytPlayerRef.current) {
+        try {
+          ytPlayerRef.current.destroy();
+        } catch {
+          // ignore
+        }
+        ytPlayerRef.current = null;
+        ytReadyRef.current = false;
+        currentYtLoadedRef.current = '';
+      }
+    };
+  }, []);
+
+  // Poll YouTube playback progress
+  useEffect(() => {
+    if (!track || !isYtTrack) return;
+    const id = window.setInterval(() => {
+      if (previewFallbackActiveRef.current) return;
+      const p = ytPlayerRef.current;
+      if (!p || !ytReadyRef.current) return;
+      try {
+        const t = p.getCurrentTime();
+        const d = p.getDuration();
+        if (Number.isFinite(t) && t >= 0) setCurrentTime(t);
+        if (Number.isFinite(d) && d > 0) setDuration(d);
+      } catch {
+        // ignore
+      }
+    }, 400);
+    return () => window.clearInterval(id);
+  }, [track?.id, isYtTrack]);
+
+  // Media Session integration for lock-screen controls
+  useEffect(() => {
+    if (!track || !('mediaSession' in navigator)) return;
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: track.title,
+        artist: track.artist,
+        album: 'TV&RADYO TR Müzik',
+        artwork: track.artwork ? [{ src: track.artwork, sizes: '512x512', type: 'image/jpeg' }] : [],
+      });
+      navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
+      navigator.mediaSession.setActionHandler('play', () => onSetPlayingRef.current(true));
+      navigator.mediaSession.setActionHandler('pause', () => onSetPlayingRef.current(false));
+      navigator.mediaSession.setActionHandler('previoustrack', () => onPrevRef.current());
+      navigator.mediaSession.setActionHandler('nexttrack', () => onNextRef.current(false));
+      navigator.mediaSession.setActionHandler('seekto', (details) => {
+        if (typeof details.seekTime !== 'number') return;
+        if (isYtTrack && ytPlayerRef.current && ytReadyRef.current) {
+          ytPlayerRef.current.seekTo(details.seekTime, true);
+        } else if (previewAudioRef.current) {
+          previewAudioRef.current.currentTime = details.seekTime;
+        }
+        setCurrentTime(details.seekTime);
+      });
+    } catch {
+      // ignore unsupported MediaSession actions
+    }
+  }, [track, isPlaying, isYtTrack]);
+
+  const handleSeekCommit = useCallback(
+    (sec: number) => {
+      setSeekingValue(null);
+      setCurrentTime(sec);
+      if (!previewFallbackActiveRef.current && isYtTrack && ytPlayerRef.current && ytReadyRef.current) {
+        try {
+          ytPlayerRef.current.seekTo(sec, true);
+        } catch {
+          // ignore
+        }
+      } else if (previewAudioRef.current) {
+        previewAudioRef.current.currentTime = sec;
+      }
+    },
+    [isYtTrack]
+  );
+
+  // Lyrics fetch when drawer opens
+  useEffect(() => {
+    if (!track || drawer !== 'lyrics') return;
+    const key = getMusicSearchKey(track.artist, track.title);
+    if (lyricsForKey === key) return;
+    let cancelled = false;
+    setLyricsLoading(true);
+    setLyricsText('');
+    fetch(`/api/lyrics?q=${encodeURIComponent(`${track.artist} - ${track.title}`)}`)
+      .then((res) => res.json())
+      .then((json: { result?: { plainLyrics?: string } | null }) => {
+        if (!cancelled) {
+          setLyricsText(json.result?.plainLyrics || '');
+          setLyricsForKey(key);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setLyricsText('');
+          setLyricsForKey(key);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLyricsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [drawer, track, lyricsForKey]);
+
+  const activeLiked = track ? likedSongsSet.has(getMusicSearchKey(track.artist, track.title)) : false;
+  const displayedTime = seekingValue !== null ? seekingValue : currentTime;
+  const progressPct = duration > 0 ? Math.min(100, Math.max(0, (displayedTime / duration) * 100)) : 0;
+  const searchQuery = track ? encodeURIComponent(`${track.artist} - ${track.title}`) : '';
+
+  if (!track) return null;
+
+  return (
+    <>
+      {/* Hidden audio fallback for 30s previews when YouTube embed is unavailable */}
+      <audio
+        ref={previewAudioRef}
+        playsInline
+        preload="auto"
+        onPlay={() => {
+          setIsBuffering(false);
+          onSetPlaying(true);
+        }}
+        onPause={() => {
+          if (!isYtTrack || previewFallbackActiveRef.current) onSetPlaying(false);
+        }}
+        onWaiting={() => setIsBuffering(true)}
+        onCanPlay={() => setIsBuffering(false)}
+        onTimeUpdate={(e) => {
+          if (!isYtTrack || previewFallbackActiveRef.current) setCurrentTime(e.currentTarget.currentTime);
+        }}
+        onLoadedMetadata={(e) => {
+          if ((!isYtTrack || previewFallbackActiveRef.current) && Number.isFinite(e.currentTarget.duration)) {
+            setDuration(e.currentTarget.duration);
+          }
+        }}
+        onEnded={() => {
+          if (repeat === 'one') {
+            eReplay(previewAudioRef.current);
+          } else {
+            onNext(true);
+          }
+        }}
+        className="hidden"
+      />
+
+      {/* Single persistent container: morphs cleanly between mini-bar and full-screen sheet so YouTube iframe NEVER reloads */}
+      <div
+        role={isExpanded ? 'dialog' : 'region'}
+        aria-modal={isExpanded}
+        aria-label={`${track.title} müzik oynatıcı`}
+        className={
+          isExpanded
+            ? 'fixed inset-0 z-[75] flex flex-col bg-[#f4f3ef] dark:bg-[#080a0f] text-stone-900 dark:text-stone-100'
+            : 'fixed left-2.5 right-2.5 bottom-[calc(4.1rem+max(0.3rem,env(safe-area-inset-bottom)))] lg:left-[calc(16rem+1.5rem)] lg:right-6 lg:bottom-4 z-40 rounded-2xl border border-stone-200/90 dark:border-white/[0.1] bg-white/95 dark:bg-[#10141e]/95 backdrop-blur-xl shadow-xl overflow-hidden'
+        }
+      >
+        {/* Full-screen ambient tint */}
+        {isExpanded && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-0 h-80 bg-gradient-to-b from-rose-500/[0.14] via-rose-500/[0.04] to-transparent"
+          />
+        )}
+
+        {/* Mini-player slim top progress bar */}
+        {!isExpanded && (
+          <div className="h-[2.5px] w-full bg-stone-200/80 dark:bg-white/10">
+            <div
+              className="h-full bg-rose-600 transition-[width] duration-300"
+              style={{ width: `${progressPct}%` }}
+            />
+          </div>
+        )}
+
+        {/* Expanded Top Header */}
+        {isExpanded && (
+          <div className="relative z-10 flex items-center justify-between px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-2">
+            <button
+              type="button"
+              onClick={() => onToggleExpand(false)}
+              aria-label="Küçült"
+              className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+            >
+              <ChevronDown className="w-6 h-6" />
+            </button>
+
+            <div className="text-center min-w-0 px-2">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400">
+                {track.source === 'youtube' ? 'Müzik Çalıyor' : 'Önizleme Çalıyor'}
+              </div>
+              <div className="text-xs text-stone-500 dark:text-stone-400 truncate">
+                Sıra {currentIndex + 1} / {queue.length}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1">
+              {isYtTrack && (
+                <button
+                  type="button"
+                  onClick={() => setShowVideoFrame((v) => !v)}
+                  aria-label={showVideoFrame ? 'Kapağı göster' : 'Klibi göster'}
+                  className={`min-h-[38px] px-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition ${
+                    showVideoFrame
+                      ? 'bg-rose-600 text-white'
+                      : 'bg-stone-200/70 dark:bg-white/[0.08] text-stone-700 dark:text-stone-200'
+                  }`}
+                >
+                  <Video className="w-3.5 h-3.5" />
+                  <span>{showVideoFrame ? 'Kapak' : 'Klip'}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Oynatıcıyı kapat"
+                className="min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Main Layout wrapper: row in mini-mode, centered column in expanded mode */}
+        <div
+          className={
+            isExpanded
+              ? 'relative z-10 flex-1 overflow-y-auto px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] flex flex-col justify-between max-w-lg w-full mx-auto gap-4'
+              : 'flex items-center gap-2.5 px-2.5 py-2'
+          }
+        >
+          {/* Media Frame (Single DOM host keeps YT iframe intact across expand/collapse!) */}
+          <div
+            onClick={() => {
+              if (!isExpanded) onToggleExpand(true);
+            }}
+            className={
+              isExpanded
+                ? `relative mx-auto mt-1 shrink-0 overflow-hidden rounded-3xl shadow-2xl ring-1 ring-black/10 dark:ring-white/15 bg-black transition-all ${
+                    isYtTrack && showVideoFrame
+                      ? 'w-full aspect-video'
+                      : 'w-[min(64vw,268px)] aspect-square'
+                  }`
+                : 'relative w-12 h-12 rounded-xl overflow-hidden shrink-0 ring-1 ring-black/10 dark:ring-white/15 bg-black cursor-pointer'
+            }
+          >
+            {/* Always-mounted YT iframe host */}
+            <div
+              ref={ytHostRef}
+              className={`absolute inset-0 w-full h-full ${
+                isExpanded && isYtTrack && showVideoFrame
+                  ? 'opacity-100 pointer-events-auto z-10'
+                  : 'opacity-0 pointer-events-none z-0'
+              }`}
+            />
+
+            {/* Cover artwork layered above when in Kapak or Mini mode */}
+            {(!isExpanded || !isYtTrack || !showVideoFrame) && (
+              <div className="relative z-10 w-full h-full">
+                {track.artwork ? (
+                  <img
+                    src={track.artwork}
+                    alt={track.title}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <div className="w-full h-full bg-rose-600/20 text-rose-600 flex items-center justify-center">
+                    <Music2 className={isExpanded ? 'w-14 h-14' : 'w-5 h-5'} />
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Mini-bar track meta */}
+          {!isExpanded && (
+            <button
+              type="button"
+              onClick={() => onToggleExpand(true)}
+              className="min-w-0 flex-1 text-left cursor-pointer"
+            >
+              <div className="text-[13.5px] font-bold tracking-tight truncate">{track.title}</div>
+              <div className="text-[11.5px] text-stone-500 dark:text-stone-400 truncate">
+                {track.artist}
+              </div>
+            </button>
+          )}
+
+          {/* Mini-bar quick controls */}
+          {!isExpanded && (
+            <div className="flex items-center gap-0.5 shrink-0">
+              <button
+                type="button"
+                onClick={onTogglePlay}
+                aria-label={isPlaying ? 'Duraklat' : 'Çal'}
+                className="min-w-[40px] min-h-[40px] rounded-full bg-rose-600 text-white flex items-center justify-center cursor-pointer active:scale-95 transition"
+              >
+                {isBuffering ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : isPlaying ? (
+                  <Pause className="w-4 h-4 fill-current" />
+                ) : (
+                  <Play className="w-4 h-4 fill-current ml-0.5" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => onNext(false)}
+                aria-label="Sonraki şarkı"
+                className="min-w-[36px] min-h-[40px] rounded-xl flex items-center justify-center text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-white/10 cursor-pointer"
+              >
+                <SkipForward className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Kapat"
+                className="min-w-[32px] min-h-[40px] rounded-xl flex items-center justify-center text-stone-400 hover:text-stone-700 dark:hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          {/* Expanded Body Controls */}
+          {isExpanded && (
+            <div className="space-y-4">
+              {ytError && (
+                <div className="rounded-xl bg-amber-500/15 border border-amber-500/30 px-3 py-2 text-xs text-amber-800 dark:text-amber-200 flex items-center justify-between gap-2">
+                  <span>{ytError}</span>
+                  {track.ytId && (
+                    <a
+                      href={`https://www.youtube.com/watch?v=${encodeURIComponent(track.ytId)}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-bold underline shrink-0"
+                    >
+                      YouTube'da aç
+                    </a>
+                  )}
+                </div>
+              )}
+
+              {/* Title + quick Like & Add to Playlist */}
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <h3 className="text-xl sm:text-2xl font-extrabold tracking-tight truncate">
+                    {track.title}
+                  </h3>
+                  <p className="text-sm text-stone-500 dark:text-stone-400 truncate mt-0.5">
+                    {track.artist}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => onOpenPlaylistPicker(track)}
+                    aria-label="Çalma listesine ekle"
+                    className="min-w-[42px] min-h-[42px] rounded-full bg-stone-200/75 dark:bg-white/[0.08] flex items-center justify-center text-stone-700 dark:text-stone-200 hover:bg-stone-300/70 dark:hover:bg-white/15 cursor-pointer"
+                  >
+                    <ListPlus className="w-5 h-5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onToggleLike(track)}
+                    aria-label={activeLiked ? 'Beğenmekten vazgeç' : 'Şarkıyı beğen'}
+                    className={`min-w-[42px] min-h-[42px] rounded-full bg-stone-200/75 dark:bg-white/[0.08] flex items-center justify-center cursor-pointer transition ${
+                      activeLiked ? 'text-rose-600 dark:text-rose-400' : 'text-stone-700 dark:text-stone-200'
+                    }`}
+                  >
+                    <Heart className={`w-5 h-5 ${activeLiked ? 'fill-current' : ''}`} />
+                  </button>
+                </div>
+              </div>
+
+              {/* Interactive Seek Bar */}
+              <div className="space-y-1">
+                <input
+                  type="range"
+                  min={0}
+                  max={duration > 0 ? duration : 100}
+                  step={0.5}
+                  value={Math.min(displayedTime, duration > 0 ? duration : 100)}
+                  onChange={(e) => setSeekingValue(Number(e.target.value))}
+                  onMouseUp={(e) => handleSeekCommit(Number((e.target as HTMLInputElement).value))}
+                  onTouchEnd={(e) => handleSeekCommit(Number((e.target as HTMLInputElement).value))}
+                  aria-label="Şarkıda ilerle"
+                  className="w-full h-1.5 accent-rose-600 cursor-pointer"
+                />
+                <div className="flex items-center justify-between text-[11px] font-semibold text-stone-500 dark:text-stone-400 tabular-nums">
+                  <span>{formatTrackTime(displayedTime)}</span>
+                  <span>{duration > 0 ? formatTrackTime(duration) : track.duration || '0:00'}</span>
+                </div>
+              </div>
+
+              {/* Transport Controls */}
+              <div className="flex items-center justify-between px-1">
+                <button
+                  type="button"
+                  onClick={onToggleShuffle}
+                  aria-label="Karışık çal"
+                  className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center cursor-pointer transition ${
+                    shuffle
+                      ? 'text-rose-600 dark:text-rose-400 bg-rose-500/12'
+                      : 'text-stone-500 dark:text-stone-400 hover:text-stone-900 dark:hover:text-white'
+                  }`}
+                >
+                  <Shuffle className="w-5 h-5" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onPrev}
+                  aria-label="Önceki şarkı"
+                  className="min-w-[52px] min-h-[52px] rounded-full flex items-center justify-center text-stone-900 dark:text-white hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer active:scale-95 transition"
+                >
+                  <SkipBack className="w-7 h-7 fill-current" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onTogglePlay}
+                  aria-label={isPlaying ? 'Duraklat' : 'Çal'}
+                  className="w-[68px] h-[68px] rounded-full bg-rose-600 hover:bg-rose-500 text-white shadow-xl shadow-rose-600/30 flex items-center justify-center cursor-pointer active:scale-95 transition"
+                >
+                  {isBuffering ? (
+                    <Loader2 className="w-7 h-7 animate-spin" />
+                  ) : isPlaying ? (
+                    <Pause className="w-8 h-8 fill-current" />
+                  ) : (
+                    <Play className="w-8 h-8 fill-current ml-1" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onNext(false)}
+                  aria-label="Sonraki şarkı"
+                  className="min-w-[52px] min-h-[52px] rounded-full flex items-center justify-center text-stone-900 dark:text-white hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer active:scale-95 transition"
+                >
+                  <SkipForward className="w-7 h-7 fill-current" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onCycleRepeat}
+                  aria-label="Tekrarlama modu"
+                  className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center cursor-pointer transition ${
+                    repeat !== 'off'
+                      ? 'text-rose-600 dark:text-rose-400 bg-rose-500/12'
+                      : 'text-stone-500 dark:text-stone-400 hover:text-stone-900 dark:hover:text-white'
+                  }`}
+                >
+                  {repeat === 'one' ? <Repeat1 className="w-5 h-5" /> : <Repeat className="w-5 h-5" />}
+                </button>
+              </div>
+
+              {/* Drawer Toggles: Lyrics, Queue, Mute */}
+              <div className="flex items-center justify-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setDrawer((d) => (d === 'lyrics' ? 'none' : 'lyrics'))}
+                  className={`min-h-[40px] px-4 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition ${
+                    drawer === 'lyrics'
+                      ? 'bg-rose-600 text-white'
+                      : 'bg-stone-200/75 dark:bg-white/[0.08] text-stone-700 dark:text-stone-200'
+                  }`}
+                >
+                  <AlignLeft className="w-4 h-4" />
+                  <span>Sözler</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDrawer((d) => (d === 'queue' ? 'none' : 'queue'))}
+                  className={`min-h-[40px] px-4 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition ${
+                    drawer === 'queue'
+                      ? 'bg-rose-600 text-white'
+                      : 'bg-stone-200/75 dark:bg-white/[0.08] text-stone-700 dark:text-stone-200'
+                  }`}
+                >
+                  <ListMusic className="w-4 h-4" />
+                  <span>Sıra ({queue.length})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMuted((m) => !m)}
+                  aria-label={muted ? 'Sesi aç' : 'Sesi kapat'}
+                  className="min-w-[40px] min-h-[40px] rounded-xl bg-stone-200/75 dark:bg-white/[0.08] text-stone-700 dark:text-stone-200 flex items-center justify-center cursor-pointer"
+                >
+                  {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                </button>
+              </div>
+
+              {/* Lyrics Drawer */}
+              {drawer === 'lyrics' && (
+                <div className="rounded-2xl border border-stone-200/90 dark:border-white/[0.09] bg-white/85 dark:bg-[#10141e] p-4 space-y-3 max-h-60 overflow-y-auto">
+                  {lyricsLoading ? (
+                    <p className="text-xs text-stone-500 dark:text-stone-400">
+                      Şarkı sözleri yükleniyor…
+                    </p>
+                  ) : lyricsText ? (
+                    <pre className="text-[13px] leading-relaxed whitespace-pre-wrap font-sans text-stone-800 dark:text-stone-200">
+                      {lyricsText}
+                    </pre>
+                  ) : (
+                    <p className="text-xs text-stone-500 dark:text-stone-400">
+                      Bu şarkı için senkronize söz bulunamadı.
+                    </p>
+                  )}
+                  <div className="flex items-center gap-2 pt-2 border-t border-stone-200/70 dark:border-white/10">
+                    <a
+                      href={`https://www.youtube.com/results?search_query=${searchQuery}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[32px] px-3 rounded-lg border border-stone-200 dark:border-white/10 text-xs font-semibold flex items-center gap-1"
+                    >
+                      <span>YouTube</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                    <a
+                      href={`https://open.spotify.com/search/${searchQuery}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[32px] px-3 rounded-lg border border-stone-200 dark:border-white/10 text-xs font-semibold flex items-center gap-1"
+                    >
+                      <span>Spotify</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </div>
+                </div>
+              )}
+
+              {/* Queue Drawer */}
+              {drawer === 'queue' && (
+                <div className="rounded-2xl border border-stone-200/90 dark:border-white/[0.09] bg-white/85 dark:bg-[#10141e] p-3 space-y-2 max-h-60 overflow-y-auto">
+                  <div className="flex items-center justify-between px-1">
+                    <span className="text-xs font-bold text-stone-500 dark:text-stone-400">
+                      Çalma Sırası
+                    </span>
+                    {queue.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={onClearQueue}
+                        className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 cursor-pointer"
+                      >
+                        Sırayı temizle
+                      </button>
+                    )}
+                  </div>
+                  <div className="divide-y divide-stone-100 dark:divide-white/[0.06]">
+                    {queue.map((qItem, idx) => {
+                      const isCur = idx === currentIndex;
+                      return (
+                        <div
+                          key={`${qItem.id}-${idx}`}
+                          className={`flex items-center gap-2.5 py-2 px-1.5 rounded-xl ${
+                            isCur ? 'bg-rose-500/10' : ''
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => onJumpToIndex(idx)}
+                            className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
+                          >
+                            {qItem.artwork ? (
+                              <img
+                                src={qItem.artwork}
+                                alt={qItem.title}
+                                referrerPolicy="no-referrer"
+                                className="w-9 h-9 rounded-lg object-cover shrink-0"
+                              />
+                            ) : (
+                              <div className="w-9 h-9 rounded-lg bg-rose-500/15 text-rose-500 flex items-center justify-center shrink-0">
+                                <Music2 className="w-4 h-4" />
+                              </div>
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <div
+                                className={`text-xs font-bold truncate ${
+                                  isCur ? 'text-rose-600 dark:text-rose-400' : ''
+                                }`}
+                              >
+                                {qItem.title}
+                              </div>
+                              <div className="text-[11px] text-stone-500 dark:text-stone-400 truncate">
+                                {qItem.artist}
+                              </div>
+                            </div>
+                          </button>
+                          {queue.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => onRemoveFromQueue(idx)}
+                              aria-label="Sıradan çıkar"
+                              className="min-w-[32px] min-h-[32px] rounded-lg text-stone-400 hover:text-rose-600 flex items-center justify-center cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </>
+  );
+};
+
+function eReplay(el: HTMLAudioElement | null) {
+  if (!el) return;
+  el.currentTime = 0;
+  el.play().catch(() => {});
+}
+
+/* ---------------- In-app Playlist Picker Sheet ---------------- */
+interface PlaylistPickerSheetProps {
+  track: MusicTrack | null;
+  playlists: MusicPlaylist[];
+  onClose: () => void;
+  onToggleTrackInPlaylist: (playlistId: string, track: MusicTrack) => void;
+  onCreatePlaylistWithTrack: (name: string, track: MusicTrack) => void;
+}
+
+export const PlaylistPickerSheet: React.FC<PlaylistPickerSheetProps> = ({
+  track,
+  playlists,
+  onClose,
+  onToggleTrackInPlaylist,
+  onCreatePlaylistWithTrack,
+}) => {
+  const [newName, setNewName] = useState('');
+  useScrollLock(Boolean(track));
+
+  if (!track) return null;
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = newName.trim();
+    if (!clean) return;
+    onCreatePlaylistWithTrack(clean, track);
+    setNewName('');
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-[85] bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Çalma listesine ekle"
+        className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#10141e] border border-stone-200 dark:border-white/10 shadow-2xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h3 className="text-base font-extrabold">Çalma listesine ekle</h3>
+            <p className="text-xs text-stone-500 dark:text-stone-400 truncate mt-0.5">
+              {track.artist} · {track.title}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Kapat"
+            className="min-w-[38px] min-h-[38px] rounded-full hover:bg-stone-100 dark:hover:bg-white/10 flex items-center justify-center cursor-pointer shrink-0"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="flex items-center gap-2">
+          <input
+            type="text"
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            placeholder="Yeni liste adı…"
+            maxLength={40}
+            className="flex-1 min-h-[42px] px-3.5 rounded-xl border border-stone-200 dark:border-white/10 bg-stone-50 dark:bg-white/[0.05] text-sm outline-none focus:border-rose-500"
+          />
+          <button
+            type="submit"
+            disabled={!newName.trim()}
+            className="min-h-[42px] px-3.5 rounded-xl bg-rose-600 text-white text-xs font-bold flex items-center gap-1 disabled:opacity-40 cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Oluştur</span>
+          </button>
+        </form>
+
+        <div className="max-h-60 overflow-y-auto divide-y divide-stone-100 dark:divide-white/[0.06]">
+          {playlists.length === 0 ? (
+            <p className="py-5 text-center text-xs text-stone-500 dark:text-stone-400">
+              Henüz çalma listen yok. Yukarıdan hemen oluşturabilirsin.
+            </p>
+          ) : (
+            playlists.map((pl) => {
+              const hasTrack = pl.tracks.some((t) => t.id === track.id || (t.ytId && t.ytId === track.ytId));
+              return (
+                <button
+                  key={pl.id}
+                  type="button"
+                  onClick={() => onToggleTrackInPlaylist(pl.id, track)}
+                  className="w-full py-3 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-stone-50 dark:hover:bg-white/[0.03] px-1 rounded-xl"
+                >
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold truncate">{pl.name}</div>
+                    <div className="text-xs text-stone-500 dark:text-stone-400">
+                      {pl.tracks.length} şarkı
+                    </div>
+                  </div>
+                  <span
+                    className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 transition ${
+                      hasTrack
+                        ? 'bg-rose-600 text-white'
+                        : 'border border-stone-300 dark:border-white/20 text-transparent'
+                    }`}
+                  >
+                    <Check className="w-4 h-4" />
+                  </span>
+                </button>
+              );
+            })
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

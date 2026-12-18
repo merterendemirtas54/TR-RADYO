@@ -1,10 +1,16 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BellRing,
   Check,
   Copy,
+  Disc,
+  Download,
   ExternalLink,
   FolderPlus,
+  Heart,
   Music2,
+  Pause,
+  Play,
   Radio,
   Search,
   Trash2,
@@ -16,11 +22,15 @@ import type {
   AlarmConfig,
   CustomStationRecord,
   FavoriteFolder,
+  LikedSong,
   ListeningStats,
+  RadioRecording,
   RadioStation,
   SongHistoryEntry,
   TvChannel,
+  TvReminder,
 } from '../types/radio';
+import { formatFileSize, formatRecordingDuration } from '../utils/radioRecorder';
 import { formatDuration, PROVINCES } from '../utils/turkish';
 import { useScrollLock } from '../utils/scrollLock';
 
@@ -978,6 +988,8 @@ interface StationInfoSheetProps {
   open: boolean;
   onClose: () => void;
   station: RadioStation | null;
+  dataSaverMode?: boolean;
+  onSwitchSource?: (url: string) => void;
   onCopyUrl: (url: string) => void;
 }
 
@@ -985,16 +997,28 @@ export const StationInfoSheet: React.FC<StationInfoSheetProps> = ({
   open,
   onClose,
   station,
+  dataSaverMode = false,
+  onSwitchSource,
   onCopyUrl,
 }) => {
   if (!station) return null;
+
+  const allSources = [station.url_resolved, ...(station._alts || [])].filter(
+    (u, idx, arr) => Boolean(u) && arr.indexOf(u) === idx
+  );
 
   const rows = [
     ['Şehir', station.state],
     ['Tür', station.tags ? station.tags.split(',').slice(0, 4).join(', ') : ''],
     [
       'Kalite',
-      [station.codec, station.bitrate ? `${station.bitrate} kbps` : ''].filter(Boolean).join(' · '),
+      [
+        station.codec,
+        station.bitrate ? `${station.bitrate} kbps` : '',
+        dataSaverMode ? 'Veri tasarrufu açık' : '',
+      ]
+        .filter(Boolean)
+        .join(' · '),
     ],
     ['Oy', station.votes ? String(station.votes) : ''],
     ['Dinlenme', station.clickcount ? String(station.clickcount) : ''],
@@ -1012,6 +1036,40 @@ export const StationInfoSheet: React.FC<StationInfoSheetProps> = ({
           </div>
         ))}
       </div>
+
+      {allSources.length > 1 && onSwitchSource && (
+        <div className="mt-4 pt-3 border-t border-slate-200 dark:border-white/10 space-y-2">
+          <div className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            Yayın Kaynakları ({allSources.length})
+          </div>
+          <div className="space-y-1.5">
+            {allSources.map((url, idx) => {
+              const active = url === station.url_resolved;
+              let hostLabel = `Kaynak ${idx + 1}`;
+              try {
+                hostLabel = `${idx === 0 ? 'Ana' : `Yedek ${idx}`} · ${new URL(url).hostname}`;
+              } catch {
+                // ignore
+              }
+              return (
+                <button
+                  key={url}
+                  type="button"
+                  onClick={() => onSwitchSource(url)}
+                  className={`w-full min-h-[42px] px-3 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2 transition cursor-pointer ${
+                    active
+                      ? 'border-rose-500 bg-rose-500/10 text-rose-600 dark:text-rose-400'
+                      : 'border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 hover:bg-slate-100 dark:hover:bg-white/10'
+                  }`}
+                >
+                  <span className="truncate">{hostLabel}</span>
+                  <span className="shrink-0">{active ? 'Aktif' : 'Seç'}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       <div className="mt-4 space-y-2.5">
         {station.homepage && /^https?:/i.test(station.homepage) && (
@@ -1038,12 +1096,13 @@ export const StationInfoSheet: React.FC<StationInfoSheetProps> = ({
   );
 };
 
-
 /* ---------------- Song History Sheet ---------------- */
 interface SongHistorySheetProps {
   open: boolean;
   onClose: () => void;
   history: SongHistoryEntry[];
+  likedSongsSet?: Set<string>;
+  onToggleLikeSong?: (entry: SongHistoryEntry) => void;
   onCopySong: (song: string) => void;
   onClearHistory: () => void;
 }
@@ -1052,6 +1111,8 @@ export const SongHistorySheet: React.FC<SongHistorySheetProps> = ({
   open,
   onClose,
   history,
+  likedSongsSet,
+  onToggleLikeSong,
   onCopySong,
   onClearHistory,
 }) => {
@@ -1087,6 +1148,7 @@ export const SongHistorySheet: React.FC<SongHistorySheetProps> = ({
                 d.getMinutes()
               ).padStart(2, '0')}`;
               const q = encodeURIComponent(entry.song);
+              const liked = Boolean(likedSongsSet?.has(entry.song.toLocaleLowerCase('tr-TR')));
 
               return (
                 <div key={entry.id} className="py-3 space-y-2">
@@ -1097,14 +1159,30 @@ export const SongHistorySheet: React.FC<SongHistorySheetProps> = ({
                         {entry.stationName} · {timeStr}
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => onCopySong(entry.song)}
-                      aria-label="Şarkı adını kopyala"
-                      className="min-w-[38px] min-h-[38px] rounded-xl bg-slate-100 dark:bg-white/10 hover:bg-slate-200 dark:hover:bg-white/15 flex items-center justify-center shrink-0 cursor-pointer"
-                    >
-                      <Copy className="w-4 h-4" />
-                    </button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {onToggleLikeSong && (
+                        <button
+                          type="button"
+                          onClick={() => onToggleLikeSong(entry)}
+                          aria-label={liked ? 'Beğenilenlerden çıkar' : 'Şarkıyı beğen'}
+                          className={`min-w-[38px] min-h-[38px] rounded-xl flex items-center justify-center cursor-pointer ${
+                            liked
+                              ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                              : 'bg-slate-100 dark:bg-white/10 hover:bg-slate-200 dark:hover:bg-white/15'
+                          }`}
+                        >
+                          <Heart className={`w-4 h-4 ${liked ? 'fill-current' : ''}`} />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onCopySong(entry.song)}
+                        aria-label="Şarkı adını kopyala"
+                        className="min-w-[38px] min-h-[38px] rounded-xl bg-slate-100 dark:bg-white/10 hover:bg-slate-200 dark:hover:bg-white/15 flex items-center justify-center cursor-pointer"
+                      >
+                        <Copy className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
                   <div className="flex items-center gap-2">
                     <a
@@ -1162,6 +1240,345 @@ export const SongHistorySheet: React.FC<SongHistorySheetProps> = ({
               </div>
             )}
           </div>
+        </div>
+      )}
+    </SheetShell>
+  );
+};
+
+/* ---------------- Liked Songs Sheet ---------------- */
+interface LikedSongsSheetProps {
+  open: boolean;
+  onClose: () => void;
+  songs: LikedSong[];
+  onPlaySong?: (song: LikedSong) => void;
+  onCopySong: (song: string) => void;
+  onRemoveSong: (id: string) => void;
+  onClearAll: () => void;
+}
+
+export const LikedSongsSheet: React.FC<LikedSongsSheetProps> = ({
+  open,
+  onClose,
+  songs,
+  onPlaySong,
+  onCopySong,
+  onRemoveSong,
+  onClearAll,
+}) => {
+  return (
+    <SheetShell
+      open={open}
+      onClose={onClose}
+      title="Beğenilen Şarkılar"
+      subtitle="Radyo veya müzikten beğendiğin parçalar."
+    >
+      {songs.length === 0 ? (
+        <div className="py-8 text-center space-y-2">
+          <div className="w-12 h-12 rounded-2xl bg-rose-500/10 text-rose-500 mx-auto flex items-center justify-center">
+            <Heart className="w-6 h-6" />
+          </div>
+          <p className="text-sm font-semibold">Henüz beğenilen şarkı yok</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Radyo veya müzik oynatıcısındaki Beğen butonuna dokunarak şarkıları kaydedebilirsin.
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          <div className="divide-y divide-slate-100 dark:divide-white/5">
+            {songs.map((item) => {
+              const q = encodeURIComponent(item.song);
+              return (
+                <div key={item.id} className="py-3 space-y-2">
+                  <div className="flex items-center gap-3">
+                    {item.artwork ? (
+                      <img
+                        src={item.artwork}
+                        alt={item.song}
+                        referrerPolicy="no-referrer"
+                        className="w-11 h-11 rounded-xl object-cover shrink-0"
+                      />
+                    ) : (
+                      <div className="w-11 h-11 rounded-xl bg-rose-500/15 text-rose-500 flex items-center justify-center shrink-0">
+                        <Music2 className="w-5 h-5" />
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-bold truncate">{item.song}</div>
+                      <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                        {item.stationName}
+                      </div>
+                    </div>
+                    {onPlaySong && (
+                      <button
+                        type="button"
+                        onClick={() => onPlaySong(item)}
+                        aria-label="Şarkıyı çal"
+                        className="min-w-[36px] min-h-[36px] rounded-xl bg-rose-600 text-white flex items-center justify-center cursor-pointer"
+                      >
+                        <Play className="w-4 h-4 fill-current ml-0.5" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onCopySong(item.song)}
+                      aria-label="Şarkıyı kopyala"
+                      className="min-w-[36px] min-h-[36px] rounded-xl bg-slate-100 dark:bg-white/10 flex items-center justify-center cursor-pointer"
+                    >
+                      <Copy className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onRemoveSong(item.id)}
+                      aria-label="Kaldır"
+                      className="min-w-[36px] min-h-[36px] rounded-xl text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 flex items-center justify-center cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-2 pl-14">
+                    <a
+                      href={`https://www.youtube.com/results?search_query=${q}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[32px] px-2.5 rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 text-xs font-semibold flex items-center gap-1"
+                    >
+                      <span>YouTube</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                    <a
+                      href={`https://open.spotify.com/search/${q}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[32px] px-2.5 rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 text-xs font-semibold flex items-center gap-1"
+                    >
+                      <span>Spotify</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            onClick={onClearAll}
+            className="w-full min-h-[42px] rounded-xl text-rose-600 dark:text-rose-400 text-sm font-semibold hover:bg-rose-50 dark:hover:bg-rose-500/10 cursor-pointer"
+          >
+            Listeyi temizle
+          </button>
+        </div>
+      )}
+    </SheetShell>
+  );
+};
+
+/* ---------------- Recordings Sheet ---------------- */
+interface RecordingsSheetProps {
+  open: boolean;
+  onClose: () => void;
+  recordings: RadioRecording[];
+  onDeleteRecording: (id: string) => void;
+}
+
+export const RecordingsSheet: React.FC<RecordingsSheetProps> = ({
+  open,
+  onClose,
+  recordings,
+  onDeleteRecording,
+}) => {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const activeUrlRef = useRef<string | null>(null);
+  const [playingId, setPlayingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      audioRef.current?.pause();
+      if (activeUrlRef.current) {
+        URL.revokeObjectURL(activeUrlRef.current);
+        activeUrlRef.current = null;
+      }
+      setPlayingId(null);
+    }
+  }, [open]);
+
+  const togglePlayRec = (rec: RadioRecording) => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (playingId === rec.id) {
+      audio.pause();
+      setPlayingId(null);
+      return;
+    }
+    if (activeUrlRef.current) {
+      URL.revokeObjectURL(activeUrlRef.current);
+    }
+    const url = URL.createObjectURL(rec.blob);
+    activeUrlRef.current = url;
+    audio.src = url;
+    setPlayingId(rec.id);
+    audio.play().catch(() => setPlayingId(null));
+  };
+
+  const handleDownload = (rec: RadioRecording) => {
+    const url = URL.createObjectURL(rec.blob);
+    const ext = rec.mimeType.includes('mp4')
+      ? 'm4a'
+      : rec.mimeType.includes('wav')
+      ? 'wav'
+      : 'webm';
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${rec.stationName.replace(/[^\p{L}\p{N}_-]+/gu, '_')}.${ext}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+  };
+
+  return (
+    <SheetShell
+      open={open}
+      onClose={onClose}
+      title="Radyo Kayıtlarım"
+      subtitle="Canlı yayınlardan cihazına kaydettiğin ses dosyaları."
+    >
+      <audio ref={audioRef} onEnded={() => setPlayingId(null)} className="hidden" />
+      {recordings.length === 0 ? (
+        <div className="py-8 text-center space-y-2">
+          <div className="w-12 h-12 rounded-2xl bg-rose-500/10 text-rose-500 mx-auto flex items-center justify-center">
+            <Disc className="w-6 h-6" />
+          </div>
+          <p className="text-sm font-semibold">Henüz kayıtlı yayın yok</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Radyo dinlerken tam ekran oynatıcıdaki Kaydet simgesine dokunarak canlı yayını kaydedebilirsin.
+          </p>
+        </div>
+      ) : (
+        <div className="divide-y divide-slate-100 dark:divide-white/5">
+          {recordings.map((rec) => {
+            const isPlayingThis = playingId === rec.id;
+            const d = new Date(rec.createdAt);
+            const dateStr = `${d.toLocaleDateString('tr-TR')} ${String(d.getHours()).padStart(
+              2,
+              '0'
+            )}:${String(d.getMinutes()).padStart(2, '0')}`;
+            return (
+              <div key={rec.id} className="py-3 flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => togglePlayRec(rec)}
+                  aria-label={isPlayingThis ? 'Durdur' : 'Kaydı dinle'}
+                  className="w-10 h-10 rounded-full bg-rose-600 text-white flex items-center justify-center shrink-0 cursor-pointer"
+                >
+                  {isPlayingThis ? (
+                    <Pause className="w-4 h-4 fill-current" />
+                  ) : (
+                    <Play className="w-4 h-4 fill-current ml-0.5" />
+                  )}
+                </button>
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-bold truncate">
+                    {rec.songTitle || rec.stationName}
+                  </div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400 truncate tabular-nums">
+                    {rec.stationName} · {formatRecordingDuration(rec.durationSec)} ·{' '}
+                    {formatFileSize(rec.sizeBytes)} · {dateStr}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleDownload(rec)}
+                  aria-label="İndir"
+                  className="min-w-[38px] min-h-[38px] rounded-xl bg-slate-100 dark:bg-white/10 flex items-center justify-center cursor-pointer"
+                >
+                  <Download className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (playingId === rec.id) {
+                      audioRef.current?.pause();
+                      setPlayingId(null);
+                    }
+                    onDeleteRecording(rec.id);
+                  }}
+                  aria-label="Kaydı sil"
+                  className="min-w-[38px] min-h-[38px] rounded-xl text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 flex items-center justify-center cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </SheetShell>
+  );
+};
+
+/* ---------------- TV Reminders Sheet ---------------- */
+interface TvRemindersSheetProps {
+  open: boolean;
+  onClose: () => void;
+  reminders: TvReminder[];
+  onRemoveReminder: (id: string) => void;
+  onClearReminders: () => void;
+}
+
+export const TvRemindersSheet: React.FC<TvRemindersSheetProps> = ({
+  open,
+  onClose,
+  reminders,
+  onRemoveReminder,
+  onClearReminders,
+}) => {
+  return (
+    <SheetShell
+      open={open}
+      onClose={onClose}
+      title="TV Program Hatırlatıcıları"
+      subtitle="Yayın saati geldiğinde kanal otomatik bildirimle hatırlatılır."
+    >
+      {reminders.length === 0 ? (
+        <div className="py-8 text-center space-y-2">
+          <div className="w-12 h-12 rounded-2xl bg-amber-500/10 text-amber-500 mx-auto flex items-center justify-center">
+            <BellRing className="w-6 h-6" />
+          </div>
+          <p className="text-sm font-semibold">Aktif TV hatırlatıcısı yok</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Canlı TV izlerken Yayın Akışı düğmesinden programlara zil ile hatırlatıcı ekleyebilirsin.
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          <div className="divide-y divide-slate-100 dark:divide-white/5">
+            {reminders.map((r) => (
+              <div key={r.id} className="py-3 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-sm font-bold truncate">{r.programTitle}</div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums truncate">
+                    {r.channelName} · {r.startTime}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onRemoveReminder(r.id)}
+                  aria-label="Hatırlatıcıyı kaldır"
+                  className="min-w-[38px] min-h-[38px] rounded-xl text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 flex items-center justify-center cursor-pointer shrink-0"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={onClearReminders}
+            className="w-full min-h-[42px] rounded-xl text-rose-600 dark:text-rose-400 text-sm font-semibold hover:bg-rose-50 dark:hover:bg-rose-500/10 cursor-pointer"
+          >
+            Tümünü temizle
+          </button>
         </div>
       )}
     </SheetShell>

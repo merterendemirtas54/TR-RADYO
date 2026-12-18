@@ -1,0 +1,979 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  ChevronRight,
+  Heart,
+  ListEnd,
+  ListMusic,
+  ListPlus,
+  Loader2,
+  Music2,
+  Pause,
+  Play,
+  Plus,
+  Search,
+  Shuffle,
+  Trash2,
+  X,
+} from 'lucide-react';
+import type {
+  ChartSong,
+  LikedSong,
+  MusicPlaylist,
+  MusicTrack,
+} from '../types/radio';
+import {
+  chartSongToFallbackTrack,
+  getMusicSearchKey,
+  resolveFullTrackForChartSong,
+  searchMusicTracks,
+} from '../utils/music';
+
+type DiscoverSubTab = 'music' | 'archive';
+type MusicMoodId =
+  | 'top25'
+  | 'tr-pop'
+  | 'tr-rap'
+  | 'arabesk'
+  | 'slow'
+  | 'rock'
+  | '90lar'
+  | 'global'
+  | 'playlists';
+
+const MOOD_TABS: { id: MusicMoodId; label: string; query?: string }[] = [
+  { id: 'top25', label: 'Top 25 TR' },
+  { id: 'tr-pop', label: 'Türkçe Pop', query: 'türkçe pop hit şarkılar official audio' },
+  { id: 'tr-rap', label: 'Türkçe Rap', query: 'türkçe rap hit official audio' },
+  { id: 'arabesk', label: 'Arabesk', query: 'arabesk damar şarkılar official audio' },
+  { id: 'slow', label: 'Slow', query: 'türkçe slow akustik şarkılar' },
+  { id: 'rock', label: 'Rock', query: 'türkçe rock en iyi şarkılar' },
+  { id: '90lar', label: "90'lar", query: '90lar türkçe pop klasikler' },
+  { id: 'global', label: 'Yabancı Hit', query: 'top global pop hits official audio' },
+  { id: 'playlists', label: 'Listelerim' },
+];
+
+interface DiscoverViewProps {
+  activeMusicTrack: MusicTrack | null;
+  isMusicPlaying: boolean;
+  onPlayQueue: (tracks: MusicTrack[], startIndex: number, shuffle?: boolean) => void;
+  onToggleMusicPlay: () => void;
+  onEnqueueTrack: (track: MusicTrack) => void;
+  onOpenPlaylistPicker: (track: MusicTrack) => void;
+  playlists: MusicPlaylist[];
+  onCreatePlaylist: (name: string) => void;
+  onDeletePlaylist: (playlistId: string) => void;
+  onRemoveTrackFromPlaylist: (playlistId: string, trackId: string) => void;
+  likedSongs: LikedSong[];
+  likedSongsSet: Set<string>;
+  onToggleLikeChartSong: (song: ChartSong) => void;
+  onToggleLikeMusicTrack: (track: MusicTrack) => void;
+  onPlayLikedSongs: (startIndex?: number, shuffle?: boolean) => void;
+  likedSongsCount: number;
+  onOpenLikedSongs: () => void;
+}
+
+export const DiscoverView: React.FC<DiscoverViewProps> = ({
+  activeMusicTrack,
+  isMusicPlaying,
+  onPlayQueue,
+  onToggleMusicPlay,
+  onEnqueueTrack,
+  onOpenPlaylistPicker,
+  playlists,
+  onCreatePlaylist,
+  onDeletePlaylist,
+  onRemoveTrackFromPlaylist,
+  likedSongs,
+  likedSongsSet,
+  onToggleLikeChartSong,
+  onToggleLikeMusicTrack,
+  onPlayLikedSongs,
+  likedSongsCount,
+  onOpenLikedSongs,
+}) => {
+  const [subTab, setSubTab] = useState<DiscoverSubTab>('music');
+  const [mood, setMood] = useState<MusicMoodId>('top25');
+  const [searchInput, setSearchInput] = useState('');
+  const [activeSearchQuery, setActiveSearchQuery] = useState('');
+  const [suggestions, setSuggestions] = useState<string[]>([]);
+  const [suggestOpen, setSuggestOpen] = useState(false);
+
+  const [charts, setCharts] = useState<ChartSong[]>([]);
+  const [chartsLoading, setChartsLoading] = useState(true);
+  const [chartsError, setChartsError] = useState<string | null>(null);
+
+  const [trackResults, setTrackResults] = useState<MusicTrack[]>([]);
+  const [tracksLoading, setTracksLoading] = useState(false);
+  const [tracksError, setTracksError] = useState<string | null>(null);
+  const [resolvingId, setResolvingId] = useState<string | null>(null);
+
+  const [newPlaylistName, setNewPlaylistName] = useState('');
+  const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
+
+  const genreCacheRef = useRef<Record<string, MusicTrack[]>>({});
+
+  // Load Türkiye Top 25
+  useEffect(() => {
+    let cancelled = false;
+    setChartsLoading(true);
+    setChartsError(null);
+    fetch('/api/charts/tr')
+      .then((res) => {
+        if (!res.ok) throw new Error('charts-failed');
+        return res.json();
+      })
+      .then((data: { songs?: ChartSong[] }) => {
+        if (!cancelled) {
+          setCharts(Array.isArray(data.songs) ? data.songs : []);
+          setChartsLoading(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setCharts([]);
+          setChartsError('Türkiye Top 25 listesi yüklenemedi.');
+          setChartsLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Autocomplete suggestions for search bar
+  useEffect(() => {
+    const q = searchInput.trim();
+    if (q.length < 2 || !suggestOpen) {
+      setSuggestions([]);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      fetch(`/api/youtube/suggest?q=${encodeURIComponent(q)}`)
+        .then((res) => (res.ok ? res.json() : { suggestions: [] }))
+        .then((json: { suggestions?: string[] }) => {
+          setSuggestions(Array.isArray(json.suggestions) ? json.suggestions.slice(0, 6) : []);
+        })
+        .catch(() => setSuggestions([]));
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [searchInput, suggestOpen]);
+
+  // Fetch genre or search tracks
+  useEffect(() => {
+    if (subTab !== 'music') return;
+    if (!activeSearchQuery && (mood === 'top25' || mood === 'playlists')) return;
+
+    const query = activeSearchQuery
+      ? activeSearchQuery
+      : MOOD_TABS.find((m) => m.id === mood)?.query || '';
+    if (!query) return;
+
+    const cacheKey = query.toLocaleLowerCase('tr-TR');
+    if (genreCacheRef.current[cacheKey]) {
+      setTrackResults(genreCacheRef.current[cacheKey]);
+      setTracksError(null);
+      setTracksLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setTracksLoading(true);
+    setTracksError(null);
+    searchMusicTracks(query)
+      .then((list) => {
+        if (!cancelled) {
+          genreCacheRef.current[cacheKey] = list;
+          setTrackResults(list);
+          if (list.length === 0) setTracksError('Aramaya uygun şarkı bulunamadı.');
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setTrackResults([]);
+          setTracksError('Şarkılar yüklenemedi. Tekrar dene.');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setTracksLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [subTab, mood, activeSearchQuery]);
+
+  const activePlaylist = useMemo(
+    () => (selectedPlaylistId ? playlists.find((p) => p.id === selectedPlaylistId) || null : null),
+    [playlists, selectedPlaylistId]
+  );
+
+  const submitSearch = (raw: string) => {
+    const clean = raw.trim();
+    setSuggestOpen(false);
+    setSuggestions([]);
+    setSelectedPlaylistId(null);
+    setSearchInput(clean);
+    setActiveSearchQuery(clean);
+  };
+
+  const clearSearch = () => {
+    setSearchInput('');
+    setActiveSearchQuery('');
+    setSuggestions([]);
+    setSuggestOpen(false);
+  };
+
+  const isChartSongActive = (song: ChartSong) =>
+    Boolean(activeMusicTrack && activeMusicTrack.id === `chart:${song.id}`);
+
+  const isTrackActive = (track: MusicTrack) =>
+    Boolean(
+      activeMusicTrack &&
+        (activeMusicTrack.id === track.id ||
+          (activeMusicTrack.ytId && track.ytId && activeMusicTrack.ytId === track.ytId))
+    );
+
+  const handlePlayChartSong = async (song: ChartSong, idx: number, shuffle = false) => {
+    if (isChartSongActive(song) && !shuffle) {
+      onToggleMusicPlay();
+      return;
+    }
+    setResolvingId(song.id);
+    try {
+      const resolved = await resolveFullTrackForChartSong(song);
+      const baseQueue: MusicTrack[] = charts.map((c, i) =>
+        i === idx ? resolved : chartSongToFallbackTrack(c)
+      );
+      onPlayQueue(baseQueue, idx, shuffle);
+    } finally {
+      setResolvingId(null);
+    }
+  };
+
+  const handleResolveChartAction = async (
+    song: ChartSong,
+    action: 'queue' | 'playlist'
+  ) => {
+    setResolvingId(song.id);
+    try {
+      const resolved = await resolveFullTrackForChartSong(song);
+      if (action === 'queue') onEnqueueTrack(resolved);
+      else onOpenPlaylistPicker(resolved);
+    } finally {
+      setResolvingId(null);
+    }
+  };
+
+  const handlePlayAllTop25 = async (shuffle: boolean) => {
+    if (charts.length === 0) return;
+    const startIdx = shuffle ? Math.floor(Math.random() * charts.length) : 0;
+    await handlePlayChartSong(charts[startIdx], startIdx, shuffle);
+  };
+
+  const handleCreatePlaylistSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = newPlaylistName.trim();
+    if (!clean) return;
+    onCreatePlaylist(clean);
+    setNewPlaylistName('');
+  };
+
+  const currentMoodTitle = activeSearchQuery
+    ? `"${activeSearchQuery}" sonuçları`
+    : MOOD_TABS.find((m) => m.id === mood)?.label || 'Müzik';
+
+  return (
+    <div className="max-w-6xl mx-auto space-y-4">
+      {/* Header + Sub-tabs */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight">Müzik</h2>
+          <p className="text-xs sm:text-sm text-stone-500 dark:text-stone-400">
+            Şarkı ara, çalma listeleri oluştur ve arşivine eriş
+          </p>
+        </div>
+
+        <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-stone-200/75 dark:bg-white/[0.06] sm:w-auto">
+          {(
+            [
+              { id: 'music', label: 'Müzik' },
+              { id: 'archive', label: 'Arşivim' },
+            ] as { id: DiscoverSubTab; label: string }[]
+          ).map((t) => {
+            const active = subTab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setSubTab(t.id)}
+                className={`min-h-[38px] px-3.5 rounded-xl text-xs font-bold transition cursor-pointer whitespace-nowrap ${
+                  active
+                    ? 'bg-rose-600 text-white shadow-xs'
+                    : 'text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-white'
+                }`}
+              >
+                {t.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Sub-view 1: Spotify-like Müzik Hub */}
+      {subTab === 'music' && (
+        <div className="space-y-4">
+          {/* Music Search Bar */}
+          <div className="relative">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                submitSearch(searchInput);
+              }}
+              className="relative"
+            >
+              <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={searchInput}
+                onFocus={() => setSuggestOpen(true)}
+                onBlur={() => window.setTimeout(() => setSuggestOpen(false), 160)}
+                onChange={(e) => {
+                  setSearchInput(e.target.value);
+                  setSuggestOpen(true);
+                  if (!e.target.value.trim()) setActiveSearchQuery('');
+                }}
+                placeholder="Şarkı, sanatçı veya albüm ara…"
+                aria-label="Müzik ara"
+                className="w-full min-h-[46px] pl-10 pr-24 rounded-2xl border border-stone-200/90 dark:border-white/[0.09] bg-white dark:bg-[#10131b] text-sm shadow-xs outline-none focus:border-rose-500 transition"
+              />
+              {searchInput && (
+                <button
+                  type="button"
+                  onClick={clearSearch}
+                  aria-label="Aramayı temizle"
+                  className="min-w-[34px] min-h-[34px] flex items-center justify-center rounded-full text-stone-400 hover:text-stone-700 dark:hover:text-white absolute right-14 top-1/2 -translate-y-1/2 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+              <button
+                type="submit"
+                className="min-h-[34px] px-3 rounded-xl bg-rose-600 text-white text-xs font-bold absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
+              >
+                Ara
+              </button>
+            </form>
+
+            {suggestOpen && suggestions.length > 0 && (
+              <div className="absolute left-0 right-0 top-[calc(100%+6px)] z-30 rounded-2xl border border-stone-200 dark:border-white/10 bg-white dark:bg-[#111520] shadow-xl overflow-hidden divide-y divide-stone-100 dark:divide-white/[0.06]">
+                {suggestions.map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      submitSearch(s);
+                    }}
+                    className="w-full px-4 py-2.5 flex items-center gap-2.5 text-left text-sm hover:bg-stone-50 dark:hover:bg-white/[0.05] cursor-pointer"
+                  >
+                    <Search className="w-3.5 h-3.5 text-stone-400 shrink-0" />
+                    <span className="truncate">{s}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Mood / Genre Chips */}
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+            {MOOD_TABS.map((m) => {
+              const active = !activeSearchQuery && mood === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => {
+                    if (m.id === 'playlists') {
+                      setActiveSearchQuery('');
+                      setSelectedPlaylistId(null);
+                      setSubTab('archive');
+                      return;
+                    }
+                    setActiveSearchQuery('');
+                    setSelectedPlaylistId(null);
+                    setMood(m.id);
+                  }}
+                  className={`min-h-[36px] px-3.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 border transition cursor-pointer ${
+                    active
+                      ? 'bg-rose-600 border-rose-600 text-white shadow-xs'
+                      : 'bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08] text-stone-700 dark:text-stone-300 hover:border-rose-500/40'
+                  }`}
+                >
+                  {m.id === 'playlists' ? `${m.label} (${playlists.length})` : m.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Quick Liked Songs Banner on Top 25 */}
+          {!activeSearchQuery && mood === 'top25' && likedSongs.length > 0 && (
+            <div className="flex items-center justify-between gap-3 rounded-2xl p-3.5 border bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08]">
+              <button
+                type="button"
+                onClick={() => onPlayLikedSongs(0, false)}
+                className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
+              >
+                <div className="w-11 h-11 rounded-xl bg-rose-600 text-white flex items-center justify-center shrink-0">
+                  <Heart className="w-5 h-5 fill-current" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-sm font-extrabold truncate">Beğenilen Şarkılar</div>
+                  <div className="text-xs text-stone-500 dark:text-stone-400">
+                    {likedSongs.length} şarkı · Tek dokunuşla çal
+                  </div>
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => onPlayLikedSongs(0, true)}
+                className="min-h-[38px] px-3.5 rounded-xl bg-stone-100 dark:bg-white/[0.07] text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0 hover:bg-stone-200 dark:hover:bg-white/12"
+              >
+                <Shuffle className="w-3.5 h-3.5" />
+                <span>Karışık</span>
+              </button>
+            </div>
+          )}
+
+          {/* Mode A: Türkiye Top 25 (plays full official track!) */}
+          {!activeSearchQuery && mood === 'top25' ? (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <h3 className="text-sm font-extrabold text-stone-700 dark:text-stone-200">
+                  Türkiye Top 25
+                </h3>
+                {charts.length > 0 && (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handlePlayAllTop25(false)}
+                      className="min-h-[34px] px-3 rounded-xl bg-rose-600 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current" />
+                      <span>Tümünü Çal</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handlePlayAllTop25(true)}
+                      className="min-h-[34px] px-3 rounded-xl bg-stone-200/80 dark:bg-white/[0.08] text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Shuffle className="w-3.5 h-3.5" />
+                      <span>Karışık</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {chartsLoading ? (
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+                  {Array.from({ length: 9 }).map((_, idx) => (
+                    <div
+                      key={idx}
+                      className="h-[74px] rounded-2xl bg-stone-200/75 dark:bg-white/[0.05] animate-pulse"
+                    />
+                  ))}
+                </div>
+              ) : chartsError ? (
+                <div className="rounded-2xl border border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#10131b] p-8 text-center">
+                  <p className="font-semibold text-stone-800 dark:text-stone-200">{chartsError}</p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+                  {charts.map((song, idx) => {
+                    const liked = likedSongsSet.has(getMusicSearchKey(song.artist, song.title));
+                    const active = isChartSongActive(song);
+                    const resolving = resolvingId === song.id;
+
+                    return (
+                      <div
+                        key={song.id}
+                        className={`rounded-2xl p-2.5 border transition-colors flex items-center gap-2.5 ${
+                          active
+                            ? 'bg-rose-50/90 dark:bg-rose-500/[0.11] border-rose-500/50'
+                            : 'bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08]'
+                        }`}
+                      >
+                        <span className="w-5 text-xs font-extrabold text-stone-400 dark:text-stone-500 text-center tabular-nums shrink-0">
+                          {song.rank}
+                        </span>
+
+                        <button
+                          type="button"
+                          onClick={() => void handlePlayChartSong(song, idx, false)}
+                          aria-label={`${song.title} dinle`}
+                          className="relative w-12 h-12 rounded-xl overflow-hidden shrink-0 ring-1 ring-black/10 dark:ring-white/15 cursor-pointer group"
+                        >
+                          {song.artwork ? (
+                            <img
+                              src={song.artwork}
+                              alt={song.title}
+                              loading="lazy"
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <div className="w-full h-full bg-rose-600/15 text-rose-600 flex items-center justify-center">
+                              <Music2 className="w-5 h-5" />
+                            </div>
+                          )}
+                          <span
+                            className={`absolute inset-0 bg-black/40 flex items-center justify-center text-white transition-opacity ${
+                              active || resolving ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                            }`}
+                          >
+                            {resolving ? (
+                              <Loader2 className="w-5 h-5 animate-spin" />
+                            ) : active && isMusicPlaying ? (
+                              <Pause className="w-5 h-5 fill-current" />
+                            ) : (
+                              <Play className="w-5 h-5 fill-current ml-0.5" />
+                            )}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => void handlePlayChartSong(song, idx, false)}
+                          className="min-w-0 flex-1 text-left cursor-pointer"
+                        >
+                          <div
+                            className={`text-[13.5px] font-bold tracking-tight truncate ${
+                              active ? 'text-rose-600 dark:text-rose-400' : ''
+                            }`}
+                          >
+                            {song.title}
+                          </div>
+                          <div className="text-xs text-stone-500 dark:text-stone-400 truncate mt-0.5">
+                            {song.artist}
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => void handleResolveChartAction(song, 'queue')}
+                          aria-label="Sıraya ekle"
+                          title="Sıraya ekle"
+                          className="min-w-[32px] min-h-[34px] rounded-lg flex items-center justify-center text-stone-400 hover:text-stone-800 dark:hover:text-white cursor-pointer shrink-0"
+                        >
+                          <ListEnd className="w-4 h-4" />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => void handleResolveChartAction(song, 'playlist')}
+                          aria-label="Listeye ekle"
+                          title="Listeye ekle"
+                          className="min-w-[32px] min-h-[34px] rounded-lg flex items-center justify-center text-stone-400 hover:text-stone-800 dark:hover:text-white cursor-pointer shrink-0"
+                        >
+                          <ListPlus className="w-4 h-4" />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => onToggleLikeChartSong(song)}
+                          aria-label={liked ? 'Beğenilenlerden çıkar' : 'Şarkıyı beğen'}
+                          className={`min-w-[32px] min-h-[34px] rounded-lg flex items-center justify-center cursor-pointer transition shrink-0 ${
+                            liked
+                              ? 'text-rose-600 dark:text-rose-400'
+                              : 'text-stone-400 hover:text-stone-700 dark:hover:text-stone-200'
+                          }`}
+                        >
+                          <Heart className={`w-4 h-4 ${liked ? 'fill-current' : ''}`} />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : (
+            /* Mode C: Search or Genre Full-Track Results */
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <h3 className="text-sm font-extrabold text-stone-700 dark:text-stone-200 truncate">
+                  {currentMoodTitle}
+                </h3>
+                {trackResults.length > 0 && !tracksLoading && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => onPlayQueue(trackResults, 0, false)}
+                      className="min-h-[34px] px-3 rounded-xl bg-rose-600 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current" />
+                      <span>Tümünü Çal</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onPlayQueue(trackResults, 0, true)}
+                      className="min-h-[34px] px-3 rounded-xl bg-stone-200/80 dark:bg-white/[0.08] text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Shuffle className="w-3.5 h-3.5" />
+                      <span>Karışık</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {tracksLoading ? (
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+                  {Array.from({ length: 9 }).map((_, idx) => (
+                    <div
+                      key={idx}
+                      className="h-[74px] rounded-2xl bg-stone-200/75 dark:bg-white/[0.05] animate-pulse"
+                    />
+                  ))}
+                </div>
+              ) : tracksError ? (
+                <div className="rounded-2xl border border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#10131b] p-8 text-center">
+                  <p className="font-semibold text-stone-800 dark:text-stone-200">{tracksError}</p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+                  {trackResults.map((track, idx) => (
+                    <TrackCard
+                      key={track.id}
+                      track={track}
+                      active={isTrackActive(track)}
+                      playing={isMusicPlaying}
+                      liked={likedSongsSet.has(getMusicSearchKey(track.artist, track.title))}
+                      onPlay={() =>
+                        isTrackActive(track)
+                          ? onToggleMusicPlay()
+                          : onPlayQueue(trackResults, idx, false)
+                      }
+                      onEnqueue={() => onEnqueueTrack(track)}
+                      onToggleLike={() => onToggleLikeMusicTrack(track)}
+                      onAddToPlaylist={() => onOpenPlaylistPicker(track)}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Sub-view 2: Arşivim (Listelerim, Beğenilen Şarkılar, Şarkı Geçmişi) */}
+      {subTab === 'archive' && (
+        activePlaylist ? (
+          <div className="space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl p-4 border bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08]">
+              <div className="flex items-center gap-3 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setSelectedPlaylistId(null)}
+                  aria-label="Listelere dön"
+                  className="min-w-[38px] min-h-[38px] rounded-xl bg-stone-100 dark:bg-white/[0.08] flex items-center justify-center cursor-pointer shrink-0"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                </button>
+                <div className="min-w-0">
+                  <h3 className="text-base font-extrabold truncate">{activePlaylist.name}</h3>
+                  <p className="text-xs text-stone-500 dark:text-stone-400">
+                    {activePlaylist.tracks.length} şarkı
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                {activePlaylist.tracks.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onPlayQueue(activePlaylist.tracks, 0, false)}
+                      className="min-h-[38px] px-4 rounded-xl bg-rose-600 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current" />
+                      <span>Tümünü Çal</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onPlayQueue(activePlaylist.tracks, 0, true)}
+                      className="min-h-[38px] px-3.5 rounded-xl bg-stone-100 dark:bg-white/[0.08] text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Shuffle className="w-3.5 h-3.5" />
+                      <span>Karışık</span>
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDeletePlaylist(activePlaylist.id);
+                    setSelectedPlaylistId(null);
+                  }}
+                  aria-label="Listeyi sil"
+                  className="min-w-[38px] min-h-[38px] rounded-xl text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 flex items-center justify-center cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {activePlaylist.tracks.length === 0 ? (
+              <div className="rounded-2xl border border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#10131b] p-8 text-center">
+                <p className="text-sm font-semibold">Bu liste henüz boş</p>
+                <p className="text-xs text-stone-500 dark:text-stone-400 mt-1">
+                  Herhangi bir şarkıdaki liste ekleme simgesine dokunarak buraya ekleyebilirsin.
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+                {activePlaylist.tracks.map((track, idx) => (
+                  <TrackCard
+                    key={`${track.id}-${idx}`}
+                    track={track}
+                    active={isTrackActive(track)}
+                    playing={isMusicPlaying}
+                    liked={likedSongsSet.has(getMusicSearchKey(track.artist, track.title))}
+                    onPlay={() =>
+                      isTrackActive(track)
+                        ? onToggleMusicPlay()
+                        : onPlayQueue(activePlaylist.tracks, idx, false)
+                    }
+                    onEnqueue={() => onEnqueueTrack(track)}
+                    onToggleLike={() => onToggleLikeMusicTrack(track)}
+                    onAddToPlaylist={() => onOpenPlaylistPicker(track)}
+                    onRemove={() => onRemoveTrackFromPlaylist(activePlaylist.id, track.id)}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="space-y-5">
+            {/* Beğenilen Şarkılar */}
+            <div className="max-w-md">
+              <button
+                type="button"
+                onClick={onOpenLikedSongs}
+                className="w-full flex items-center gap-3.5 rounded-2xl p-4 border bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08] hover:border-rose-500/40 text-left cursor-pointer transition-colors"
+              >
+                <div className="w-11 h-11 rounded-xl bg-rose-600/12 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                  <Heart className="w-5 h-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-bold">Beğenilen Şarkılar</div>
+                  <div className="text-xs text-stone-500 dark:text-stone-400 truncate mt-0.5">
+                    Radyo veya müzikten beğendiğin şarkılar
+                  </div>
+                </div>
+                <div className="flex items-center gap-1 text-xs font-bold text-stone-500 dark:text-stone-400 tabular-nums shrink-0">
+                  <span>{likedSongsCount} şarkı</span>
+                  <ChevronRight className="w-4 h-4" />
+                </div>
+              </button>
+            </div>
+
+            {/* Çalma Listelerim */}
+            <div className="space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <h3 className="text-sm font-extrabold text-stone-700 dark:text-stone-200">
+                  Listelerim ({playlists.length})
+                </h3>
+                <form
+                  onSubmit={handleCreatePlaylistSubmit}
+                  className="flex items-center gap-2 sm:w-80"
+                >
+                  <input
+                    type="text"
+                    value={newPlaylistName}
+                    onChange={(e) => setNewPlaylistName(e.target.value)}
+                    placeholder="Yeni liste adı…"
+                    maxLength={40}
+                    className="flex-1 min-h-[40px] px-3.5 rounded-xl border border-stone-200/90 dark:border-white/[0.09] bg-white dark:bg-[#10131b] text-sm outline-none focus:border-rose-500"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!newPlaylistName.trim()}
+                    className="min-h-[40px] px-3.5 rounded-xl bg-rose-600 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-40 cursor-pointer shrink-0"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Oluştur</span>
+                  </button>
+                </form>
+              </div>
+
+              {playlists.length === 0 ? (
+                <div className="rounded-2xl border border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#10131b] p-8 text-center">
+                  <div className="w-11 h-11 rounded-2xl bg-rose-600/12 text-rose-600 dark:text-rose-400 mx-auto mb-2.5 flex items-center justify-center">
+                    <ListMusic className="w-5 h-5" />
+                  </div>
+                  <p className="text-sm font-bold">Henüz çalma listen yok</p>
+                  <p className="text-xs text-stone-500 dark:text-stone-400 mt-1">
+                    Yukarıdan yeni bir liste oluşturabilir veya herhangi bir şarkıdaki ekle simgesini kullanabilirsin.
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {playlists.map((pl) => {
+                    const cover = pl.tracks.find((t) => t.artwork)?.artwork;
+                    return (
+                      <button
+                        key={pl.id}
+                        type="button"
+                        onClick={() => setSelectedPlaylistId(pl.id)}
+                        className="flex items-center gap-3 rounded-2xl p-3.5 border bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08] hover:border-rose-500/40 text-left cursor-pointer transition-colors"
+                      >
+                        {cover ? (
+                          <img
+                            src={cover}
+                            alt={pl.name}
+                            referrerPolicy="no-referrer"
+                            className="w-12 h-12 rounded-xl object-cover shrink-0"
+                          />
+                        ) : (
+                          <div className="w-12 h-12 rounded-xl bg-rose-600/12 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                            <ListMusic className="w-5 h-5" />
+                          </div>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="text-sm font-extrabold truncate">{pl.name}</div>
+                          <div className="text-xs text-stone-500 dark:text-stone-400">
+                            {pl.tracks.length} şarkı
+                          </div>
+                        </div>
+                        <ChevronRight className="w-4 h-4 text-stone-400 shrink-0" />
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        )
+      )}
+    </div>
+  );
+};
+
+interface TrackCardProps {
+  track: MusicTrack;
+  active: boolean;
+  playing: boolean;
+  liked: boolean;
+  onPlay: () => void;
+  onEnqueue: () => void;
+  onToggleLike: () => void;
+  onAddToPlaylist: () => void;
+  onRemove?: () => void;
+}
+
+const TrackCard: React.FC<TrackCardProps> = ({
+  track,
+  active,
+  playing,
+  liked,
+  onPlay,
+  onEnqueue,
+  onToggleLike,
+  onAddToPlaylist,
+  onRemove,
+}) => (
+  <div
+    className={`rounded-2xl p-2.5 border transition-colors flex items-center gap-2.5 ${
+      active
+        ? 'bg-rose-50/90 dark:bg-rose-500/[0.11] border-rose-500/50'
+        : 'bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08]'
+    }`}
+  >
+    <button
+      type="button"
+      onClick={onPlay}
+      aria-label={`${track.title} dinle`}
+      className="relative w-12 h-12 rounded-xl overflow-hidden shrink-0 ring-1 ring-black/10 dark:ring-white/15 cursor-pointer group"
+    >
+      {track.artwork ? (
+        <img
+          src={track.artwork}
+          alt={track.title}
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          className="w-full h-full object-cover"
+        />
+      ) : (
+        <div className="w-full h-full bg-rose-600/15 text-rose-600 flex items-center justify-center">
+          <Music2 className="w-5 h-5" />
+        </div>
+      )}
+      <span
+        className={`absolute inset-0 bg-black/40 flex items-center justify-center text-white transition-opacity ${
+          active ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+        }`}
+      >
+        {active && playing ? (
+          <Pause className="w-5 h-5 fill-current" />
+        ) : (
+          <Play className="w-5 h-5 fill-current ml-0.5" />
+        )}
+      </span>
+    </button>
+
+    <button type="button" onClick={onPlay} className="min-w-0 flex-1 text-left cursor-pointer">
+      <div
+        className={`text-[13.5px] font-bold tracking-tight truncate ${
+          active ? 'text-rose-600 dark:text-rose-400' : ''
+        }`}
+      >
+        {track.title}
+      </div>
+      <div className="text-xs text-stone-500 dark:text-stone-400 truncate mt-0.5">
+        {[track.artist, track.duration].filter(Boolean).join(' · ')}
+      </div>
+    </button>
+
+    <button
+      type="button"
+      onClick={onEnqueue}
+      aria-label="Sıraya ekle"
+      title="Sıraya ekle"
+      className="min-w-[30px] min-h-[34px] rounded-lg flex items-center justify-center text-stone-400 hover:text-stone-800 dark:hover:text-white cursor-pointer shrink-0"
+    >
+      <ListEnd className="w-4 h-4" />
+    </button>
+
+    <button
+      type="button"
+      onClick={onAddToPlaylist}
+      aria-label="Listeye ekle"
+      title="Listeye ekle"
+      className="min-w-[30px] min-h-[34px] rounded-lg flex items-center justify-center text-stone-400 hover:text-stone-800 dark:hover:text-white cursor-pointer shrink-0"
+    >
+      <ListPlus className="w-4 h-4" />
+    </button>
+
+    {onRemove ? (
+      <button
+        type="button"
+        onClick={onRemove}
+        aria-label="Listeden çıkar"
+        className="min-w-[30px] min-h-[34px] rounded-lg flex items-center justify-center text-stone-400 hover:text-rose-600 cursor-pointer shrink-0"
+      >
+        <Trash2 className="w-4 h-4" />
+      </button>
+    ) : (
+      <button
+        type="button"
+        onClick={onToggleLike}
+        aria-label={liked ? 'Beğenilenlerden çıkar' : 'Şarkıyı beğen'}
+        className={`min-w-[30px] min-h-[34px] rounded-lg flex items-center justify-center cursor-pointer transition shrink-0 ${
+          liked
+            ? 'text-rose-600 dark:text-rose-400'
+            : 'text-stone-400 hover:text-stone-700 dark:hover:text-stone-200'
+        }`}
+      >
+        <Heart className={`w-4 h-4 ${liked ? 'fill-current' : ''}`} />
+      </button>
+    )}
+  </div>
+);

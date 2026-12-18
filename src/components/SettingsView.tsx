@@ -2,11 +2,15 @@ import React from 'react';
 import {
   AlarmClock,
   BarChart3,
+  BellRing,
   Car,
   ChevronRight,
   Cloud,
   CloudOff,
   DatabaseBackup,
+  Disc,
+  Gauge,
+  Heart,
   Keyboard,
   ListMusic,
   LogIn,
@@ -45,6 +49,11 @@ interface SettingsViewProps {
   alarm: AlarmConfig | null;
   customCount: number;
   songHistoryCount: number;
+  likedSongsCount: number;
+  recordingsCount: number;
+  tvRemindersCount: number;
+  dataSaverMode: boolean;
+  onToggleDataSaver: () => void;
   user: User | null;
   authReady: boolean;
   syncState: CloudSyncState;
@@ -54,6 +63,9 @@ interface SettingsViewProps {
   onOpenSleep: () => void;
   onOpenCarMode: () => void;
   onOpenSongHistory: () => void;
+  onOpenLikedSongs: () => void;
+  onOpenRecordings: () => void;
+  onOpenTvReminders: () => void;
   onOpenAddRadio: () => void;
   onOpenStats: () => void;
   onOpenBackup: () => void;
@@ -85,6 +97,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   alarm,
   customCount,
   songHistoryCount,
+  likedSongsCount,
+  recordingsCount,
+  tvRemindersCount,
+  dataSaverMode,
+  onToggleDataSaver,
   user,
   authReady,
   syncState,
@@ -94,6 +111,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onOpenSleep,
   onOpenCarMode,
   onOpenSongHistory,
+  onOpenLikedSongs,
+  onOpenRecordings,
+  onOpenTvReminders,
   onOpenAddRadio,
   onOpenStats,
   onOpenBackup,
@@ -323,6 +343,76 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <span className="flex items-center gap-1 text-sm text-stone-500 dark:text-stone-400 tabular-nums">
               {songHistoryCount > 0 ? `${songHistoryCount} şarkı` : ''}
               <ChevronRight className="w-4 h-4" />
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenLikedSongs}
+            className="w-full flex items-center justify-between px-4 py-3.5 min-h-[52px] hover:bg-slate-50 dark:hover:bg-white/5 transition cursor-pointer text-left"
+          >
+            <span className="flex items-center gap-3 text-[15px] font-medium">
+              <Heart className="w-4 h-4 text-rose-500" />
+              <span>Beğenilen şarkılar</span>
+            </span>
+            <span className="flex items-center gap-1 text-sm text-stone-500 dark:text-stone-400 tabular-nums">
+              {likedSongsCount > 0 ? `${likedSongsCount} şarkı` : ''}
+              <ChevronRight className="w-4 h-4" />
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenRecordings}
+            className="w-full flex items-center justify-between px-4 py-3.5 min-h-[52px] hover:bg-slate-50 dark:hover:bg-white/5 transition cursor-pointer text-left"
+          >
+            <span className="flex items-center gap-3 text-[15px] font-medium">
+              <Disc className="w-4 h-4 text-rose-500" />
+              <span>Radyo kayıtlarım</span>
+            </span>
+            <span className="flex items-center gap-1 text-sm text-stone-500 dark:text-stone-400 tabular-nums">
+              {recordingsCount > 0 ? `${recordingsCount} kayıt` : ''}
+              <ChevronRight className="w-4 h-4" />
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenTvReminders}
+            className="w-full flex items-center justify-between px-4 py-3.5 min-h-[52px] hover:bg-slate-50 dark:hover:bg-white/5 transition cursor-pointer text-left"
+          >
+            <span className="flex items-center gap-3 text-[15px] font-medium">
+              <BellRing className="w-4 h-4 text-rose-500" />
+              <span>TV program hatırlatıcıları</span>
+            </span>
+            <span className="flex items-center gap-1 text-sm text-stone-500 dark:text-stone-400 tabular-nums">
+              {tvRemindersCount > 0 ? `${tvRemindersCount} aktif` : ''}
+              <ChevronRight className="w-4 h-4" />
+            </span>
+          </button>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={dataSaverMode}
+            onClick={onToggleDataSaver}
+            className="w-full flex items-center justify-between gap-4 px-4 py-3.5 min-h-[52px] hover:bg-slate-50 dark:hover:bg-white/5 transition cursor-pointer text-left"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <Gauge className="w-4 h-4 text-emerald-500 shrink-0" />
+              <div className="min-w-0">
+                <div className="text-[15px] font-medium">Veri tasarrufu / Düşük internet</div>
+                <div className="text-xs text-stone-500 dark:text-stone-400 truncate">
+                  TV kalitesini düşürür, daha az mobil veri kullanır
+                </div>
+              </div>
+            </div>
+            <span
+              className={`w-11 h-6 rounded-full p-0.5 transition shrink-0 flex items-center ${
+                dataSaverMode ? 'bg-emerald-500 justify-end' : 'bg-stone-300 dark:bg-white/20 justify-start'
+              }`}
+            >
+              <span className="w-5 h-5 rounded-full bg-white shadow-xs" />
             </span>
           </button>
 

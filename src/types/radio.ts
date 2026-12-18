@@ -17,7 +17,7 @@ export interface RadioStation {
   _song?: string;
 }
 
-export type TabId = 'all' | 'tv' | 'youtube' | 'favorites' | 'recent' | 'settings';
+export type TabId = 'all' | 'tv' | 'youtube' | 'discover' | 'favorites' | 'recent' | 'settings';
 export type SortMode = 'az' | 'pop' | 'q';
 export type ThemeMode = 'auto' | 'schedule' | 'light' | 'dark';
 export type AccentColor = 'rose' | 'blue' | 'emerald' | 'amber' | 'violet';
@@ -97,6 +97,32 @@ export interface TvChannel {
   alts?: string[];
 }
 
+export interface TvEpgNow {
+  slug: string;
+  channelKey: string;
+  currentTitle: string;
+  currentTime: string;
+  progress: number;
+  nextTitle: string;
+  nextInfo: string;
+}
+
+export interface TvScheduleItem {
+  time: string;
+  title: string;
+  category?: string;
+  isLive?: boolean;
+}
+
+export interface TvReminder {
+  id: string;
+  channelId: string;
+  channelName: string;
+  programTitle: string;
+  startTime: string;
+  triggeredDate?: string;
+}
+
 export interface AlarmConfig {
   time: string;
   uuid: string;
@@ -127,7 +153,6 @@ export interface CustomStationRecord {
   tags: string;
 }
 
-
 export interface SongHistoryEntry {
   id: string;
   song: string;
@@ -135,3 +160,57 @@ export interface SongHistoryEntry {
   stationUuid: string;
   timestamp: number;
 }
+
+export interface LikedSong {
+  id: string;
+  song: string;
+  stationName: string;
+  stationUuid: string;
+  artwork?: string;
+  ytId?: string;
+  previewUrl?: string;
+  timestamp: number;
+}
+
+export interface RadioRecording {
+  id: string;
+  stationName: string;
+  stationUuid: string;
+  songTitle?: string;
+  createdAt: number;
+  durationSec: number;
+  mimeType: string;
+  sizeBytes: number;
+  blob: Blob;
+}
+
+export interface ChartSong {
+  id: string;
+  rank: number;
+  title: string;
+  artist: string;
+  album?: string;
+  genre?: string;
+  artwork: string;
+  previewUrl?: string;
+}
+
+export interface MusicTrack {
+  id: string;
+  title: string;
+  artist: string;
+  artwork: string;
+  duration?: string;
+  views?: string;
+  source: 'youtube' | 'preview';
+  ytId?: string;
+  previewUrl?: string;
+}
+
+export interface MusicPlaylist {
+  id: string;
+  name: string;
+  tracks: MusicTrack[];
+  createdAt: number;
+}
+

@@ -1946,6 +1946,367 @@ async function startServer() {
     }
   });
 
+  const decodeHtmlEntities = (raw: string): string =>
+    raw
+      .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+      .replace(/&#(\d+);/g, (_m, n) => String.fromCharCode(Number(n)))
+      .replace(/&#x([0-9a-f]+);/gi, (_m, h) => String.fromCharCode(parseInt(h, 16)))
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#039;|&apos;/g, "'")
+      .replace(/&nbsp;/g, ' ')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const normalizeEpgChannelKey = (raw: string): string =>
+    raw
+      .toLowerCase()
+      .replace(/yayin-akisi/g, '')
+      .replace(/ğ/g, 'g')
+      .replace(/ü/g, 'u')
+      .replace(/ş/g, 's')
+      .replace(/ı/g, 'i')
+      .replace(/ö/g, 'o')
+      .replace(/ç/g, 'c')
+      .replace(/\b(hd|fhd|uhd|4k|sd|tv|tr|turkiye|turkey)\b/g, '')
+      .replace(/[^a-z0-9]/g, '');
+
+  const EPG_SLUG_ALIASES: Record<string, string> = {
+    now: 'fox-yayin-akisi',
+    fox: 'fox-yayin-akisi',
+    trt1: 'trt-1-yayin-akisi',
+    trthaber: 'trt-haber-yayin-akisi',
+    trtspor: 'trt-spor-yayin-akisi',
+    trtcocuk: 'trt-cocuk-yayin-akisi',
+    trtbelgesel: 'trt-belgesel-yayin-akisi',
+    trtmuzik: 'trt-muzik-yayin-akisi',
+    kanald: 'kanal-d-yayin-akisi',
+    show: 'show-tv-yayin-akisi',
+    showtv: 'show-tv-yayin-akisi',
+    star: 'star-tv-yayin-akisi',
+    startv: 'star-tv-yayin-akisi',
+    atv: 'atv-yayin-akisi',
+    tv8: 'tv8-yayin-akisi',
+    tv85: 'tv8-5-yayin-akisi',
+    kanal7: 'kanal-7-yayin-akisi',
+    beyaz: 'beyaz-tv-yayin-akisi',
+    beyaztv: 'beyaz-tv-yayin-akisi',
+    ahaber: 'a-haber-yayin-akisi',
+    aspor: 'a-spor-yayin-akisi',
+    a2: 'a2-tv-yayin-akisi',
+    ntv: 'ntv-yayin-akisi',
+    cnnturk: 'cnn-turk-yayin-akisi',
+    haberturk: 'haberturk-yayin-akisi',
+    sozcu: 'szc-tv-yayin-akisi',
+    halk: 'halk-tv-yayin-akisi',
+    tele1: 'tele1-yayin-akisi',
+    tlc: 'tlc-yayin-akisi',
+    dmax: 'dmax-yayin-akisi',
+    cnbce: 'cnbc-e-yayin-akisi',
+    teve2: 'teve2-yayin-akisi',
+    tv360: '360-yayin-akisi',
+    '360': '360-yayin-akisi',
+    tv100: 'tv100-yayin-akisi',
+    tgrthaber: 'tgrt-haber-yayin-akisi',
+    bloomberght: 'bloomberg-ht-yayin-akisi',
+    beinsportshaber: 'bein-sports-haber-yayin-akisi',
+  };
+
+  interface EpgNowEntry {
+    slug: string;
+    channelKey: string;
+    currentTitle: string;
+    currentTime: string;
+    progress: number;
+    nextTitle: string;
+    nextInfo: string;
+  }
+
+  let epgNowCache: { ts: number; items: EpgNowEntry[] } | null = null;
+  const epgScheduleCache = new Map<string, { ts: number; items: { time: string; title: string; category?: string; isLive?: boolean }[] }>();
+
+  app.get('/api/tv/epg', async (_req, res) => {
+    if (epgNowCache && Date.now() - epgNowCache.ts < 5 * 60 * 1000) {
+      res.json({ items: epgNowCache.items });
+      return;
+    }
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 9000);
+    try {
+      const r = await fetch('https://www.tvyayinakisi.com/yayinda-olanlar/', {
+        signal: ctrl.signal,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (compatible; TurkiyeRadyolari/1.0)',
+          Accept: 'text/html,*/*',
+        },
+      });
+      clearTimeout(timer);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const html = await r.text();
+      const items: EpgNowEntry[] = [];
+      const itemRegex = /<a href="https:\/\/www\.tvyayinakisi\.com\/([a-z0-9-]+)" class="item"[^>]*>([\s\S]*?)<\/a>/gi;
+      let m: RegExpExecArray | null;
+      while ((m = itemRegex.exec(html)) !== null) {
+        const slug = m[1];
+        const block = m[2];
+        const curBlock = /<div class="current">([\s\S]*?)<div class="next">/i.exec(block)?.[1] || block;
+        const nextBlock = /<div class="next">([\s\S]*)$/i.exec(block)?.[1] || '';
+        const currentTime = decodeHtmlEntities(/<p class="time">([\s\S]*?)<\/p>/i.exec(curBlock)?.[1] || '');
+        const progressMatch = /style="width:\s*(\d+)%/i.exec(curBlock);
+        const progress = progressMatch ? Math.min(100, Math.max(0, Number(progressMatch[1]))) : 0;
+        const currentTitle = decodeHtmlEntities(/<p class="name">([\s\S]*?)<\/p>/i.exec(curBlock)?.[1] || '');
+        const nextTitle = decodeHtmlEntities(/<p class="name">([\s\S]*?)<\/p>/i.exec(nextBlock)?.[1] || '');
+        const nextInfo = decodeHtmlEntities(/<p class="info">([\s\S]*?)<\/p>/i.exec(nextBlock)?.[1] || '');
+        if (currentTitle) {
+          items.push({
+            slug,
+            channelKey: normalizeEpgChannelKey(slug),
+            currentTitle,
+            currentTime,
+            progress,
+            nextTitle,
+            nextInfo,
+          });
+        }
+      }
+      if (items.length > 0) {
+        epgNowCache = { ts: Date.now(), items };
+      }
+      res.json({ items });
+    } catch {
+      clearTimeout(timer);
+      res.json({ items: epgNowCache?.items || [] });
+    }
+  });
+
+  app.get('/api/tv/epg/schedule', async (req, res) => {
+    const rawSlug = typeof req.query.slug === 'string' ? req.query.slug.trim().toLowerCase() : '';
+    const rawName = typeof req.query.name === 'string' ? req.query.name.trim() : '';
+
+    const candidateSlugs: string[] = [];
+    if (rawSlug && /^[a-z0-9-]+$/.test(rawSlug)) {
+      candidateSlugs.push(rawSlug);
+    }
+    if (rawName) {
+      const key = normalizeEpgChannelKey(rawName);
+      if (EPG_SLUG_ALIASES[key]) candidateSlugs.push(EPG_SLUG_ALIASES[key]);
+      const dashed = rawName
+        .toLowerCase()
+        .replace(/ğ/g, 'g')
+        .replace(/ü/g, 'u')
+        .replace(/ş/g, 's')
+        .replace(/ı/g, 'i')
+        .replace(/ö/g, 'o')
+        .replace(/ç/g, 'c')
+        .replace(/\b(hd|fhd|uhd|4k|sd)\b/g, '')
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '');
+      if (dashed) {
+        candidateSlugs.push(`${dashed}-yayin-akisi`);
+        candidateSlugs.push(`${dashed}-tv-yayin-akisi`);
+      }
+    }
+
+    const uniqueSlugs = Array.from(new Set(candidateSlugs)).filter((s) => /^[a-z0-9-]+$/.test(s));
+    for (const slug of uniqueSlugs) {
+      const cached = epgScheduleCache.get(slug);
+      if (cached && Date.now() - cached.ts < 10 * 60 * 1000) {
+        res.json({ slug, items: cached.items });
+        return;
+      }
+    }
+
+    for (const slug of uniqueSlugs) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 7000);
+      try {
+        const r = await fetch(`https://www.tvyayinakisi.com/${encodeURIComponent(slug)}`, {
+          signal: ctrl.signal,
+          headers: { 'User-Agent': 'Mozilla/5.0 (compatible; TurkiyeRadyolari/1.0)' },
+        });
+        clearTimeout(timer);
+        if (!r.ok) continue;
+        const html = await r.text();
+        const items: { time: string; title: string; category?: string; isLive?: boolean }[] = [];
+        const liRegex = /<li class="channel-flow-list__item([^"]*)"[\s\S]*?<time>([\s\S]*?)<\/time>[\s\S]*?<div class="title">([\s\S]*?)<\/li>/gi;
+        let m: RegExpExecArray | null;
+        while ((m = liRegex.exec(html)) !== null) {
+          const isLive = m[1].includes('--live');
+          const time = decodeHtmlEntities(m[2]).replace(/\s*:\s*/g, ':');
+          const rawTitleBlock = m[3];
+          const category = decodeHtmlEntities(/class="program-type-badge"[^>]*>([\s\S]*?)<\/a>/i.exec(rawTitleBlock)?.[1] || '');
+          const title = decodeHtmlEntities(
+            rawTitleBlock.replace(/<span[^>]*data-nosnippet="true"[\s\S]*?<\/span>/gi, '').replace(/<span aria-label="canlı">[\s\S]*?<\/span>/gi, '')
+          );
+          if (time && title) {
+            items.push({ time, title, category: category || undefined, isLive });
+          }
+        }
+        if (items.length > 0) {
+          epgScheduleCache.set(slug, { ts: Date.now(), items });
+          res.json({ slug, items });
+          return;
+        }
+      } catch {
+        clearTimeout(timer);
+      }
+    }
+
+    res.json({ slug: uniqueSlugs[0] || '', items: [] });
+  });
+
+  const lyricsCache = new Map<
+    string,
+    { ts: number; data: { trackName: string; artistName: string; albumName?: string; artwork?: string; plainLyrics?: string; syncedLyrics?: string } | null }
+  >();
+
+  app.get('/api/lyrics', async (req, res) => {
+    const rawQ = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    if (!rawQ || rawQ.length < 2) {
+      res.status(400).json({ error: 'Missing query' });
+      return;
+    }
+    const cleanQ = rawQ.replace(/\s+/g, ' ').slice(0, 160);
+    const cacheKey = cleanQ.toLowerCase();
+    const cached = lyricsCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < 60 * 60 * 1000) {
+      res.json({ result: cached.data });
+      return;
+    }
+
+    const parts = cleanQ.split(/\s+[-–—]\s+/);
+    const artistHint = parts.length >= 2 ? parts[0].trim() : '';
+    const trackHint = parts.length >= 2 ? parts.slice(1).join(' - ').trim() : cleanQ;
+
+    try {
+      const [lrcRes, itunesRes] = await Promise.allSettled([
+        fetch(`https://lrclib.net/api/search?q=${encodeURIComponent(cleanQ)}`, {
+          headers: { 'User-Agent': 'TurkiyeRadyolariPWA/1.0' },
+          signal: AbortSignal.timeout(6000),
+        }).then((r) => (r.ok ? r.json() : [])),
+        fetch(
+          `https://itunes.apple.com/search?term=${encodeURIComponent(cleanQ)}&country=tr&media=music&limit=1`,
+          { signal: AbortSignal.timeout(5000) }
+        ).then((r) => (r.ok ? r.json() : { results: [] })),
+      ]);
+
+      const lrcList =
+        lrcRes.status === 'fulfilled' && Array.isArray(lrcRes.value)
+          ? (lrcRes.value as {
+              trackName?: string;
+              artistName?: string;
+              albumName?: string;
+              plainLyrics?: string;
+              syncedLyrics?: string;
+            }[])
+          : [];
+      const bestLrc = lrcList.find((x) => x.plainLyrics || x.syncedLyrics) || lrcList[0];
+
+      const itunesItem =
+        itunesRes.status === 'fulfilled' && Array.isArray((itunesRes.value as { results?: unknown[] })?.results)
+          ? ((itunesRes.value as { results: Record<string, unknown>[] }).results[0] ?? null)
+          : null;
+      const rawArtwork =
+        itunesItem && typeof itunesItem.artworkUrl100 === 'string'
+          ? itunesItem.artworkUrl100.replace('100x100bb', '300x300bb')
+          : undefined;
+
+      const result =
+        bestLrc || itunesItem
+          ? {
+              trackName:
+                bestLrc?.trackName ||
+                (typeof itunesItem?.trackName === 'string' ? itunesItem.trackName : trackHint),
+              artistName:
+                bestLrc?.artistName ||
+                (typeof itunesItem?.artistName === 'string' ? itunesItem.artistName : artistHint),
+              albumName:
+                bestLrc?.albumName ||
+                (typeof itunesItem?.collectionName === 'string' ? itunesItem.collectionName : undefined),
+              artwork: rawArtwork,
+              plainLyrics: bestLrc?.plainLyrics || undefined,
+              syncedLyrics: bestLrc?.syncedLyrics || undefined,
+            }
+          : null;
+
+      if (lyricsCache.size > 400) {
+        const firstKey = lyricsCache.keys().next().value;
+        if (firstKey) lyricsCache.delete(firstKey);
+      }
+      lyricsCache.set(cacheKey, { ts: Date.now(), data: result });
+      res.json({ result });
+    } catch {
+      res.json({ result: null });
+    }
+  });
+
+  let trChartsCache: { ts: number; songs: unknown[] } | null = null;
+
+  app.get('/api/charts/tr', async (_req, res) => {
+    if (trChartsCache && Date.now() - trChartsCache.ts < 15 * 60 * 1000) {
+      res.json({ songs: trChartsCache.songs });
+      return;
+    }
+    try {
+      const r = await fetch('https://itunes.apple.com/tr/rss/topsongs/limit=25/json', {
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const json = (await r.json()) as {
+        feed?: {
+          entry?: Array<Record<string, unknown>>;
+        };
+      };
+      const entries = Array.isArray(json.feed?.entry) ? json.feed.entry : [];
+      const songs = entries.map((entry, idx) => {
+        const idObj = entry.id as { attributes?: { 'im:id'?: string } } | undefined;
+        const nameObj = entry['im:name'] as { label?: string } | undefined;
+        const artistObj = entry['im:artist'] as { label?: string } | undefined;
+        const collectionObj = entry['im:collection'] as
+          | { 'im:name'?: { label?: string } }
+          | undefined;
+        const catObj = entry.category as { attributes?: { label?: string } } | undefined;
+        const images = Array.isArray(entry['im:image'])
+          ? (entry['im:image'] as Array<{ label?: string }>)
+          : [];
+        const rawArt = images[images.length - 1]?.label || images[0]?.label || '';
+        const artwork = rawArt.replace(/\/\d+x\d+bb\./, '/300x300bb.');
+
+        const linksRaw = Array.isArray(entry.link)
+          ? (entry.link as Array<{ attributes?: { rel?: string; type?: string; href?: string } }>)
+          : [];
+        const previewObj = linksRaw.find(
+          (l) =>
+            l.attributes?.rel === 'enclosure' ||
+            String(l.attributes?.type || '').startsWith('audio/')
+        );
+
+        return {
+          id: String(idObj?.attributes?.['im:id'] || `tr-chart-${idx + 1}`),
+          rank: idx + 1,
+          title: String(nameObj?.label || 'Şarkı'),
+          artist: String(artistObj?.label || 'Sanatçı'),
+          album: collectionObj?.['im:name']?.label
+            ? String(collectionObj['im:name'].label)
+            : undefined,
+          genre: catObj?.attributes?.label ? String(catObj.attributes.label) : undefined,
+          artwork,
+          previewUrl: previewObj?.attributes?.href ? String(previewObj.attributes.href) : undefined,
+        };
+      });
+
+      if (songs.length > 0) {
+        trChartsCache = { ts: Date.now(), songs };
+      }
+      res.json({ songs });
+    } catch {
+      res.status(502).json({ error: 'Türkiye listesi yüklenemedi' });
+    }
+  });
+
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
     const vite = await createViteServer({

@@ -15,6 +15,7 @@ import {
   ListMusic,
   Loader2,
   Moon,
+  Music2,
   Pause,
   Pencil,
   Play,
@@ -33,7 +34,13 @@ import {
 } from 'lucide-react';
 import { EQ_PRESETS, EqualizerModal } from './components/EqualizerModal';
 import { CarMode } from './components/CarMode';
+import { DiscoverView } from './components/DiscoverView';
 import { FullScreenPlayer } from './components/FullScreenPlayer';
+import {
+  MusicPlayer,
+  PlaylistPickerSheet,
+  type MusicRepeatMode,
+} from './components/MusicPlayer';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import {
@@ -41,10 +48,13 @@ import {
   AlarmSheet,
   BackupSheet,
   FolderAssignSheet,
+  LikedSongsSheet,
+  RecordingsSheet,
   SleepTimerSheet,
   SongHistorySheet,
   StationInfoSheet,
   StatsSheet,
+  TvRemindersSheet,
 } from './components/Sheets';
 import { SettingsView } from './components/SettingsView';
 import { SplashScreen } from './components/SplashScreen';
@@ -53,13 +63,19 @@ import { TvLogo } from './components/TvLogo';
 import { TvPlayer } from './components/TvPlayer';
 import { YouTubePlayer } from './components/YouTubePlayer';
 import { useCloudSync, type SyncablePreferences } from './hooks/useCloudSync';
+import { resolveFullTrackByQuery } from './utils/music';
 import type {
   AccentColor,
   AlarmConfig,
+  ChartSong,
   CustomStationRecord,
   EqPresetId,
   FavoriteFolder,
+  LikedSong,
   ListeningStats,
+  MusicPlaylist,
+  MusicTrack,
+  RadioRecording,
   RadioStation,
   RawTvChannel,
   SongHistoryEntry,
@@ -68,6 +84,8 @@ import type {
   ThemeMode,
   ThemeSchedule,
   TvChannel,
+  TvEpgNow,
+  TvReminder,
   YouTubeChannelDetails,
   YouTubeChannelItem,
   YouTubeChannelTab,
@@ -91,6 +109,13 @@ import {
   YOUTUBE_CATEGORIES,
 } from './utils/turkish';
 import { getSilentKeepaliveWavUrl, IosWebAudioStreamPlayer } from './utils/iosWebAudioStream';
+import {
+  deleteRecordingFromDb,
+  loadRecordingsFromDb,
+  saveRecordingToDb,
+  startNodeRecording,
+  type ActiveRecordingSession,
+} from './utils/radioRecorder';
 
 
 const FALLBACK_HOSTS = ['de1', 'de2', 'nl1', 'at1', 'fi1'];
@@ -131,6 +156,23 @@ function isDarkBySchedule(schedule: ThemeSchedule, now = new Date()): boolean {
   if (startMin === endMin) return true;
   if (startMin < endMin) return curMin >= startMin && curMin < endMin;
   return curMin >= startMin || curMin < endMin;
+}
+
+function normalizeTvEpgLookup(name: string): string {
+  const key = String(name || '')
+    .toLowerCase()
+    .replace(/ğ/g, 'g')
+    .replace(/ü/g, 'u')
+    .replace(/ş/g, 's')
+    .replace(/ı/g, 'i')
+    .replace(/ö/g, 'o')
+    .replace(/ç/g, 'c')
+    .replace(/\b(hd|fhd|uhd|4k|sd|tv|tr|turkiye|turkey)\b/g, '')
+    .replace(/[^a-z0-9]/g, '');
+  if (key === 'now') return 'fox';
+  if (key === 'tv360') return '360';
+  if (key === 'sozcu') return 'szc';
+  return key;
 }
 
 export default function App() {
@@ -319,6 +361,55 @@ export default function App() {
   const [nowPlayingSongs, setNowPlayingSongs] = useState<Record<string, string>>({});
   const [fullPlayerOpen, setFullPlayerOpen] = useState(false);
   const [carModeOpen, setCarModeOpen] = useState(false);
+
+  // Floating PiP minimize states
+  const [tvMinimized, setTvMinimized] = useState(false);
+  const [ytMinimized, setYtMinimized] = useState(false);
+
+  // Data Saver Mode
+  const [dataSaverMode, setDataSaverMode] = useState<boolean>(() =>
+    readJsonStorage<boolean>('radyo_data_saver', false)
+  );
+
+  // TV EPG & Reminders
+  const [tvEpgMap, setTvEpgMap] = useState<Record<string, TvEpgNow>>({});
+  const [tvReminders, setTvReminders] = useState<TvReminder[]>(() =>
+    readJsonStorage<TvReminder[]>('radyo_tv_reminders', [])
+  );
+  const [tvRemindersOpen, setTvRemindersOpen] = useState(false);
+
+  // Liked Songs
+  const [likedSongs, setLikedSongs] = useState<LikedSong[]>(() =>
+    readJsonStorage<LikedSong[]>('radyo_liked_songs', [])
+  );
+  const [likedSongsOpen, setLikedSongsOpen] = useState(false);
+
+  // Live Radio Recorder (IndexedDB)
+  const [recordings, setRecordings] = useState<RadioRecording[]>([]);
+  const [recordingsOpen, setRecordingsOpen] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingDurationSec, setRecordingDurationSec] = useState(0);
+  const activeRecordingRef = useRef<ActiveRecordingSession | null>(null);
+  const recordingMetaRef = useRef<{
+    stationName: string;
+    stationUuid: string;
+    songTitle?: string;
+  } | null>(null);
+  const recordingTimerRef = useRef<number | null>(null);
+
+  // Spotify-like Music Player & Custom Playlists State
+  const [musicQueue, setMusicQueue] = useState<MusicTrack[]>([]);
+  const [musicIndex, setMusicIndex] = useState<number>(-1);
+  const [musicPlaying, setMusicPlaying] = useState(false);
+  const [musicExpanded, setMusicExpanded] = useState(false);
+  const [musicShuffle, setMusicShuffle] = useState(false);
+  const [musicRepeat, setMusicRepeat] = useState<MusicRepeatMode>('all');
+  const [musicPlaylists, setMusicPlaylists] = useState<MusicPlaylist[]>(() =>
+    readJsonStorage<MusicPlaylist[]>('radyo_music_playlists', [])
+  );
+  const [playlistPickerTrack, setPlaylistPickerTrack] = useState<MusicTrack | null>(null);
+  const activeMusicTrack =
+    musicIndex >= 0 && musicIndex < musicQueue.length ? musicQueue[musicIndex] : null;
 
   // Equalizer state & Web Audio API
   const [eqOpen, setEqOpen] = useState(false);
@@ -894,7 +985,7 @@ export default function App() {
       document.documentElement.classList.toggle('dark', !isLight);
       document.documentElement.style.colorScheme = isLight ? 'light' : 'dark';
       const meta = document.querySelector('meta[name="theme-color"]');
-      if (meta) meta.setAttribute('content', isLight ? '#f8fafc' : '#090b10');
+      if (meta) meta.setAttribute('content', isLight ? '#f4f3ef' : '#080a0f');
     };
     apply();
     try {
@@ -1702,10 +1793,10 @@ export default function App() {
         const hls = new Hls({
           enableWorker: true,
           lowLatencyMode: false,
-          startFragPrefetch: true,
-          maxBufferLength: 30,
-          maxMaxBufferLength: 60,
-          backBufferLength: 30,
+          startFragPrefetch: !dataSaverMode,
+          maxBufferLength: dataSaverMode ? 12 : 30,
+          maxMaxBufferLength: dataSaverMode ? 24 : 60,
+          backBufferLength: dataSaverMode ? 12 : 30,
           liveSyncDurationCount: 3,
           manifestLoadingTimeOut: 7000,
           manifestLoadingMaxRetry: 4,
@@ -1796,7 +1887,7 @@ export default function App() {
         });
       }
     },
-    [destroyRadioHls, showToast]
+    [destroyRadioHls, showToast, dataSaverMode]
   );
 
   const startIosStreamForStation = useCallback(
@@ -1930,9 +2021,15 @@ export default function App() {
       const audio = audioRef.current;
       if (!audio) return;
 
-      // Ensure TV & YouTube players close cleanly when starting radio
+      // Ensure TV, YouTube & Chart preview close/pause cleanly when starting radio
       setCurrentTvChannel(null);
+      setTvMinimized(false);
       setCurrentYtVideo(null);
+      setYtMinimized(false);
+      setMusicPlaying(false);
+      setMusicExpanded(false);
+      setMusicQueue([]);
+      setMusicIndex(-1);
 
       if (reconnectTimerRef.current) {
         window.clearTimeout(reconnectTimerRef.current);
@@ -2073,8 +2170,14 @@ export default function App() {
     }
     if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
     setCurrentYtVideo(null);
+    setYtMinimized(false);
+    setMusicPlaying(false);
+    setMusicExpanded(false);
+    setMusicQueue([]);
+    setMusicIndex(-1);
     setFullPlayerOpen(false);
     setCarModeOpen(false);
+    setTvMinimized(false);
     setCurrentTvChannel(channel);
     setLastTvId(channel.id);
     setLastMediaType('tv');
@@ -2128,8 +2231,14 @@ export default function App() {
       }
       if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
       setCurrentTvChannel(null);
+      setTvMinimized(false);
+      setMusicPlaying(false);
+      setMusicExpanded(false);
+      setMusicQueue([]);
+      setMusicIndex(-1);
       setFullPlayerOpen(false);
       setCarModeOpen(false);
+      setYtMinimized(false);
       setCurrentYtVideo(video);
       saveYtVideoMeta(video);
       setLastYtId(video.id);
@@ -2338,6 +2447,10 @@ export default function App() {
       ? wantPlayingRef.current
       : !audio.paused || (wantPlayingRef.current && (bufferingRef.current || reconnectingRef.current));
     if (!isCurrentlyPlaying) {
+      setMusicPlaying(false);
+      setMusicExpanded(false);
+      setMusicQueue([]);
+      setMusicIndex(-1);
       wantPlayingRef.current = true;
       if (bypassProxyStationRef.current !== st.stationuuid) {
         initWebAudio();
@@ -3239,9 +3352,605 @@ export default function App() {
     } catch {
       // ignore
     }
-    setAlarmSheetOpen(false);
-    showToast('Alarm kapatıldı');
+    showToast('Alarm iptal edildi');
   };
+
+  // Load saved radio recordings from IndexedDB on mount
+  useEffect(() => {
+    loadRecordingsFromDb().then((items) => {
+      if (items.length > 0) setRecordings(items);
+    });
+  }, []);
+
+  // Load live TV EPG guide on TV tab / mount
+  useEffect(() => {
+    let cancelled = false;
+    const fetchEpg = async () => {
+      try {
+        const res = await fetch('/api/tv/epg');
+        if (!res.ok) return;
+        const json = (await res.json()) as { items?: TvEpgNow[] };
+        if (!cancelled && Array.isArray(json.items)) {
+          const map: Record<string, TvEpgNow> = {};
+          for (const item of json.items) {
+            if (item.channelKey) map[item.channelKey] = item;
+          }
+          setTvEpgMap(map);
+        }
+      } catch {
+        // ignore EPG network errors
+      }
+    };
+    fetchEpg();
+    const timer = window.setInterval(fetchEpg, 5 * 60 * 1000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  const findTvEpgForChannel = useCallback(
+    (ch: TvChannel | null): TvEpgNow | null => {
+      if (!ch) return null;
+      const key = normalizeTvEpgLookup(ch.name);
+      return tvEpgMap[key] || null;
+    },
+    [tvEpgMap]
+  );
+
+  // TV Program Reminders watcher
+  useEffect(() => {
+    if (tvReminders.length === 0) return;
+    const checkReminders = () => {
+      const d = new Date();
+      const now = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(
+        2,
+        '0'
+      )}`;
+      const today = d.toDateString();
+      const due = tvReminders.filter((r) => r.startTime === now && r.triggeredDate !== today);
+      if (due.length === 0) return;
+
+      setTvReminders((prev) => {
+        const next = prev.map((r) =>
+          due.some((dItem) => dItem.id === r.id) ? { ...r, triggeredDate: today } : r
+        );
+        writeJsonStorage('radyo_tv_reminders', next);
+        return next;
+      });
+
+      const first = due[0];
+      showToast(`Başlıyor: ${first.programTitle} · ${first.channelName}`);
+      if (
+        typeof Notification !== 'undefined' &&
+        Notification.permission === 'granted'
+      ) {
+        try {
+          new Notification(`${first.channelName} · ${first.startTime}`, {
+            body: first.programTitle,
+          });
+        } catch {
+          // ignore notification error
+        }
+      }
+    };
+    checkReminders();
+    const timer = window.setInterval(checkReminders, 15000);
+    return () => window.clearInterval(timer);
+  }, [tvReminders, showToast]);
+
+  const handleToggleTvReminder = useCallback(
+    (item: { channelId: string; channelName: string; programTitle: string; startTime: string }) => {
+      const id = `${item.channelId}:${item.startTime}:${item.programTitle}`;
+      setTvReminders((prev) => {
+        const exists = prev.some((r) => r.id === id);
+        const next = exists
+          ? prev.filter((r) => r.id !== id)
+          : [{ ...item, id }, ...prev].slice(0, 30);
+        writeJsonStorage('radyo_tv_reminders', next);
+        showToast(
+          exists
+            ? 'Program hatırlatıcısı kaldırıldı'
+            : `Hatırlatıcı kuruldu: ${item.startTime} · ${item.programTitle}`
+        );
+        return next;
+      });
+      if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+        Notification.requestPermission().catch(() => {});
+      }
+    },
+    [showToast]
+  );
+
+  // Data Saver toggle
+  const toggleDataSaverMode = useCallback(() => {
+    setDataSaverMode((prev) => {
+      const next = !prev;
+      writeJsonStorage('radyo_data_saver', next);
+      showToast(
+        next ? 'Veri tasarrufu açıldı (düşük veri modu)' : 'Veri tasarrufu kapatıldı'
+      );
+      return next;
+    });
+  }, [showToast]);
+
+  // Liked Songs helpers
+  const likedSongsSet = useMemo(
+    () => new Set(likedSongs.map((s) => s.song.toLocaleLowerCase('tr-TR'))),
+    [likedSongs]
+  );
+
+  const toggleLikeSong = useCallback(
+    (
+      song: string,
+      stationName: string,
+      stationUuid: string,
+      artwork?: string,
+      extra?: { ytId?: string; previewUrl?: string }
+    ) => {
+      const clean = song.trim();
+      if (!clean) return;
+      const lower = clean.toLocaleLowerCase('tr-TR');
+      setLikedSongs((prev) => {
+        const exists = prev.some((item) => item.song.toLocaleLowerCase('tr-TR') === lower);
+        const next = exists
+          ? prev.filter((item) => item.song.toLocaleLowerCase('tr-TR') !== lower)
+          : [
+              {
+                id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+                song: clean,
+                stationName,
+                stationUuid,
+                artwork,
+                ytId: extra?.ytId,
+                previewUrl: extra?.previewUrl,
+                timestamp: Date.now(),
+              },
+              ...prev,
+            ].slice(0, 150);
+        writeJsonStorage('radyo_liked_songs', next);
+        showToast(exists ? 'Beğenilen şarkılardan çıkarıldı' : 'Şarkı beğenilenlere eklendi');
+        return next;
+      });
+    },
+    [showToast]
+  );
+
+  // Live Radio Recording helpers
+  const stopRadioRecording = useCallback(async () => {
+    if (recordingTimerRef.current) {
+      window.clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = null;
+    }
+    const session = activeRecordingRef.current;
+    const meta = recordingMetaRef.current;
+    activeRecordingRef.current = null;
+    recordingMetaRef.current = null;
+    setIsRecording(false);
+    setRecordingDurationSec(0);
+    if (!session || !meta) return;
+
+    try {
+      const { blob, mimeType, durationSec } = await session.stop();
+      if (blob.size < 256) {
+        showToast('Kayıt boş olduğu için kaydedilmedi');
+        return;
+      }
+      const rec: RadioRecording = {
+        id: `rec-${Date.now().toString(36)}`,
+        stationName: meta.stationName,
+        stationUuid: meta.stationUuid,
+        songTitle: meta.songTitle,
+        createdAt: Date.now(),
+        durationSec,
+        mimeType,
+        sizeBytes: blob.size,
+        blob,
+      };
+      await saveRecordingToDb(rec);
+      setRecordings((prev) => [rec, ...prev]);
+      showToast('Kayıt kaydedildi · Ayarlar > Radyo kayıtlarım');
+    } catch {
+      showToast('Kayıt tamamlanamadı');
+    }
+  }, [showToast]);
+
+  const toggleRadioRecording = useCallback(() => {
+    if (isRecording) {
+      void stopRadioRecording();
+      return;
+    }
+    const st = currentStationRef.current;
+    if (!st || !isPlaying) {
+      showToast('Kayıt için önce canlı bir radyo yayını başlat');
+      return;
+    }
+    if (bypassProxyStationRef.current === st.stationuuid) {
+      showToast('Bu istasyonun yayını ses kaydına izin vermiyor');
+      return;
+    }
+    initWebAudio();
+    resumeWebAudioIfNeeded();
+    const ctx = audioCtxRef.current;
+    const tapNode = masterGainRef.current || preGainRef.current;
+    if (!ctx || !tapNode) {
+      showToast('Ses kaydedici hazırlanıyor, birkaç saniye sonra tekrar dene');
+      return;
+    }
+    const session = startNodeRecording(ctx, tapNode);
+    if (!session) {
+      showToast('Tarayıcı ses kaydını desteklemiyor');
+      return;
+    }
+    activeRecordingRef.current = session;
+    recordingMetaRef.current = {
+      stationName: st.name,
+      stationUuid: st.stationuuid,
+      songTitle: nowPlayingSongs[st.stationuuid],
+    };
+    setIsRecording(true);
+    setRecordingDurationSec(0);
+    recordingTimerRef.current = window.setInterval(() => {
+      setRecordingDurationSec((sec) => sec + 1);
+    }, 1000);
+    showToast(`Canlı kayıt başladı: ${st.name}`);
+  }, [isRecording, isPlaying, initWebAudio, resumeWebAudioIfNeeded, nowPlayingSongs, showToast, stopRadioRecording]);
+
+  // Auto-stop recording if station stops or switches
+  useEffect(() => {
+    if (!isRecording) return;
+    if (!isPlaying || currentUuid !== recordingMetaRef.current?.stationUuid) {
+      void stopRadioRecording();
+    }
+  }, [isRecording, isPlaying, currentUuid, stopRadioRecording]);
+
+  // Switch active station stream URL from StationInfoSheet
+  const handleSwitchStationSource = useCallback(
+    (nextUrl: string) => {
+      const st = currentStationRef.current;
+      if (!st || !nextUrl || nextUrl === st.url_resolved) return;
+      const alts = [st.url_resolved, ...(st._alts || [])].filter((u) => u && u !== nextUrl);
+      st.url_resolved = nextUrl;
+      st._alts = alts;
+      bypassProxyStationRef.current = null;
+      const audio = audioRef.current;
+      if (!audio) return;
+      wantPlayingRef.current = true;
+      bufferingRef.current = true;
+      setIsBuffering(true);
+      setPlayerStatusLabel('Yükleniyor…');
+      const playable = getPlayableUrl(nextUrl, shouldUseEqProxy(st.stationuuid));
+      if (isIos && shouldUseEqProxy(st.stationuuid)) {
+        if (!startIosStreamForStation(audio, st, playable)) {
+          loadRadioSource(audio, st, playable, true);
+        }
+      } else {
+        loadRadioSource(audio, st, playable, true);
+      }
+      showToast('Alternatif yayın kaynağına geçildi');
+    },
+    [isIos, loadRadioSource, shouldUseEqProxy, showToast, startIosStreamForStation]
+  );
+
+  // Spotify-like Music Player Handlers
+  const pauseMediaForMusic = useCallback(() => {
+    const audio = audioRef.current;
+    wantPlayingRef.current = false;
+    stopWebAudioEqStream();
+    destroyRadioHls();
+    if (audio && (!audio.paused || isPlaying)) {
+      reconnectingRef.current = false;
+      uiReconnectingRef.current = false;
+      bufferingRef.current = false;
+      setIsReconnecting(false);
+      setIsBuffering(false);
+      setIsPlaying(false);
+      setPlayerStatusLabel('Duraklatıldı');
+      audio.pause();
+    }
+    setCurrentTvChannel(null);
+    setTvMinimized(false);
+    setCurrentYtVideo(null);
+    setYtMinimized(false);
+    setFullPlayerOpen(false);
+    setCarModeOpen(false);
+  }, [destroyRadioHls, isPlaying, stopWebAudioEqStream]);
+
+  const handlePlayMusicQueue = useCallback(
+    (tracks: MusicTrack[], startIndex: number, shuffle = false) => {
+      if (tracks.length === 0) return;
+      pauseMediaForMusic();
+      const clampedIdx = Math.max(0, Math.min(startIndex, tracks.length - 1));
+      setMusicQueue(tracks);
+      setMusicIndex(clampedIdx);
+      setMusicShuffle(shuffle);
+      setMusicPlaying(true);
+      setMusicExpanded(true);
+    },
+    [pauseMediaForMusic]
+  );
+
+  const handleMusicNext = useCallback(
+    (fromEnded = false) => {
+      if (musicQueue.length === 0) return;
+      if (musicShuffle && musicQueue.length > 1) {
+        let nextIdx = musicIndex;
+        for (let i = 0; i < 6 && nextIdx === musicIndex; i++) {
+          nextIdx = Math.floor(Math.random() * musicQueue.length);
+        }
+        setMusicIndex(nextIdx);
+        setMusicPlaying(true);
+        return;
+      }
+      const nextIdx = musicIndex + 1;
+      if (nextIdx < musicQueue.length) {
+        setMusicIndex(nextIdx);
+        setMusicPlaying(true);
+      } else if (musicRepeat === 'all' || !fromEnded) {
+        setMusicIndex(0);
+        setMusicPlaying(true);
+      } else {
+        setMusicPlaying(false);
+      }
+    },
+    [musicQueue.length, musicIndex, musicShuffle, musicRepeat]
+  );
+
+  const handleMusicPrev = useCallback(() => {
+    if (musicQueue.length === 0) return;
+    const prevIdx = musicIndex - 1;
+    setMusicIndex(prevIdx >= 0 ? prevIdx : musicQueue.length - 1);
+    setMusicPlaying(true);
+  }, [musicQueue.length, musicIndex]);
+
+  const handleEnqueueTrack = useCallback(
+    (track: MusicTrack) => {
+      if (musicQueue.length === 0) {
+        pauseMediaForMusic();
+        setMusicQueue([track]);
+        setMusicIndex(0);
+        setMusicPlaying(true);
+        showToast(`${track.title} sıraya eklendi ve başlatıldı`);
+        return;
+      }
+      setMusicQueue((prev) => [...prev, track]);
+      showToast(`${track.title} sıraya eklendi`);
+    },
+    [musicQueue.length, pauseMediaForMusic, showToast]
+  );
+
+  // Automatically upgrade queued Top 25 tracks (current + next) from 30s preview to full track
+  useEffect(() => {
+    if (!activeMusicTrack || musicIndex < 0) return;
+    let cancelled = false;
+    const indicesToUpgrade = [musicIndex];
+    if (musicIndex + 1 < musicQueue.length) indicesToUpgrade.push(musicIndex + 1);
+
+    for (const idx of indicesToUpgrade) {
+      const candidate = musicQueue[idx];
+      if (
+        !candidate ||
+        candidate.source === 'youtube' ||
+        candidate.ytId ||
+        !candidate.id.startsWith('chart:')
+      ) {
+        continue;
+      }
+      void resolveFullTrackByQuery(`${candidate.artist} ${candidate.title}`, {
+        id: candidate.id,
+        title: candidate.title,
+        artist: candidate.artist,
+        artwork: candidate.artwork,
+        previewUrl: candidate.previewUrl,
+      }).then((resolved) => {
+        if (cancelled || !resolved || !resolved.ytId) return;
+        setMusicQueue((prev) =>
+          prev.map((item) => (item.id === candidate.id ? resolved : item))
+        );
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [activeMusicTrack?.id, musicIndex, musicQueue.length]);
+
+  const handleCloseMusic = useCallback(() => {
+    setMusicPlaying(false);
+    setMusicExpanded(false);
+    setMusicQueue([]);
+    setMusicIndex(-1);
+  }, []);
+
+  const handleToggleLikeChartSong = useCallback(
+    (song: ChartSong) => {
+      toggleLikeSong(
+        `${song.artist} - ${song.title}`,
+        'Türkiye Top 25',
+        `chart:${song.id}`,
+        song.artwork,
+        { previewUrl: song.previewUrl }
+      );
+    },
+    [toggleLikeSong]
+  );
+
+  const handleToggleLikeMusicTrack = useCallback(
+    (track: MusicTrack) => {
+      toggleLikeSong(
+        `${track.artist} - ${track.title}`,
+        'Müzik',
+        track.id,
+        track.artwork,
+        { ytId: track.ytId, previewUrl: track.previewUrl }
+      );
+    },
+    [toggleLikeSong]
+  );
+
+  const handlePlayLikedSong = useCallback(
+    async (item: LikedSong) => {
+      setLikedSongsOpen(false);
+      const parts = item.song.split(/\s+[-–—]\s+/);
+      const artist = parts.length > 1 ? parts[0].trim() : item.stationName || 'Sanatçı';
+      const title = parts.length > 1 ? parts.slice(1).join(' - ').trim() : item.song;
+
+      if (item.ytId) {
+        handlePlayMusicQueue(
+          [
+            {
+              id: item.stationUuid || `liked:${item.id}`,
+              title,
+              artist,
+              artwork: item.artwork || `https://i.ytimg.com/vi/${item.ytId}/hqdefault.jpg`,
+              source: 'youtube',
+              ytId: item.ytId,
+              previewUrl: item.previewUrl,
+            },
+          ],
+          0,
+          false
+        );
+        return;
+      }
+
+      showToast('Şarkı hazırlanıyor…');
+      const resolved = await resolveFullTrackByQuery(item.song, {
+        id: `liked:${item.id}`,
+        title,
+        artist,
+        artwork: item.artwork,
+        previewUrl: item.previewUrl,
+      });
+      if (resolved) {
+        handlePlayMusicQueue([resolved], 0, false);
+      } else if (item.previewUrl) {
+        handlePlayMusicQueue(
+          [
+            {
+              id: `liked:${item.id}`,
+              title,
+              artist,
+              artwork: item.artwork || '',
+              source: 'preview',
+              previewUrl: item.previewUrl,
+            },
+          ],
+          0,
+          false
+        );
+      } else {
+        showToast('Bu şarkı oynatılamadı');
+      }
+    },
+    [handlePlayMusicQueue, showToast]
+  );
+
+  const handlePlayLikedSongsList = useCallback(
+    async (startIndex = 0, shuffle = false) => {
+      if (likedSongs.length === 0) return;
+      const pickIdx = shuffle ? Math.floor(Math.random() * likedSongs.length) : startIndex;
+      const target = likedSongs[pickIdx];
+      await handlePlayLikedSong(target);
+    },
+    [likedSongs, handlePlayLikedSong]
+  );
+
+  // Custom Playlist Handlers
+  const handleCreatePlaylist = useCallback(
+    (name: string) => {
+      const clean = name.trim();
+      if (!clean) return;
+      const next: MusicPlaylist = {
+        id: `pl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+        name: clean,
+        tracks: [],
+        createdAt: Date.now(),
+      };
+      setMusicPlaylists((prev) => {
+        const updated = [next, ...prev];
+        writeJsonStorage('radyo_music_playlists', updated);
+        return updated;
+      });
+      showToast(`"${clean}" listesi oluşturuldu`);
+    },
+    [showToast]
+  );
+
+  const handleCreatePlaylistWithTrack = useCallback(
+    (name: string, track: MusicTrack) => {
+      const clean = name.trim();
+      if (!clean) return;
+      const next: MusicPlaylist = {
+        id: `pl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+        name: clean,
+        tracks: [track],
+        createdAt: Date.now(),
+      };
+      setMusicPlaylists((prev) => {
+        const updated = [next, ...prev];
+        writeJsonStorage('radyo_music_playlists', updated);
+        return updated;
+      });
+      setPlaylistPickerTrack(null);
+      showToast(`"${clean}" listesine eklendi`);
+    },
+    [showToast]
+  );
+
+  const handleDeletePlaylist = useCallback(
+    (playlistId: string) => {
+      setMusicPlaylists((prev) => {
+        const updated = prev.filter((p) => p.id !== playlistId);
+        writeJsonStorage('radyo_music_playlists', updated);
+        return updated;
+      });
+      showToast('Çalma listesi silindi');
+    },
+    [showToast]
+  );
+
+  const handleToggleTrackInPlaylist = useCallback(
+    (playlistId: string, track: MusicTrack) => {
+      setMusicPlaylists((prev) => {
+        const updated = prev.map((pl) => {
+          if (pl.id !== playlistId) return pl;
+          const exists = pl.tracks.some(
+            (t) => t.id === track.id || (t.ytId && track.ytId && t.ytId === track.ytId)
+          );
+          showToast(
+            exists
+              ? `"${pl.name}" listesinden çıkarıldı`
+              : `"${pl.name}" listesine eklendi`
+          );
+          return {
+            ...pl,
+            tracks: exists
+              ? pl.tracks.filter(
+                  (t) => !(t.id === track.id || (t.ytId && track.ytId && t.ytId === track.ytId))
+                )
+              : [...pl.tracks, track],
+          };
+        });
+        writeJsonStorage('radyo_music_playlists', updated);
+        return updated;
+      });
+    },
+    [showToast]
+  );
+
+  const handleRemoveTrackFromPlaylist = useCallback(
+    (playlistId: string, trackId: string) => {
+      setMusicPlaylists((prev) => {
+        const updated = prev.map((pl) =>
+          pl.id === playlistId ? { ...pl, tracks: pl.tracks.filter((t) => t.id !== trackId) } : pl
+        );
+        writeJsonStorage('radyo_music_playlists', updated);
+        return updated;
+      });
+      showToast('Şarkı listeden çıkarıldı');
+    },
+    [showToast]
+  );
 
   // Custom radio handlers
   const handleAddCustomRadio = (rec: Omit<CustomStationRecord, 'id'>): string | null => {
@@ -3453,10 +4162,16 @@ export default function App() {
     !loading &&
     carPresetStations.length > 0;
 
+  const hasFloatingPip = Boolean(
+    (currentTvChannel && tvMinimized) || (currentYtVideo && ytMinimized)
+  );
+
   const activeMiniPlayerMode: 'radio' | 'tv' | 'youtube' | null = useMemo(() => {
+    if (hasFloatingPip || activeMusicTrack) return null;
     if (activeTab === 'all') return currentStation ? 'radio' : null;
     if (activeTab === 'tv') return lastTvChannel ? 'tv' : null;
     if (activeTab === 'youtube') return lastYtVideo ? 'youtube' : null;
+    if (activeTab === 'discover') return null;
     if (isPlaying && currentStation) return 'radio';
     if (lastMediaType === 'tv' && lastTvChannel) return 'tv';
     if (lastMediaType === 'youtube' && lastYtVideo) return 'youtube';
@@ -3464,9 +4179,19 @@ export default function App() {
     if (lastTvChannel) return 'tv';
     if (lastYtVideo) return 'youtube';
     return null;
-  }, [activeTab, currentStation, lastTvChannel, lastYtVideo, isPlaying, lastMediaType]);
+  }, [
+    hasFloatingPip,
+    activeMusicTrack,
+    activeTab,
+    currentStation,
+    lastTvChannel,
+    lastYtVideo,
+    isPlaying,
+    lastMediaType,
+  ]);
 
-  const hasMiniPlayer = activeMiniPlayerMode !== null;
+  const hasMiniPlayer =
+    activeMiniPlayerMode !== null || Boolean(activeMusicTrack && !musicExpanded);
 
   return (
     <div className="min-h-screen bg-[#f4f3ef] dark:bg-[#080a0f] text-stone-900 dark:text-stone-100 transition-colors relative">
@@ -3506,6 +4231,7 @@ export default function App() {
               {(
                 [
                   { id: 'all', label: 'Radyolar', icon: Radio },
+                  { id: 'discover', label: 'Müzik', icon: Music2 },
                   { id: 'tv', label: 'Canlı TV', icon: Tv, badge: tvChannels.length },
                   { id: 'youtube', label: 'YouTube', icon: Youtube },
                   { id: 'favorites', label: 'Favoriler', icon: Heart, badge: favorites.length },
@@ -3686,6 +4412,11 @@ export default function App() {
               alarm={alarm}
               customCount={customStations.length}
               songHistoryCount={songHistory.length}
+              likedSongsCount={likedSongs.length}
+              recordingsCount={recordings.length}
+              tvRemindersCount={tvReminders.length}
+              dataSaverMode={dataSaverMode}
+              onToggleDataSaver={toggleDataSaverMode}
               user={user}
               authReady={authReady}
               syncState={syncState}
@@ -3695,6 +4426,9 @@ export default function App() {
               onOpenSleep={() => setSleepSheetOpen(true)}
               onOpenCarMode={() => setCarModeOpen(true)}
               onOpenSongHistory={() => setSongHistoryOpen(true)}
+              onOpenLikedSongs={() => setLikedSongsOpen(true)}
+              onOpenRecordings={() => setRecordingsOpen(true)}
+              onOpenTvReminders={() => setTvRemindersOpen(true)}
               onOpenAddRadio={() => setAddRadioOpen(true)}
               onOpenStats={() => setStatsSheetOpen(true)}
               onOpenBackup={() => setBackupSheetOpen(true)}
@@ -3708,6 +4442,26 @@ export default function App() {
                 }
                 showToast('Liste önbelleği temizlendi');
               }}
+            />
+          ) : activeTab === 'discover' ? (
+            <DiscoverView
+              activeMusicTrack={activeMusicTrack}
+              isMusicPlaying={musicPlaying}
+              onPlayQueue={handlePlayMusicQueue}
+              onToggleMusicPlay={() => setMusicPlaying((p) => !p)}
+              onEnqueueTrack={handleEnqueueTrack}
+              onOpenPlaylistPicker={(track) => setPlaylistPickerTrack(track)}
+              playlists={musicPlaylists}
+              onCreatePlaylist={handleCreatePlaylist}
+              onDeletePlaylist={handleDeletePlaylist}
+              onRemoveTrackFromPlaylist={handleRemoveTrackFromPlaylist}
+              likedSongs={likedSongs}
+              likedSongsSet={likedSongsSet}
+              onToggleLikeChartSong={handleToggleLikeChartSong}
+              onToggleLikeMusicTrack={handleToggleLikeMusicTrack}
+              onPlayLikedSongs={handlePlayLikedSongsList}
+              likedSongsCount={likedSongs.length}
+              onOpenLikedSongs={() => setLikedSongsOpen(true)}
             />
           ) : activeTab === 'tv' ? (
             <div className="max-w-6xl mx-auto space-y-4">
@@ -3793,6 +4547,7 @@ export default function App() {
                   {filteredTvChannels.map((channel) => {
                     const isActive = currentTvChannel?.id === channel.id;
                     const isFav = favoritesSet.has(`tv:${channel.id}`);
+                    const epg = findTvEpgForChannel(channel);
                     const metaLine = [
                       channel.categoryLabel,
                       channel.quality,
@@ -3824,8 +4579,16 @@ export default function App() {
                               {channel.name}
                             </div>
                             <div className="text-xs text-stone-500 dark:text-stone-400 mt-0.5 truncate tabular-nums">
-                              {metaLine || 'Canlı TV'}
+                              {epg ? `${epg.currentTime} · ${epg.currentTitle}` : metaLine || 'Canlı TV'}
                             </div>
+                            {epg && epg.progress > 0 && (
+                              <div className="mt-1.5 h-1 rounded-full bg-stone-200 dark:bg-white/10 overflow-hidden">
+                                <div
+                                  className="h-full bg-rose-600 rounded-full"
+                                  style={{ width: `${epg.progress}%` }}
+                                />
+                              </div>
+                            )}
                           </div>
 
                           <div
@@ -4893,6 +5656,28 @@ export default function App() {
                     </div>
                   )}
 
+                  {/* Quick access to Radio Song History inside Son (recent) tab */}
+                  {activeTab === 'recent' && (
+                    <button
+                      type="button"
+                      onClick={() => setSongHistoryOpen(true)}
+                      className="w-full sm:w-auto sm:min-w-[340px] flex items-center gap-3.5 rounded-2xl p-3.5 border bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08] hover:border-rose-500/40 text-left cursor-pointer transition-colors"
+                    >
+                      <div className="w-10 h-10 rounded-xl bg-rose-600/12 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                        <ListMusic className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-sm font-bold">Çalan Şarkı Geçmişi</div>
+                        <div className="text-xs text-stone-500 dark:text-stone-400 truncate">
+                          Radyolarda çalan şarkılar
+                        </div>
+                      </div>
+                      <span className="text-xs font-bold text-stone-500 dark:text-stone-400 tabular-nums shrink-0">
+                        {songHistory.length} şarkı
+                      </span>
+                    </button>
+                  )}
+
                   {mixedCollectionItems.length === 0 ? (
                     <div className="rounded-2xl border border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#10131b] p-10 text-center space-y-2">
                       <h2 className="text-base font-bold">
@@ -5612,10 +6397,11 @@ export default function App() {
       >
         {(
           [
-            { id: 'all', label: 'Radyolar', icon: Radio },
-            { id: 'tv', label: 'Canlı TV', icon: Tv },
+            { id: 'all', label: 'Radyo', icon: Radio },
+            { id: 'discover', label: 'Müzik', icon: Music2 },
+            { id: 'tv', label: 'TV', icon: Tv },
             { id: 'youtube', label: 'YouTube', icon: Youtube },
-            { id: 'favorites', label: 'Favoriler', icon: Heart, badge: favorites.length },
+            { id: 'favorites', label: 'Favori', icon: Heart, badge: favorites.length },
             { id: 'recent', label: 'Son', icon: Clock },
             { id: 'settings', label: 'Ayarlar', icon: Settings },
           ] as { id: TabId; label: string; icon: React.FC<{ className?: string }>; badge?: number }[]
@@ -5639,14 +6425,14 @@ export default function App() {
               }`}
             >
               <div className="relative flex items-center justify-center">
-                <Icon className={`w-[18px] h-[18px] transition-transform ${active && tab.id === 'favorites' ? 'fill-current' : ''}`} />
+                <Icon className={`w-[17px] h-[17px] transition-transform ${active && tab.id === 'favorites' ? 'fill-current' : ''}`} />
                 {tab.badge !== undefined && tab.badge > 0 && (
                   <span className="absolute -top-1 -right-2.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-rose-600 text-white text-[9px] leading-[14px] text-center font-bold font-mono-num shadow-xs pointer-events-none">
                     {tab.badge}
                   </span>
                 )}
               </div>
-              <span className="text-[10px] leading-none tracking-tight truncate max-w-full">
+              <span className="text-[9.5px] leading-none tracking-tight truncate max-w-full">
                 {tab.label}
               </span>
             </button>
@@ -5654,23 +6440,39 @@ export default function App() {
         })}
       </nav>
 
-      {/* Live TV Overlay Player */}
+      {/* Live TV Overlay Player (supports Floating PiP Minimize) */}
       <TvPlayer
         channel={currentTvChannel}
         channels={filteredTvChannels.length > 0 ? filteredTvChannels : tvChannels}
         isFavorite={currentTvChannel ? favoritesSet.has(`tv:${currentTvChannel.id}`) : false}
-        onClose={() => setCurrentTvChannel(null)}
+        isMinimized={tvMinimized}
+        dataSaverMode={dataSaverMode}
+        epgNow={findTvEpgForChannel(currentTvChannel)}
+        reminders={tvReminders}
+        onClose={() => {
+          setCurrentTvChannel(null);
+          setTvMinimized(false);
+        }}
+        onMinimize={() => setTvMinimized(true)}
+        onExpand={() => setTvMinimized(false)}
         onSelectChannel={openTvChannel}
         onPrev={() => stepTvChannel(-1)}
         onNext={() => stepTvChannel(1)}
         onToggleFavorite={() => toggleTvFavorite(currentTvChannel)}
+        onToggleReminder={handleToggleTvReminder}
       />
 
-      {/* YouTube Overlay Player */}
+      {/* YouTube Overlay Player (supports Floating PiP Minimize) */}
       <YouTubePlayer
         video={currentYtVideo}
         isFavorite={currentYtVideo ? favoritesSet.has(`yt:${currentYtVideo.id}`) : false}
-        onClose={() => setCurrentYtVideo(null)}
+        isMinimized={ytMinimized}
+        onClose={() => {
+          setCurrentYtVideo(null);
+          setYtMinimized(false);
+        }}
+        onMinimize={() => setYtMinimized(true)}
+        onExpand={() => setYtMinimized(false)}
         onSelectVideo={openYtVideo}
         onOpenChannel={openYtChannel}
         onPrev={() => stepYtVideo(-1)}
@@ -5689,11 +6491,24 @@ export default function App() {
         isFavorite={currentStation ? favoritesSet.has(currentStation.stationuuid) : false}
         sleepText={sleepText}
         nowPlayingSong={currentSongTitle}
+        isSongLiked={
+          currentSongTitle ? likedSongsSet.has(currentSongTitle.toLocaleLowerCase('tr-TR')) : false
+        }
+        isRecording={isRecording}
+        recordingDurationSec={recordingDurationSec}
+        dataSaverMode={dataSaverMode}
         onClose={() => setFullPlayerOpen(false)}
         onTogglePlay={togglePlay}
         onPrev={() => stepStation(-1)}
         onNext={() => stepStation(1)}
         onToggleFavorite={() => toggleFavorite(currentStation)}
+        onToggleLikeSong={(artwork) => {
+          if (currentStation && currentSongTitle) {
+            toggleLikeSong(currentSongTitle, currentStation.name, currentStation.stationuuid, artwork);
+          }
+        }}
+        onToggleRecord={toggleRadioRecording}
+        onToggleDataSaver={toggleDataSaverMode}
         onOpenInfo={() => setInfoSheetOpen(true)}
         onShare={handleShare}
         onOpenSleep={() => setSleepSheetOpen(true)}
@@ -5702,11 +6517,12 @@ export default function App() {
         onOpenEqualizer={handleOpenEqualizer}
       />
 
-      {/* Car / Driving Mode */}
+      {/* Car / Driving Mode (with Swipe & Turkish Voice Commands) */}
       <CarMode
         open={carModeOpen}
         station={currentStation}
         presetStations={carPresetStations}
+        allStations={stations}
         isPlaying={isPlaying}
         isLoading={isReconnecting || isBuffering}
         statusLabel={playerStatusLabel}
@@ -5791,6 +6607,8 @@ export default function App() {
         open={infoSheetOpen}
         onClose={() => setInfoSheetOpen(false)}
         station={currentStation}
+        dataSaverMode={dataSaverMode}
+        onSwitchSource={handleSwitchStationSource}
         onCopyUrl={async (url) => {
           try {
             await navigator.clipboard.writeText(url);
@@ -5801,11 +6619,14 @@ export default function App() {
         }}
       />
 
-
       <SongHistorySheet
         open={songHistoryOpen}
         onClose={() => setSongHistoryOpen(false)}
         history={songHistory}
+        likedSongsSet={likedSongsSet}
+        onToggleLikeSong={(entry) =>
+          toggleLikeSong(entry.song, entry.stationName, entry.stationUuid)
+        }
         onCopySong={async (song) => {
           try {
             await navigator.clipboard.writeText(song);
@@ -5822,6 +6643,72 @@ export default function App() {
             // ignore
           }
           showToast('Şarkı geçmişi temizlendi');
+        }}
+      />
+
+      <LikedSongsSheet
+        open={likedSongsOpen}
+        onClose={() => setLikedSongsOpen(false)}
+        songs={likedSongs}
+        onPlaySong={(song) => void handlePlayLikedSong(song)}
+        onCopySong={async (song) => {
+          try {
+            await navigator.clipboard.writeText(song);
+            showToast('Şarkı adı kopyalandı');
+          } catch {
+            showToast('Kopyalama başarısız');
+          }
+        }}
+        onRemoveSong={(id) => {
+          setLikedSongs((prev) => {
+            const next = prev.filter((s) => s.id !== id);
+            writeJsonStorage('radyo_liked_songs', next);
+            return next;
+          });
+          showToast('Şarkı kaldırıldı');
+        }}
+        onClearAll={() => {
+          setLikedSongs([]);
+          try {
+            localStorage.removeItem('radyo_liked_songs');
+          } catch {
+            // ignore
+          }
+          showToast('Beğenilen şarkılar temizlendi');
+        }}
+      />
+
+      <RecordingsSheet
+        open={recordingsOpen}
+        onClose={() => setRecordingsOpen(false)}
+        recordings={recordings}
+        onDeleteRecording={async (id) => {
+          await deleteRecordingFromDb(id);
+          setRecordings((prev) => prev.filter((r) => r.id !== id));
+          showToast('Kayıt silindi');
+        }}
+      />
+
+      <TvRemindersSheet
+        open={tvRemindersOpen}
+        onClose={() => setTvRemindersOpen(false)}
+        reminders={tvReminders}
+        onRemoveReminder={(id) => {
+          setTvReminders((prev) => {
+            const next = prev.filter((r) => r.id !== id);
+            writeJsonStorage('radyo_tv_reminders', next);
+            return next;
+          });
+          showToast('Hatırlatıcı kaldırıldı');
+        }}
+        onClearReminders={() => {
+          setTvReminders([]);
+          try {
+            localStorage.removeItem('radyo_tv_reminders');
+          } catch {
+            // ignore
+          }
+          showToast('TV hatırlatıcıları temizlendi');
         }}
       />
 
@@ -5850,7 +6737,66 @@ export default function App() {
         </div>
       )}
 
-      {/* Hidden Audio Elements */}
+      {/* Persistent Spotify-like Music Player */}
+      <MusicPlayer
+        queue={musicQueue}
+        currentIndex={musicIndex}
+        isPlaying={musicPlaying}
+        isExpanded={musicExpanded}
+        shuffle={musicShuffle}
+        repeat={musicRepeat}
+        likedSongsSet={likedSongsSet}
+        onTogglePlay={() => setMusicPlaying((p) => !p)}
+        onSetPlaying={(p) => setMusicPlaying(p)}
+        onNext={handleMusicNext}
+        onPrev={handleMusicPrev}
+        onJumpToIndex={(idx) => {
+          setMusicIndex(idx);
+          setMusicPlaying(true);
+        }}
+        onRemoveFromQueue={(idx) => {
+          setMusicQueue((prev) => {
+            if (prev.length <= 1) return prev;
+            const next = prev.filter((_, i) => i !== idx);
+            if (idx < musicIndex) {
+              setMusicIndex((m) => Math.max(0, m - 1));
+            } else if (idx === musicIndex && idx >= next.length) {
+              setMusicIndex(0);
+            }
+            return next;
+          });
+        }}
+        onClearQueue={() => {
+          if (!activeMusicTrack) return;
+          setMusicQueue([activeMusicTrack]);
+          setMusicIndex(0);
+          showToast('Sıra temizlendi');
+        }}
+        onToggleShuffle={() => setMusicShuffle((s) => !s)}
+        onCycleRepeat={() =>
+          setMusicRepeat((r) => (r === 'off' ? 'all' : r === 'all' ? 'one' : 'off'))
+        }
+        onToggleExpand={setMusicExpanded}
+        onToggleLike={handleToggleLikeMusicTrack}
+        onOpenPlaylistPicker={(track) => setPlaylistPickerTrack(track)}
+        onReplaceTrack={(trackId, replacement) => {
+          setMusicQueue((prev) =>
+            prev.map((item) => (item.id === trackId ? replacement : item))
+          );
+        }}
+        onClose={handleCloseMusic}
+        onNotify={showToast}
+      />
+
+      <PlaylistPickerSheet
+        track={playlistPickerTrack}
+        playlists={musicPlaylists}
+        onClose={() => setPlaylistPickerTrack(null)}
+        onToggleTrackInPlaylist={handleToggleTrackInPlaylist}
+        onCreatePlaylistWithTrack={handleCreatePlaylistWithTrack}
+      />
+
+      {/* Hidden Audio Element */}
       <audio key={audioElKey} ref={audioRef} crossOrigin="anonymous" preload="auto" playsInline />
       {isIos && (
         <audio

@@ -1,5 +1,4 @@
 import React from 'react';
-import { useScrollLock } from '../utils/scrollLock';
 
 interface SplashScreenProps {
   visible: boolean;
@@ -7,8 +6,6 @@ interface SplashScreenProps {
 }
 
 export const SplashScreen: React.FC<SplashScreenProps> = ({ visible, fading }) => {
-  useScrollLock(visible);
-
   if (!visible) return null;
 
   return (
@@ -16,7 +13,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ visible, fading }) =
       role="status"
       aria-live="polite"
       aria-label="Uygulama açılıyor, lütfen bekleyiniz"
-      className={`fixed inset-0 z-[100] flex flex-col items-center justify-center px-6 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] bg-[#f4f3ef] dark:bg-[#080a0f] text-stone-900 dark:text-stone-100 select-none transition-all duration-500 ease-out overscroll-none ${
+      className={`fixed inset-0 min-h-lvh z-[100] flex flex-col items-center justify-center px-6 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] bg-[#f4f3ef] dark:bg-[#080a0f] text-stone-900 dark:text-stone-100 select-none transition-all duration-500 ease-out touch-none overscroll-none ${
         fading ? 'opacity-0 scale-[1.03] pointer-events-none' : 'opacity-100 scale-100'
       }`}
     >

@@ -1,8 +1,10 @@
-import React, { useEffect } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Car,
   Heart,
   Loader2,
+  Mic,
+  MicOff,
   Pause,
   Play,
   SkipBack,
@@ -19,6 +21,7 @@ interface CarModeProps {
   open: boolean;
   station: RadioStation | null;
   presetStations: RadioStation[];
+  allStations?: RadioStation[];
   isPlaying: boolean;
   isLoading?: boolean;
   statusLabel?: string;
@@ -34,10 +37,51 @@ interface CarModeProps {
   onToggleFavorite: () => void;
 }
 
+interface SpeechRecognitionAlternativeLike {
+  transcript?: string;
+}
+
+interface SpeechRecognitionResultLike {
+  0?: SpeechRecognitionAlternativeLike;
+}
+
+interface SpeechRecognitionEventLike {
+  results?: ArrayLike<SpeechRecognitionResultLike>;
+}
+
+interface SpeechRecognitionInstanceLike {
+  lang: string;
+  interimResults: boolean;
+  maxAlternatives: number;
+  continuous: boolean;
+  onresult: ((ev: SpeechRecognitionEventLike) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
+type SpeechRecognitionCtor = new () => SpeechRecognitionInstanceLike;
+
+function foldTr(text: string): string {
+  return String(text || '')
+    .toLocaleLowerCase('tr-TR')
+    .replace(/ç/g, 'c')
+    .replace(/ğ/g, 'g')
+    .replace(/ı/g, 'i')
+    .replace(/ö/g, 'o')
+    .replace(/ş/g, 's')
+    .replace(/ü/g, 'u')
+    .replace(/[^a-z0-9\s]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export const CarMode: React.FC<CarModeProps> = ({
   open,
   station,
   presetStations,
+  allStations = [],
   isPlaying,
   isLoading = false,
   statusLabel = 'Yükleniyor…',
@@ -54,14 +98,170 @@ export const CarMode: React.FC<CarModeProps> = ({
 }) => {
   useScrollLock(open);
 
+  const touchStartRef = useRef<{ x: number; y: number; t: number } | null>(null);
+  const lastTapRef = useRef<number>(0);
+  const recognitionRef = useRef<SpeechRecognitionInstanceLike | null>(null);
+
+  const [listening, setListening] = useState(false);
+  const [voiceFeedback, setVoiceFeedback] = useState<string>('');
+  const [swipeFeedback, setSwipeFeedback] = useState<string>('');
+
+  const voiceSupported = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    const w = window as unknown as {
+      SpeechRecognition?: SpeechRecognitionCtor;
+      webkitSpeechRecognition?: SpeechRecognitionCtor;
+    };
+    return Boolean(w.SpeechRecognition || w.webkitSpeechRecognition);
+  }, []);
+
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // ignore
+      }
+      setListening(false);
+      setVoiceFeedback('');
+      setSwipeFeedback('');
+      return;
+    }
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
+
+  const showSwipeHint = useCallback((msg: string) => {
+    setSwipeFeedback(msg);
+    window.setTimeout(() => {
+      setSwipeFeedback((cur) => (cur === msg ? '' : cur));
+    }, 1500);
+  }, []);
+
+  const handleVoiceCommand = useCallback(
+    (rawTranscript: string) => {
+      const cmd = foldTr(rawTranscript);
+      if (!cmd) return;
+
+      if (/\b(dur|durdur|duraklat|kapat)\b/.test(cmd)) {
+        if (isPlaying || isLoading) onTogglePlay();
+        setVoiceFeedback(`"${rawTranscript}" · Duraklatıldı`);
+        return;
+      }
+      if (/\b(oynat|cal|devam|baslat)\b/.test(cmd)) {
+        if (!isPlaying && !isLoading) onTogglePlay();
+        setVoiceFeedback(`"${rawTranscript}" · Oynatılıyor`);
+        return;
+      }
+      if (/\b(sonraki|ileri|gec|degistir)\b/.test(cmd)) {
+        onNext();
+        setVoiceFeedback(`"${rawTranscript}" · Sonraki istasyon`);
+        return;
+      }
+      if (/\b(onceki|geri)\b/.test(cmd)) {
+        onPrev();
+        setVoiceFeedback(`"${rawTranscript}" · Önceki istasyon`);
+        return;
+      }
+      if (/\b(sesi ac|ses ac)\b/.test(cmd)) {
+        if (isMuted) onToggleMute();
+        setVoiceFeedback(`"${rawTranscript}" · Ses açıldı`);
+        return;
+      }
+      if (/\b(sessiz|sustur|sesi kapat|ses kapat)\b/.test(cmd)) {
+        if (!isMuted) onToggleMute();
+        setVoiceFeedback(`"${rawTranscript}" · Sessize alındı`);
+        return;
+      }
+      if (/\b(favori|begen|favorile)\b/.test(cmd)) {
+        onToggleFavorite();
+        setVoiceFeedback(`"${rawTranscript}" · Favori güncellendi`);
+        return;
+      }
+
+      const cleanedQuery = cmd.replace(/\b(ac|cal|dinle|radyosu|radyoyu)\b/g, ' ').replace(/\s+/g, ' ').trim();
+      const pool = allStations.length > 0 ? allStations : presetStations;
+      if (cleanedQuery.length >= 2 && pool.length > 0) {
+        const exact = pool.find((s) => foldTr(s.name) === cleanedQuery);
+        const starts = pool.find((s) => foldTr(s.name).startsWith(cleanedQuery));
+        const contains = pool.find((s) => foldTr(s.name).includes(cleanedQuery));
+        const match = exact || starts || contains;
+        if (match) {
+          onSelectStation(match);
+          setVoiceFeedback(`${match.name} açılıyor`);
+          return;
+        }
+      }
+      setVoiceFeedback(`Anlaşılmadı: "${rawTranscript}"`);
+    },
+    [
+      allStations,
+      isLoading,
+      isMuted,
+      isPlaying,
+      onNext,
+      onPrev,
+      onSelectStation,
+      onToggleFavorite,
+      onToggleMute,
+      onTogglePlay,
+      presetStations,
+    ]
+  );
+
+  const toggleVoiceListening = useCallback(() => {
+    if (!voiceSupported) {
+      setVoiceFeedback('Bu tarayıcı sesli komutu desteklemiyor');
+      return;
+    }
+    if (listening && recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {
+        // ignore
+      }
+      setListening(false);
+      return;
+    }
+
+    const w = window as unknown as {
+      SpeechRecognition?: SpeechRecognitionCtor;
+      webkitSpeechRecognition?: SpeechRecognitionCtor;
+    };
+    const Ctor = w.SpeechRecognition || w.webkitSpeechRecognition;
+    if (!Ctor) return;
+
+    try {
+      const rec = new Ctor();
+      rec.lang = 'tr-TR';
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      rec.continuous = false;
+      rec.onresult = (ev) => {
+        const transcript = ev.results?.[0]?.[0]?.transcript || '';
+        if (transcript) {
+          handleVoiceCommand(transcript);
+        }
+      };
+      rec.onerror = () => {
+        setListening(false);
+        setVoiceFeedback('Ses algılanamadı, tekrar dene');
+      };
+      rec.onend = () => {
+        setListening(false);
+      };
+      recognitionRef.current = rec;
+      setVoiceFeedback('Dinleniyor… ("sonraki", "dur", "Kral FM aç")');
+      setListening(true);
+      rec.start();
+    } catch {
+      setListening(false);
+      setVoiceFeedback('Mikrofon başlatılamadı');
+    }
+  }, [handleVoiceCommand, listening, voiceSupported]);
 
   if (!open) return null;
 
@@ -73,24 +273,86 @@ export const CarMode: React.FC<CarModeProps> = ({
       className="fixed inset-0 z-50 flex flex-col justify-between bg-[#06080d] text-white px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))] overflow-y-auto overscroll-contain"
     >
       {/* Top Bar */}
-      <div className="w-full max-w-2xl mx-auto flex items-center justify-between gap-3">
+      <div className="w-full max-w-2xl mx-auto flex items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 text-rose-400 font-bold text-sm">
           <Car className="w-5 h-5" />
           <span>Sürüş Modu</span>
         </div>
 
-        <button
-          type="button"
-          onClick={onClose}
-          className="min-h-[48px] px-4 rounded-2xl bg-white/10 hover:bg-white/20 text-white font-bold text-sm flex items-center gap-2 cursor-pointer transition"
-        >
-          <X className="w-5 h-5" />
-          <span>Çıkış</span>
-        </button>
+        <div className="flex items-center gap-2">
+          {voiceSupported && (
+            <button
+              type="button"
+              onClick={toggleVoiceListening}
+              aria-label={listening ? 'Sesli komutu durdur' : 'Sesli komut'}
+              className={`min-h-[48px] px-4 rounded-2xl font-bold text-sm flex items-center gap-2 cursor-pointer transition ${
+                listening
+                  ? 'bg-rose-600 text-white shadow-lg shadow-rose-600/35 animate-pulse'
+                  : 'bg-white/10 hover:bg-white/20 text-white'
+              }`}
+            >
+              {listening ? <Mic className="w-5 h-5" /> : <MicOff className="w-5 h-5 opacity-80" />}
+              <span>{listening ? 'Dinliyor…' : 'Sesli Komut'}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[48px] px-4 rounded-2xl bg-white/10 hover:bg-white/20 text-white font-bold text-sm flex items-center gap-2 cursor-pointer transition"
+          >
+            <X className="w-5 h-5" />
+            <span>Çıkış</span>
+          </button>
+        </div>
       </div>
 
-      {/* Main Active Station Display */}
-      <div className="w-full max-w-2xl mx-auto my-auto py-4 flex flex-col items-center text-center">
+      {/* Main Active Station Display — supports horizontal swipe (Prev/Next) & double-tap (Play/Pause) */}
+      <div
+        className="w-full max-w-2xl mx-auto my-auto py-4 flex flex-col items-center text-center select-none touch-pan-y"
+        onTouchStart={(e) => {
+          const t = e.touches[0];
+          if (!t) return;
+          touchStartRef.current = { x: t.clientX, y: t.clientY, t: Date.now() };
+        }}
+        onTouchEnd={(e) => {
+          const start = touchStartRef.current;
+          touchStartRef.current = null;
+          const t = e.changedTouches[0];
+          if (!start || !t) return;
+          const dx = t.clientX - start.x;
+          const dy = t.clientY - start.y;
+          const elapsed = Date.now() - start.t;
+
+          if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.4 && elapsed < 650) {
+            if (dx < 0) {
+              onNext();
+              showSwipeHint('Sonraki istasyon');
+            } else {
+              onPrev();
+              showSwipeHint('Önceki istasyon');
+            }
+            return;
+          }
+
+          if (Math.abs(dx) < 15 && Math.abs(dy) < 15 && elapsed < 300) {
+            const now = Date.now();
+            if (now - lastTapRef.current < 320) {
+              lastTapRef.current = 0;
+              onTogglePlay();
+              showSwipeHint(isPlaying ? 'Duraklatıldı' : 'Oynatılıyor');
+            } else {
+              lastTapRef.current = now;
+            }
+          }
+        }}
+      >
+        {(voiceFeedback || swipeFeedback) && (
+          <div className="mb-3 px-3.5 py-1.5 rounded-xl bg-white/10 text-xs font-semibold text-amber-300">
+            {swipeFeedback || voiceFeedback}
+          </div>
+        )}
+
         {station ? (
           <>
             <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-3xl overflow-hidden shadow-2xl border-2 border-white/20">
@@ -177,6 +439,10 @@ export const CarMode: React.FC<CarModeProps> = ({
             <Heart className={`w-7 h-7 ${isFavorite ? 'fill-current' : ''}`} />
           </button>
         </div>
+
+        <p className="mt-4 text-[11px] text-slate-500">
+          Sağa/sola kaydır: istasyon değiştir · Çift dokun: oynat/duraklat
+        </p>
       </div>
 
       {/* Quick Presets Grid */}

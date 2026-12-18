@@ -6,6 +6,8 @@ import {
   ChevronUp,
   ExternalLink,
   Heart,
+  Maximize2,
+  PictureInPicture2,
   RefreshCw,
   Share2,
   ShieldAlert,
@@ -19,7 +21,10 @@ import { useScrollLock } from '../utils/scrollLock';
 interface YouTubePlayerProps {
   video: YouTubeVideo | null;
   isFavorite: boolean;
+  isMinimized?: boolean;
   onClose: () => void;
+  onMinimize?: () => void;
+  onExpand?: () => void;
   onSelectVideo: (video: YouTubeVideo) => void;
   onOpenChannel?: (target: string, titleHint?: string, avatarHint?: string) => void;
   onPrev: () => void;
@@ -31,7 +36,10 @@ interface YouTubePlayerProps {
 export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({
   video,
   isFavorite,
+  isMinimized = false,
   onClose,
+  onMinimize,
+  onExpand,
   onSelectVideo,
   onOpenChannel,
   onPrev,
@@ -46,7 +54,7 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({
   const [useNoCookie, setUseNoCookie] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
 
-  useScrollLock(Boolean(video));
+  useScrollLock(Boolean(video) && !isMinimized);
 
   useEffect(() => {
     if (!video) return;
@@ -105,65 +113,95 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({
 
   return (
     <div
-      role="dialog"
-      aria-modal="true"
+      role={isMinimized ? 'region' : 'dialog'}
+      aria-modal={!isMinimized}
       aria-label={`${activeTitle} YouTube oynatıcı`}
-      className="fixed inset-0 z-50 bg-[#080a0f]/98 backdrop-blur-xl text-white flex flex-col overflow-hidden overscroll-none"
+      className={
+        isMinimized
+          ? 'fixed z-40 right-3 sm:right-5 bottom-[calc(4.5rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-5 w-[256px] sm:w-[336px] rounded-2xl overflow-hidden bg-[#080a0f] text-white shadow-[0_20px_50px_rgba(0,0,0,0.65)] border border-white/15 flex flex-col'
+          : 'fixed inset-0 z-50 bg-[#080a0f]/98 backdrop-blur-xl text-white flex flex-col overflow-hidden overscroll-none'
+      }
     >
       {/* Top Bar */}
-      <header className="flex items-center justify-between gap-3 px-4 sm:px-6 pt-[max(0.75rem,env(safe-area-inset-top))] pb-2.5 border-b border-white/[0.08] shrink-0">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-9 h-9 rounded-xl bg-red-600 text-white flex items-center justify-center shrink-0 shadow-sm shadow-red-600/30">
-            <Youtube className="w-5 h-5" />
+      {!isMinimized && (
+        <header className="flex items-center justify-between gap-3 px-4 sm:px-6 pt-[max(0.75rem,env(safe-area-inset-top))] pb-2.5 border-b border-white/[0.08] shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-red-600 text-white flex items-center justify-center shrink-0 shadow-sm shadow-red-600/30">
+              <Youtube className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-sm sm:text-base font-bold tracking-tight truncate">
+                {activeTitle}
+              </h2>
+              <p className="text-xs text-stone-400 truncate">{activeChannel}</p>
+            </div>
           </div>
-          <div className="min-w-0">
-            <h2 className="text-sm sm:text-base font-bold tracking-tight truncate">
-              {activeTitle}
-            </h2>
-            <p className="text-xs text-stone-400 truncate">{activeChannel}</p>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onMinimize && (
+              <button
+                type="button"
+                onClick={onMinimize}
+                aria-label="Küçük pencerede izle"
+                title="Küçük Pencere (PiP)"
+                className="min-w-[44px] min-h-[44px] rounded-xl bg-white/[0.08] hover:bg-white/[0.15] text-stone-200 flex items-center justify-center transition cursor-pointer"
+              >
+                <PictureInPicture2 className="w-5 h-5" />
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onToggleFavorite}
+              aria-label={isFavorite ? 'Favorilerden çıkar' : 'Favorilere ekle'}
+              className={`min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center transition cursor-pointer ${
+                isFavorite
+                  ? 'bg-rose-600/20 text-rose-400 border border-rose-500/40'
+                  : 'bg-white/[0.08] text-stone-200 hover:bg-white/[0.15]'
+              }`}
+            >
+              <Heart className={`w-5 h-5 ${isFavorite ? 'fill-current' : ''}`} />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onShare(details || video)}
+              aria-label="Paylaş"
+              className="min-w-[44px] min-h-[44px] rounded-xl bg-white/[0.08] hover:bg-white/[0.15] text-stone-200 flex items-center justify-center transition cursor-pointer"
+            >
+              <Share2 className="w-5 h-5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="YouTube oynatıcıyı kapat"
+              className="min-w-[44px] min-h-[44px] rounded-xl bg-white/[0.08] hover:bg-white/[0.18] text-white flex items-center justify-center transition cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
           </div>
-        </div>
-
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={onToggleFavorite}
-            aria-label={isFavorite ? 'Favorilerden çıkar' : 'Favorilere ekle'}
-            className={`min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center transition cursor-pointer ${
-              isFavorite
-                ? 'bg-rose-600/20 text-rose-400 border border-rose-500/40'
-                : 'bg-white/[0.08] text-stone-200 hover:bg-white/[0.15]'
-            }`}
-          >
-            <Heart className={`w-5 h-5 ${isFavorite ? 'fill-current' : ''}`} />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onShare(details || video)}
-            aria-label="Paylaş"
-            className="min-w-[44px] min-h-[44px] rounded-xl bg-white/[0.08] hover:bg-white/[0.15] text-stone-200 flex items-center justify-center transition cursor-pointer"
-          >
-            <Share2 className="w-5 h-5" />
-          </button>
-
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="YouTube oynatıcıyı kapat"
-            className="min-w-[44px] min-h-[44px] rounded-xl bg-white/[0.08] hover:bg-white/[0.18] text-white flex items-center justify-center transition cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-      </header>
+        </header>
+      )}
 
       {/* Main Content: Responsive Cinema + Related Videos */}
-      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 py-3 sm:py-5 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_400px] gap-5 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+      <div className={isMinimized ? 'w-full' : 'flex-1 min-h-0 overflow-y-auto overscroll-contain'}>
+        <div
+          className={
+            isMinimized
+              ? 'w-full'
+              : 'max-w-7xl mx-auto px-3 sm:px-6 py-3 sm:py-5 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_400px] gap-5 pb-[max(1.5rem,env(safe-area-inset-bottom))]'
+          }
+        >
           {/* Left Column: Video Frame + Metadata + Controls */}
-          <div className="space-y-3.5 min-w-0">
-            <div className="relative w-full aspect-video rounded-2xl overflow-hidden bg-black ring-1 ring-white/12 shadow-2xl">
+          <div className={isMinimized ? 'w-full' : 'space-y-3.5 min-w-0'}>
+            <div
+              className={
+                isMinimized
+                  ? 'relative w-full aspect-video bg-black overflow-hidden'
+                  : 'relative w-full aspect-video rounded-2xl overflow-hidden bg-black ring-1 ring-white/12 shadow-2xl'
+              }
+            >
               <iframe
                 key={`${video.id}-${useNoCookie ? 'nc' : 'yt'}-${reloadNonce}`}
                 src={embedSrc}
@@ -175,7 +213,40 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({
               />
             </div>
 
-            {embedHintBlocked && (
+            {isMinimized && (
+              <div className="flex items-center justify-between gap-2 px-2.5 py-2 bg-[#0c0f17] border-t border-white/10">
+                <button
+                  type="button"
+                  onClick={onExpand}
+                  className="flex-1 min-w-0 text-left cursor-pointer"
+                >
+                  <div className="text-xs font-bold truncate">{activeTitle}</div>
+                  <div className="text-[10px] text-stone-400 truncate">{activeChannel}</div>
+                </button>
+                <div className="flex items-center gap-1 shrink-0">
+                  {onExpand && (
+                    <button
+                      type="button"
+                      onClick={onExpand}
+                      aria-label="YouTube oynatıcıyı büyüt"
+                      className="w-8 h-8 rounded-lg bg-red-600 hover:bg-red-500 text-white flex items-center justify-center cursor-pointer"
+                    >
+                      <Maximize2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    aria-label="Kapat"
+                    className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {!isMinimized && embedHintBlocked && (
               <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 px-3.5 py-2.5 text-xs text-amber-100">
                 <div className="flex items-center gap-2 min-w-0">
                   <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0" />
@@ -205,6 +276,8 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({
             )}
 
             {/* Playback & Navigation Bar */}
+            {!isMinimized && (
+              <>
             <div className="flex flex-wrap items-center justify-between gap-2 bg-white/[0.05] border border-white/[0.08] rounded-2xl px-3 py-2">
               <div className="flex items-center gap-1.5">
                 <button
@@ -335,9 +408,12 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({
                 </div>
               )}
             </div>
+              </>
+            )}
           </div>
 
           {/* Right Column: Related / Up Next Videos */}
+          {!isMinimized && (
           <aside className="space-y-3">
             <h3 className="text-xs font-bold uppercase tracking-wider text-stone-400 px-0.5">
               Sıradaki videolar
@@ -403,6 +479,7 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({
               </div>
             )}
           </aside>
+          )}
         </div>
       </div>
     </div>
