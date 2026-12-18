@@ -17,7 +17,7 @@ export interface RadioStation {
   _song?: string;
 }
 
-export type TabId = 'all' | 'tv' | 'youtube' | 'discover' | 'favorites' | 'recent' | 'settings';
+export type TabId = 'all' | 'tv' | 'youtube' | 'discover' | 'more' | 'favorites' | 'recent' | 'settings';
 export type SortMode = 'az' | 'pop' | 'q';
 export type ThemeMode = 'auto' | 'schedule' | 'light' | 'dark';
 export type AccentColor = 'rose' | 'blue' | 'emerald' | 'amber' | 'violet';

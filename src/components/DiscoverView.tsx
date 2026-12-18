@@ -521,10 +521,10 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                     return (
                       <div
                         key={song.id}
-                        className={`rounded-2xl p-2.5 border transition-colors flex items-center gap-2.5 ${
+                        className={`press-card rounded-2xl p-2.5 border flex items-center gap-2.5 ${
                           active
-                            ? 'bg-rose-50/90 dark:bg-rose-500/[0.11] border-rose-500/50'
-                            : 'bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08]'
+                            ? 'bg-rose-50/90 dark:bg-rose-500/[0.11] border-rose-500/50 shadow-xs'
+                            : 'bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08] hover:border-stone-300 dark:hover:border-white/20'
                         }`}
                       >
                         <span className="w-5 text-xs font-extrabold text-stone-400 dark:text-stone-500 text-center tabular-nums shrink-0">
@@ -543,7 +543,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                               alt={song.title}
                               loading="lazy"
                               referrerPolicy="no-referrer"
-                              className="w-full h-full object-cover"
+                              className="w-full h-full object-cover transition-transform group-hover:scale-105 duration-200"
                             />
                           ) : (
                             <div className="w-full h-full bg-rose-600/15 text-rose-600 flex items-center justify-center">
@@ -570,12 +570,27 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                           onClick={() => void handlePlayChartSong(song, idx, false)}
                           className="min-w-0 flex-1 text-left cursor-pointer"
                         >
-                          <div
-                            className={`text-[13.5px] font-bold tracking-tight truncate ${
-                              active ? 'text-rose-600 dark:text-rose-400' : ''
-                            }`}
-                          >
-                            {song.title}
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span
+                              className={`text-[13.5px] font-bold tracking-tight truncate ${
+                                active ? 'text-rose-600 dark:text-rose-400' : ''
+                              }`}
+                            >
+                              {song.title}
+                            </span>
+                            {active && isMusicPlaying && (
+                              <span className="flex items-end gap-0.5 h-3 shrink-0" aria-hidden="true">
+                                <span className="eq-bar w-0.5 h-2 rounded-full bg-rose-600 dark:bg-rose-400" />
+                                <span
+                                  className="eq-bar w-0.5 h-3 rounded-full bg-rose-600 dark:bg-rose-400"
+                                  style={{ animationDelay: '-0.3s' }}
+                                />
+                                <span
+                                  className="eq-bar w-0.5 h-2 rounded-full bg-rose-600 dark:bg-rose-400"
+                                  style={{ animationDelay: '-0.6s' }}
+                                />
+                              </span>
+                            )}
                           </div>
                           <div className="text-xs text-stone-500 dark:text-stone-400 truncate mt-0.5">
                             {song.artist}
@@ -905,10 +920,10 @@ const TrackCard: React.FC<TrackCardProps> = ({
   onRemove,
 }) => (
   <div
-    className={`rounded-2xl p-2.5 border transition-colors flex items-center gap-2.5 ${
+    className={`press-card rounded-2xl p-2.5 border flex items-center gap-2.5 ${
       active
-        ? 'bg-rose-50/90 dark:bg-rose-500/[0.11] border-rose-500/50'
-        : 'bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08]'
+        ? 'bg-rose-50/90 dark:bg-rose-500/[0.11] border-rose-500/50 shadow-xs'
+        : 'bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08] hover:border-stone-300 dark:hover:border-white/20'
     }`}
   >
     <button
@@ -923,7 +938,7 @@ const TrackCard: React.FC<TrackCardProps> = ({
           alt={track.title}
           loading="lazy"
           referrerPolicy="no-referrer"
-          className="w-full h-full object-cover"
+          className="w-full h-full object-cover transition-transform group-hover:scale-105 duration-200"
         />
       ) : (
         <div className="w-full h-full bg-rose-600/15 text-rose-600 flex items-center justify-center">
@@ -944,12 +959,27 @@ const TrackCard: React.FC<TrackCardProps> = ({
     </button>
 
     <button type="button" onClick={onPlay} className="min-w-0 flex-1 text-left cursor-pointer">
-      <div
-        className={`text-[13.5px] font-bold tracking-tight truncate ${
-          active ? 'text-rose-600 dark:text-rose-400' : ''
-        }`}
-      >
-        {track.title}
+      <div className="flex items-center gap-1.5 min-w-0">
+        <span
+          className={`text-[13.5px] font-bold tracking-tight truncate ${
+            active ? 'text-rose-600 dark:text-rose-400' : ''
+          }`}
+        >
+          {track.title}
+        </span>
+        {active && playing && (
+          <span className="flex items-end gap-0.5 h-3 shrink-0" aria-hidden="true">
+            <span className="eq-bar w-0.5 h-2 rounded-full bg-rose-600 dark:bg-rose-400" />
+            <span
+              className="eq-bar w-0.5 h-3 rounded-full bg-rose-600 dark:bg-rose-400"
+              style={{ animationDelay: '-0.3s' }}
+            />
+            <span
+              className="eq-bar w-0.5 h-2 rounded-full bg-rose-600 dark:bg-rose-400"
+              style={{ animationDelay: '-0.6s' }}
+            />
+          </span>
+        )}
       </div>
       <div className="text-xs text-stone-500 dark:text-stone-400 truncate mt-0.5">
         {[track.artist, track.duration].filter(Boolean).join(' · ')}

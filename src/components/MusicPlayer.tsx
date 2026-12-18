@@ -1147,8 +1147,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         aria-label={`${track.title} müzik oynatıcı`}
         className={
           isExpanded
-            ? 'fixed inset-0 z-[75] flex flex-col bg-[#f4f3ef] dark:bg-[#080a0f] text-stone-900 dark:text-stone-100'
-            : 'fixed left-2.5 right-2.5 bottom-[calc(4.1rem+max(0.3rem,env(safe-area-inset-bottom)))] lg:left-[calc(16rem+1.5rem)] lg:right-6 lg:bottom-4 z-40 rounded-2xl border border-stone-200/90 dark:border-white/[0.1] bg-white/95 dark:bg-[#10141e]/95 backdrop-blur-xl shadow-xl overflow-hidden'
+            ? 'fixed inset-0 z-[75] flex flex-col bg-[#f4f3ef] dark:bg-[#080a0f] text-stone-900 dark:text-stone-100 animate-fade-in'
+            : 'fixed left-2.5 right-2.5 bottom-[calc(4.1rem+max(0.3rem,env(safe-area-inset-bottom)))] lg:left-[calc(16rem+1.5rem)] lg:right-6 lg:bottom-4 z-40 rounded-2xl border border-stone-200/90 dark:border-white/[0.1] bg-white/95 dark:bg-[#10141e]/95 backdrop-blur-xl shadow-xl overflow-hidden animate-slide-up'
         }
       >
         {/* Full-screen ambient tint */}

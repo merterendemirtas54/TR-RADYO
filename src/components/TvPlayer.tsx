@@ -311,7 +311,7 @@ export const TvPlayer: React.FC<TvPlayerProps> = ({
         }
         advanceCandidate();
       }
-    }, 6500);
+    }, 3500);
 
     // Playback anti-freeze watchdog for both hls.js and native iOS HLS
     stallInterval = window.setInterval(() => {
@@ -368,22 +368,22 @@ export const TvPlayer: React.FC<TvPlayerProps> = ({
     if (Hls.isSupported()) {
       const hls = new Hls({
         enableWorker: true,
-        lowLatencyMode: false,
-        startFragPrefetch: !dataSaverMode,
-        maxBufferLength: dataSaverMode ? 12 : 24,
-        maxMaxBufferLength: dataSaverMode ? 24 : 60,
-        backBufferLength: 20,
-        liveSyncDurationCount: 3,
-        liveMaxLatencyDurationCount: 8,
-        manifestLoadingTimeOut: 6500,
+        lowLatencyMode: true,
+        startFragPrefetch: true,
+        maxBufferLength: dataSaverMode ? 10 : 20,
+        maxMaxBufferLength: dataSaverMode ? 20 : 50,
+        backBufferLength: 15,
+        liveSyncDurationCount: 2,
+        liveMaxLatencyDurationCount: 6,
+        manifestLoadingTimeOut: 3500,
         manifestLoadingMaxRetry: 2,
-        manifestLoadingRetryDelay: 250,
-        levelLoadingTimeOut: 6500,
+        manifestLoadingRetryDelay: 200,
+        levelLoadingTimeOut: 3500,
         levelLoadingMaxRetry: 2,
-        levelLoadingRetryDelay: 250,
-        fragLoadingTimeOut: 8500,
+        levelLoadingRetryDelay: 200,
+        fragLoadingTimeOut: 5000,
         fragLoadingMaxRetry: 3,
-        fragLoadingRetryDelay: 250,
+        fragLoadingRetryDelay: 200,
         nudgeOffset: 0.15,
         nudgeMaxRetry: 6,
       });
@@ -533,8 +533,8 @@ export const TvPlayer: React.FC<TvPlayerProps> = ({
       aria-label={`${channel.name} canlı TV oynatıcı`}
       className={
         isMinimized
-          ? 'fixed z-40 right-3 sm:right-5 bottom-[calc(4.5rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-5 w-[250px] sm:w-[320px] rounded-2xl overflow-hidden bg-[#080a0f] text-white shadow-[0_20px_50px_rgba(0,0,0,0.65)] border border-white/15 flex flex-col'
-          : 'fixed inset-0 z-50 bg-[#06080d]/95 backdrop-blur-xl text-white flex flex-col overflow-hidden overscroll-none'
+          ? 'fixed z-40 right-3 sm:right-5 bottom-[calc(4.5rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-5 w-[250px] sm:w-[320px] rounded-2xl overflow-hidden bg-[#080a0f] text-white shadow-[0_20px_50px_rgba(0,0,0,0.65)] border border-white/15 flex flex-col animate-scale-in'
+          : 'fixed inset-0 z-50 bg-[#06080d]/95 backdrop-blur-xl text-white flex flex-col overflow-hidden overscroll-none animate-fade-in'
       }
     >
       {/* Top Broadcast Header (Hidden in PiP mini mode) */}

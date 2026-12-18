@@ -8,10 +8,12 @@ import {
   Car,
   Check,
   CheckCircle2,
+  ChevronRight,
   Clock,
   Folder,
   FolderPlus,
   Heart,
+  LayoutGrid,
   ListMusic,
   Loader2,
   Moon,
@@ -1841,23 +1843,24 @@ export default function App() {
       // Prefer hls.js (including iOS 17.1+ ManagedMediaSource) so HLS audio routes through Web Audio EQ
       if (isHls && Hls.isSupported()) {
         destroyRadioHls();
+        audio.preload = 'auto';
         const hls = new Hls({
           enableWorker: true,
-          lowLatencyMode: false,
-          startFragPrefetch: !dataSaverMode,
-          maxBufferLength: dataSaverMode ? 12 : 30,
-          maxMaxBufferLength: dataSaverMode ? 24 : 60,
-          backBufferLength: dataSaverMode ? 12 : 30,
-          liveSyncDurationCount: 3,
-          manifestLoadingTimeOut: 7000,
-          manifestLoadingMaxRetry: 4,
-          manifestLoadingRetryDelay: 300,
-          levelLoadingTimeOut: 7000,
-          levelLoadingMaxRetry: 4,
-          levelLoadingRetryDelay: 300,
-          fragLoadingTimeOut: 9000,
-          fragLoadingMaxRetry: 4,
-          fragLoadingRetryDelay: 300,
+          lowLatencyMode: true,
+          startFragPrefetch: true,
+          maxBufferLength: dataSaverMode ? 10 : 24,
+          maxMaxBufferLength: dataSaverMode ? 20 : 50,
+          backBufferLength: dataSaverMode ? 10 : 20,
+          liveSyncDurationCount: 2,
+          manifestLoadingTimeOut: 4000,
+          manifestLoadingMaxRetry: 3,
+          manifestLoadingRetryDelay: 200,
+          levelLoadingTimeOut: 4000,
+          levelLoadingMaxRetry: 3,
+          levelLoadingRetryDelay: 200,
+          fragLoadingTimeOut: 6000,
+          fragLoadingMaxRetry: 3,
+          fragLoadingRetryDelay: 200,
           nudgeOffset: 0.15,
           nudgeMaxRetry: 8,
         });
@@ -1910,6 +1913,7 @@ export default function App() {
       }
 
       destroyRadioHls();
+      audio.preload = 'auto';
       audio.src = playableUrl;
       if (autoPlay) {
         audio.play().catch((err: unknown) => {
@@ -4458,7 +4462,116 @@ export default function App() {
             </div>
           </header>
 
-          {activeTab === 'settings' ? (
+          {(activeTab === 'favorites' || activeTab === 'recent' || activeTab === 'settings') && (
+            <div className="lg:hidden flex items-center justify-between gap-3 mb-4">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('more');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className="min-h-[40px] px-3 rounded-xl border border-stone-200/90 dark:border-white/[0.09] bg-white dark:bg-[#10131b] text-xs font-bold text-stone-700 dark:text-stone-200 flex items-center gap-1.5 shadow-xs active:scale-95 transition cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>Diğer</span>
+              </button>
+              <h2 className="text-base font-extrabold tracking-tight truncate">
+                {activeTab === 'favorites'
+                  ? 'Favoriler'
+                  : activeTab === 'recent'
+                    ? 'Son Dinlenenler'
+                    : 'Ayarlar'}
+              </h2>
+              <div className="w-[72px] shrink-0" aria-hidden="true" />
+            </div>
+          )}
+
+          {activeTab === 'more' ? (
+            <div className="max-w-2xl mx-auto space-y-4">
+              <div>
+                <h2 className="text-xl font-extrabold tracking-tight">Diğer</h2>
+                <p className="text-xs text-stone-500 dark:text-stone-400 mt-0.5">
+                  Favoriler, dinleme geçmişi ve uygulama ayarları
+                </p>
+              </div>
+
+              <div className="space-y-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('favorites');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="w-full p-4 rounded-2xl border border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#10131b] hover:border-rose-500/40 flex items-center gap-3.5 text-left shadow-xs active:scale-[0.99] transition cursor-pointer"
+                >
+                  <div className="w-11 h-11 rounded-xl bg-rose-500/12 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                    <Heart className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[15px] font-bold tracking-tight">Favoriler</span>
+                      {favorites.length > 0 && (
+                        <span className="text-xs font-bold text-rose-600 dark:text-rose-400 font-mono-num">
+                          {favorites.length}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-stone-500 dark:text-stone-400 truncate mt-0.5">
+                      Kaydettiğin radyo, TV ve YouTube kanalları
+                    </p>
+                  </div>
+                  <ChevronRight className="w-5 h-5 text-stone-400 shrink-0" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('recent');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="w-full p-4 rounded-2xl border border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#10131b] hover:border-rose-500/40 flex items-center gap-3.5 text-left shadow-xs active:scale-[0.99] transition cursor-pointer"
+                >
+                  <div className="w-11 h-11 rounded-xl bg-amber-500/12 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                    <Clock className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[15px] font-bold tracking-tight">Son Dinlenenler</span>
+                      {recents.length > 0 && (
+                        <span className="text-xs font-bold text-stone-500 dark:text-stone-400 font-mono-num">
+                          {recents.length}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-stone-500 dark:text-stone-400 truncate mt-0.5">
+                      Son açtığın radyo, TV ve videolar
+                    </p>
+                  </div>
+                  <ChevronRight className="w-5 h-5 text-stone-400 shrink-0" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('settings');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="w-full p-4 rounded-2xl border border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#10131b] hover:border-rose-500/40 flex items-center gap-3.5 text-left shadow-xs active:scale-[0.99] transition cursor-pointer"
+                >
+                  <div className="w-11 h-11 rounded-xl bg-stone-500/12 text-stone-700 dark:text-stone-300 flex items-center justify-center shrink-0">
+                    <Settings className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[15px] font-bold tracking-tight">Ayarlar</div>
+                    <p className="text-xs text-stone-500 dark:text-stone-400 truncate mt-0.5">
+                      Tema, ekolayzır, alarm, bulut eşitleme ve daha fazlası
+                    </p>
+                  </div>
+                  <ChevronRight className="w-5 h-5 text-stone-400 shrink-0" />
+                </button>
+              </div>
+            </div>
+          ) : activeTab === 'settings' ? (
             <SettingsView
               themeMode={themeMode}
               onThemeChange={setThemeMode}
@@ -4622,7 +4735,7 @@ export default function App() {
                     return (
                       <div
                         key={channel.id}
-                        className={`group flex items-center gap-2.5 rounded-2xl p-3 border transition-colors ${
+                        className={`press-card group flex items-center gap-2.5 rounded-2xl p-3 border ${
                           isActive
                             ? 'bg-rose-50/90 dark:bg-rose-500/[0.11] border-rose-500/50 shadow-xs'
                             : 'bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08] hover:border-stone-300 dark:hover:border-white/20 shadow-xs'
@@ -5972,7 +6085,7 @@ export default function App() {
                       return (
                         <div
                           key={station.stationuuid}
-                          className={`group flex items-center gap-2.5 rounded-2xl p-3 border transition-colors ${
+                          className={`press-card group flex items-center gap-2.5 rounded-2xl p-3 border ${
                             isPlayingHere || isLoadingHere
                               ? 'bg-rose-50/90 dark:bg-rose-500/[0.11] border-rose-500/50 shadow-xs'
                               : isActive
@@ -6123,7 +6236,7 @@ export default function App() {
                           return (
                             <div
                               key={station.stationuuid}
-                              className={`group flex items-center gap-2.5 rounded-2xl p-3 border transition-colors ${
+                              className={`press-card group flex items-center gap-2.5 rounded-2xl p-3 border ${
                                 isPlayingHere || isLoadingHere
                                   ? 'bg-rose-50/90 dark:bg-rose-500/[0.11] border-rose-500/50 shadow-xs'
                                   : isActive
@@ -6214,7 +6327,7 @@ export default function App() {
       {/* Floating / Docked Context-Aware Liquid Glass Mini-Player Deck */}
       {activeMiniPlayerMode === 'radio' && currentStation && (
         <div
-          className="fixed z-30 left-3 right-3 lg:left-68 lg:right-6 bottom-[calc(4rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-4 rounded-2xl bg-white/75 dark:bg-[#10141e]/80 backdrop-blur-2xl text-stone-900 dark:text-white px-3 py-2 shadow-[0_16px_40px_rgba(0,0,0,0.22)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.8)] border border-white/40 dark:border-white/15 flex items-center gap-2.5 transition-all"
+          className="fixed z-30 left-3 right-3 lg:left-68 lg:right-6 bottom-[calc(4rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-4 rounded-2xl bg-white/75 dark:bg-[#10141e]/80 backdrop-blur-2xl text-stone-900 dark:text-white px-3 py-2 shadow-[0_16px_40px_rgba(0,0,0,0.22)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.8)] border border-white/40 dark:border-white/15 flex items-center gap-2.5 transition-all animate-slide-up"
           style={{
             WebkitBackdropFilter: 'blur(24px)',
           }}
@@ -6335,7 +6448,7 @@ export default function App() {
 
       {activeMiniPlayerMode === 'tv' && lastTvChannel && (
         <div
-          className="fixed z-30 left-3 right-3 lg:left-68 lg:right-6 bottom-[calc(4rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-4 rounded-2xl bg-white/75 dark:bg-[#10141e]/80 backdrop-blur-2xl text-stone-900 dark:text-white px-3 py-2 shadow-[0_16px_40px_rgba(0,0,0,0.22)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.8)] border border-white/40 dark:border-white/15 flex items-center gap-2.5 transition-all"
+          className="fixed z-30 left-3 right-3 lg:left-68 lg:right-6 bottom-[calc(4rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-4 rounded-2xl bg-white/75 dark:bg-[#10141e]/80 backdrop-blur-2xl text-stone-900 dark:text-white px-3 py-2 shadow-[0_16px_40px_rgba(0,0,0,0.22)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.8)] border border-white/40 dark:border-white/15 flex items-center gap-2.5 transition-all animate-slide-up"
           style={{
             WebkitBackdropFilter: 'blur(24px)',
           }}
@@ -6391,7 +6504,7 @@ export default function App() {
 
       {activeMiniPlayerMode === 'youtube' && lastYtVideo && (
         <div
-          className="fixed z-30 left-3 right-3 lg:left-68 lg:right-6 bottom-[calc(4rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-4 rounded-2xl bg-white/75 dark:bg-[#10141e]/80 backdrop-blur-2xl text-stone-900 dark:text-white px-3 py-2 shadow-[0_16px_40px_rgba(0,0,0,0.22)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.8)] border border-white/40 dark:border-white/15 flex items-center gap-2.5 transition-all"
+          className="fixed z-30 left-3 right-3 lg:left-68 lg:right-6 bottom-[calc(4rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-4 rounded-2xl bg-white/75 dark:bg-[#10141e]/80 backdrop-blur-2xl text-stone-900 dark:text-white px-3 py-2 shadow-[0_16px_40px_rgba(0,0,0,0.22)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.8)] border border-white/40 dark:border-white/15 flex items-center gap-2.5 transition-all animate-slide-up"
           style={{
             WebkitBackdropFilter: 'blur(24px)',
           }}
@@ -6453,7 +6566,7 @@ export default function App() {
       {/* Mobile Liquid Glass Bottom Navigation */}
       <nav
         aria-label="Alt menü"
-        className="lg:hidden fixed bottom-[max(0.5rem,env(safe-area-inset-bottom))] left-2 right-2 max-w-lg mx-auto z-20 h-14 rounded-2xl flex items-center justify-between p-1 bg-white/80 dark:bg-[#0c0f16]/85 backdrop-blur-2xl shadow-[0_10px_30px_rgba(0,0,0,0.18)] dark:shadow-[0_12px_40px_rgba(0,0,0,0.75)] border border-white/40 dark:border-white/12"
+        className="lg:hidden fixed bottom-[max(0.5rem,env(safe-area-inset-bottom))] left-2.5 right-2.5 max-w-lg mx-auto z-20 h-14 rounded-2xl flex items-center justify-between p-1 bg-white/80 dark:bg-[#0c0f16]/85 backdrop-blur-2xl shadow-[0_10px_30px_rgba(0,0,0,0.18)] dark:shadow-[0_12px_40px_rgba(0,0,0,0.75)] border border-white/40 dark:border-white/12"
         style={{
           WebkitBackdropFilter: 'blur(24px)',
         }}
@@ -6464,13 +6577,16 @@ export default function App() {
             { id: 'discover', label: 'Müzik', icon: Music2 },
             { id: 'tv', label: 'TV', icon: Tv },
             { id: 'youtube', label: 'YouTube', icon: Youtube },
-            { id: 'favorites', label: 'Favori', icon: Heart, badge: favorites.length },
-            { id: 'recent', label: 'Son', icon: Clock },
-            { id: 'settings', label: 'Ayarlar', icon: Settings },
-          ] as { id: TabId; label: string; icon: React.FC<{ className?: string }>; badge?: number }[]
+            { id: 'more', label: 'Diğer', icon: LayoutGrid },
+          ] as { id: TabId; label: string; icon: React.FC<{ className?: string }> }[]
         ).map((tab) => {
           const Icon = tab.icon;
-          const active = activeTab === tab.id;
+          const isMoreGroupActive =
+            activeTab === 'more' ||
+            activeTab === 'favorites' ||
+            activeTab === 'recent' ||
+            activeTab === 'settings';
+          const active = tab.id === 'more' ? isMoreGroupActive : activeTab === tab.id;
           return (
             <button
               key={tab.id}
@@ -6479,7 +6595,7 @@ export default function App() {
                 setActiveTab(tab.id);
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
-              className={`relative flex-1 min-w-0 h-full rounded-xl flex flex-col items-center justify-center gap-0.5 px-0.5 transition-all cursor-pointer active:scale-95 ${
+              className={`relative flex-1 min-w-0 h-full rounded-xl flex flex-col items-center justify-center gap-0.5 px-1 transition-all cursor-pointer active:scale-95 ${
                 active
                   ? tab.id === 'youtube'
                     ? 'text-red-600 dark:text-red-400 bg-red-500/[0.10] dark:bg-red-500/[0.18] font-bold'
@@ -6488,14 +6604,9 @@ export default function App() {
               }`}
             >
               <div className="relative flex items-center justify-center">
-                <Icon className={`w-[17px] h-[17px] transition-transform ${active && tab.id === 'favorites' ? 'fill-current' : ''}`} />
-                {tab.badge !== undefined && tab.badge > 0 && (
-                  <span className="absolute -top-1 -right-2.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-rose-600 text-white text-[9px] leading-[14px] text-center font-bold font-mono-num shadow-xs pointer-events-none">
-                    {tab.badge}
-                  </span>
-                )}
+                <Icon className="w-[19px] h-[19px] transition-transform" />
               </div>
-              <span className="text-[9.5px] leading-none tracking-tight truncate max-w-full">
+              <span className="text-[10.5px] leading-none tracking-tight truncate max-w-full">
                 {tab.label}
               </span>
             </button>
