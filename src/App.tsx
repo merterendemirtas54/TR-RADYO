@@ -46,6 +46,7 @@ import {
   StatsSheet,
 } from './components/Sheets';
 import { SettingsView } from './components/SettingsView';
+import { SplashScreen } from './components/SplashScreen';
 import { StationLogo } from './components/StationLogo';
 import { TvLogo } from './components/TvLogo';
 import { TvPlayer } from './components/TvPlayer';
@@ -486,7 +487,12 @@ export default function App() {
         window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioContextClass) return;
-      const ctx = new AudioContextClass();
+      let ctx: AudioContext;
+      try {
+        ctx = new AudioContextClass({ latencyHint: 'playback' });
+      } catch {
+        ctx = new AudioContextClass();
+      }
       audioCtxRef.current = ctx;
 
       ctx.addEventListener('statechange', () => {
@@ -747,6 +753,34 @@ export default function App() {
   const [infoSheetOpen, setInfoSheetOpen] = useState(false);
   const [songHistoryOpen, setSongHistoryOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [splashPhase, setSplashPhase] = useState<'visible' | 'fading' | 'gone'>('visible');
+  const [splashMinReady, setSplashMinReady] = useState(false);
+
+  useEffect(() => {
+    const bootEl = document.getElementById('boot-splash');
+    if (bootEl) bootEl.remove();
+
+    const minTimer = window.setTimeout(() => setSplashMinReady(true), 1100);
+    const maxTimer = window.setTimeout(() => {
+      setSplashPhase((prev) => (prev === 'visible' ? 'fading' : prev));
+    }, 2600);
+    return () => {
+      window.clearTimeout(minTimer);
+      window.clearTimeout(maxTimer);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (splashPhase === 'visible' && splashMinReady && !loading) {
+      setSplashPhase('fading');
+    }
+  }, [splashPhase, splashMinReady, loading]);
+
+  useEffect(() => {
+    if (splashPhase !== 'fading') return;
+    const fadeTimer = window.setTimeout(() => setSplashPhase('gone'), 400);
+    return () => window.clearTimeout(fadeTimer);
+  }, [splashPhase]);
 
   const toastTimerRef = useRef<number | null>(null);
   const showToast = useCallback((msg: string) => {
@@ -2759,17 +2793,23 @@ export default function App() {
     if (!currentStation || !isPlaying) return;
     let cancelled = false;
 
+    let lastReportedSong = '';
     const fetchIcy = async () => {
       try {
         const res = await fetch(`/api/icy?url=${encodeURIComponent(currentStation.url_resolved)}`);
         if (!res.ok) return;
         const data = (await res.json()) as { song?: string | null };
         const cleanSong = data.song?.trim();
-        if (!cancelled && cleanSong) {
-          setNowPlayingSongs((prev) => ({
-            ...prev,
-            [currentStation.stationuuid]: cleanSong,
-          }));
+        if (!cancelled && cleanSong && cleanSong !== lastReportedSong) {
+          lastReportedSong = cleanSong;
+          setNowPlayingSongs((prev) =>
+            prev[currentStation.stationuuid] === cleanSong
+              ? prev
+              : {
+                  ...prev,
+                  [currentStation.stationuuid]: cleanSong,
+                }
+          );
           setSongHistory((prev) => {
             const latest = prev[0];
             if (
@@ -2798,7 +2838,7 @@ export default function App() {
     };
 
     const initialTimer = window.setTimeout(fetchIcy, 2000);
-    const pollTimer = window.setInterval(fetchIcy, 25000);
+    const pollTimer = window.setInterval(fetchIcy, 30000);
     return () => {
       cancelled = true;
       window.clearTimeout(initialTimer);
@@ -3425,6 +3465,8 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#f4f3ef] dark:bg-[#080a0f] text-stone-900 dark:text-stone-100 transition-colors relative">
+      <SplashScreen visible={splashPhase !== 'gone'} fading={splashPhase === 'fading'} />
+
       {/* Subtle top studio ambient tint */}
       <div
         aria-hidden="true"

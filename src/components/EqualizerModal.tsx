@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { Sliders, X, Sparkles, RotateCcw } from 'lucide-react';
 import type { EqPresetId } from '../types/radio';
+import { useScrollLock } from '../utils/scrollLock';
 
 interface EqualizerModalProps {
   open: boolean;
@@ -36,6 +37,8 @@ export const EqualizerModal: React.FC<EqualizerModalProps> = ({
 }) => {
   const activeBandRef = React.useRef<number | null>(null);
 
+  useScrollLock(open);
+
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -62,7 +65,7 @@ export const EqualizerModal: React.FC<EqualizerModalProps> = ({
       aria-modal="true"
       aria-label="Ses Ekolayzırı"
       onClick={onClose}
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200"
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200 overscroll-none"
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -90,7 +93,7 @@ export const EqualizerModal: React.FC<EqualizerModalProps> = ({
         </div>
 
         {/* Content */}
-        <div className="p-4 sm:p-6 space-y-4 sm:space-y-5 overflow-y-auto">
+        <div className="p-4 sm:p-6 space-y-4 sm:space-y-5 overflow-y-auto overscroll-contain">
           {/* Preset Buttons */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">

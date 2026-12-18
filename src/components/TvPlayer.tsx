@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import type { TvChannel } from '../types/radio';
+import { useScrollLock } from '../utils/scrollLock';
 import { TvLogo } from './TvLogo';
 
 interface TvPlayerProps {
@@ -48,6 +49,8 @@ export const TvPlayer: React.FC<TvPlayerProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const hlsRef = useRef<Hls | null>(null);
+
+  useScrollLock(Boolean(channel));
 
   const [status, setStatus] = useState<StreamStatus>('connecting');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -464,7 +467,7 @@ export const TvPlayer: React.FC<TvPlayerProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label={`${channel.name} canlı TV oynatıcı`}
-      className="fixed inset-0 z-50 bg-[#06080d]/95 backdrop-blur-xl text-white flex flex-col overflow-hidden"
+      className="fixed inset-0 z-50 bg-[#06080d]/95 backdrop-blur-xl text-white flex flex-col overflow-hidden overscroll-none"
     >
       {/* Top Broadcast Header */}
       <header className="flex items-center justify-between gap-3 px-4 sm:px-6 pt-[max(0.85rem,env(safe-area-inset-top))] pb-3 border-b border-white/[0.08] shrink-0">
@@ -665,7 +668,7 @@ export const TvPlayer: React.FC<TvPlayerProps> = ({
         {/* Quick Zap Channel Strip */}
         {quickZapChannels.length > 1 && (
           <div className="shrink-0 pb-[max(0.25rem,env(safe-area-inset-bottom))]">
-            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+            <div className="flex items-center gap-2 overflow-x-auto overscroll-contain no-scrollbar pb-1">
               {quickZapChannels.map((ch) => {
                 const active = ch.id === channel.id;
                 return (

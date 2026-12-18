@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import type { RadioStation } from '../types/radio';
+import { useScrollLock } from '../utils/scrollLock';
 import { StationLogo } from './StationLogo';
 
 interface CarModeProps {
@@ -46,6 +47,8 @@ export const CarMode: React.FC<CarModeProps> = ({
   onToggleMute,
   onToggleFavorite,
 }) => {
+  useScrollLock(open);
+
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -62,7 +65,7 @@ export const CarMode: React.FC<CarModeProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Sürüş modu"
-      className="fixed inset-0 z-50 flex flex-col justify-between bg-[#06080d] text-white px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))] overflow-y-auto"
+      className="fixed inset-0 z-50 flex flex-col justify-between bg-[#06080d] text-white px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))] overflow-y-auto overscroll-contain"
     >
       {/* Top Bar */}
       <div className="w-full max-w-2xl mx-auto flex items-center justify-between gap-3">

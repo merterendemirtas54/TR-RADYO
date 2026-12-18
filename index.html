@@ -19,8 +19,70 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+    <script>
+      (function () {
+        try {
+          var mode = localStorage.getItem('radyo_theme_mode') || 'auto';
+          var isLight = false;
+          if (mode === 'light') isLight = true;
+          else if (mode === 'dark') isLight = false;
+          else if (mode === 'auto' && window.matchMedia) {
+            isLight = window.matchMedia('(prefers-color-scheme: light)').matches;
+          }
+          document.documentElement.classList.toggle('dark', !isLight);
+          document.documentElement.style.colorScheme = isLight ? 'light' : 'dark';
+        } catch (e) {}
+      })();
+    </script>
+    <style>
+      #boot-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        background: #f4f3ef;
+        color: #1c1917;
+        font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      }
+      html.dark #boot-splash {
+        background: #080a0f;
+        color: #f5f5f4;
+      }
+      #boot-splash img {
+        width: 88px;
+        height: 88px;
+        border-radius: 24px;
+        margin-bottom: 24px;
+        box-shadow: 0 25px 50px -12px rgba(136, 19, 55, 0.3);
+      }
+      #boot-splash .boot-title {
+        font-size: 24px;
+        font-weight: 800;
+        letter-spacing: -0.02em;
+        margin: 0;
+      }
+      #boot-splash .boot-sub {
+        margin-top: 6px;
+        font-size: 12px;
+        opacity: 0.65;
+      }
+      #boot-splash .boot-msg {
+        margin-top: 28px;
+        font-size: 14px;
+        font-weight: 600;
+      }
+    </style>
   </head>
   <body>
+    <div id="boot-splash" aria-hidden="true">
+      <img src="/icon.svg" alt="" />
+      <div class="boot-title">TV&amp;RADYO TR</div>
+      <div class="boot-sub">Canlı Radyo · TV · YouTube</div>
+      <div class="boot-msg">Açılıyor, lütfen bekleyiniz…</div>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

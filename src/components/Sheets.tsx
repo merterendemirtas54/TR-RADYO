@@ -22,6 +22,7 @@ import type {
   TvChannel,
 } from '../types/radio';
 import { formatDuration, PROVINCES } from '../utils/turkish';
+import { useScrollLock } from '../utils/scrollLock';
 
 interface SheetShellProps {
   open: boolean;
@@ -32,6 +33,8 @@ interface SheetShellProps {
 }
 
 const SheetShell: React.FC<SheetShellProps> = ({ open, onClose, title, subtitle, children }) => {
+  useScrollLock(open);
+
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -45,14 +48,14 @@ const SheetShell: React.FC<SheetShellProps> = ({ open, onClose, title, subtitle,
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm p-0 sm:p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm p-0 sm:p-4 overscroll-none"
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="w-full sm:max-w-md max-h-[86vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#171c24] text-slate-900 dark:text-white border border-slate-200 dark:border-white/10 shadow-2xl px-5 pt-3 pb-[max(1.5rem,env(safe-area-inset-bottom))]"
+        className="w-full sm:max-w-md max-h-[86vh] overflow-y-auto overscroll-contain rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#171c24] text-slate-900 dark:text-white border border-slate-200 dark:border-white/10 shadow-2xl px-5 pt-3 pb-[max(1.5rem,env(safe-area-inset-bottom))]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="w-10 h-1.5 rounded-full bg-slate-300 dark:bg-white/20 mx-auto mb-4 sm:hidden" />

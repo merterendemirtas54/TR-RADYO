@@ -28,8 +28,8 @@ class IosPcmRingProcessor extends AudioWorkletProcessor {
     this.writeIdx = 0;
     this.available = 0;
     this.started = false;
-    this.startThreshold = Math.floor(sampleRate * 0.45);
-    this.rebufferThreshold = Math.floor(sampleRate * 1.25);
+    this.startThreshold = Math.floor(sampleRate * 1.8);
+    this.rebufferThreshold = Math.floor(sampleRate * 3.0);
     this.targetFillAfterOverflow = Math.floor(sampleRate * 16);
     this.levelTick = 0;
 
@@ -156,7 +156,7 @@ let cachedSilentWavUrl: string | null = null;
 export function getSilentKeepaliveWavUrl(): string {
   if (cachedSilentWavUrl) return cachedSilentWavUrl;
   const sampleRate = 8000;
-  const numSamples = 40000; // 5.0 seconds of literal zero-amplitude 8-bit PCM (reduces loop seeks 10x)
+  const numSamples = 480000; // 60 seconds of literal zero-amplitude 8-bit PCM to avoid frequent loop seeks on iOS
   const dataSize = numSamples;
   const buffer = new ArrayBuffer(44 + dataSize);
   const view = new DataView(buffer);
@@ -329,8 +329,8 @@ class FallbackRingBuffer {
     this.cap = Math.max(16384, Math.floor(this.sampleRate * 32));
     this.leftBuf = new Float32Array(this.cap);
     this.rightBuf = new Float32Array(this.cap);
-    this.startThreshold = Math.floor(this.sampleRate * 0.45);
-    this.rebufferThreshold = Math.floor(this.sampleRate * 1.25);
+    this.startThreshold = Math.floor(this.sampleRate * 1.8);
+    this.rebufferThreshold = Math.floor(this.sampleRate * 3.0);
     this.targetFillAfterOverflow = Math.floor(this.sampleRate * 16);
     this.onStatus = onStatus;
   }
@@ -416,6 +416,11 @@ export class IosWebAudioStreamPlayer {
   private hasReportedPlaying = false;
   private isPlayingState = false;
   private awaitingPlayingAck = false;
+  private resamplerInRate = 0;
+  private resamplerPos = 0;
+  private hasPrevSample = false;
+  private prevSampleL = 0;
+  private prevSampleR = 0;
 
   public get isActive(): boolean {
     return this.abortController !== null;
@@ -513,8 +518,17 @@ export class IosWebAudioStreamPlayer {
     }
   }
 
+  private resetResampler() {
+    this.resamplerInRate = 0;
+    this.resamplerPos = 0;
+    this.hasPrevSample = false;
+    this.prevSampleL = 0;
+    this.prevSampleR = 0;
+  }
+
   private clearRing() {
     this.bufferedSeconds = 0;
+    this.resetResampler();
     if (this.workletNode) {
       try {
         this.workletNode.port.postMessage({ type: 'clear' });
@@ -537,34 +551,66 @@ export class IosWebAudioStreamPlayer {
     const targetRate = ctx.sampleRate || 48000;
 
     if (!sampleRate || sampleRate === targetRate) {
+      this.resetResampler();
       outL = new Float32Array(rawL);
       outR = new Float32Array(rawR);
     } else {
+      if (this.resamplerInRate !== sampleRate) {
+        this.resamplerInRate = sampleRate;
+        this.resamplerPos = 0;
+        this.hasPrevSample = false;
+        this.prevSampleL = 0;
+        this.prevSampleR = 0;
+      }
+
       const ratio = sampleRate / targetRate;
       const inLen = rawL.length;
-      const outLen = Math.max(1, Math.round(inLen / ratio));
-      outL = new Float32Array(outLen);
-      outR = new Float32Array(outLen);
-      for (let i = 0; i < outLen; i++) {
-        const srcPos = i * ratio;
-        const idx0 = Math.floor(srcPos);
-        const frac = srcPos - idx0;
-        const i0 = Math.min(idx0, inLen - 1);
-        const i1 = Math.min(idx0 + 1, inLen - 1);
-        const s0L = rawL[i0];
-        const s1L = rawL[i1];
-        const s0R = rawR[i0];
-        const s1R = rawR[i1];
-        outL[i] = s0L + (s1L - s0L) * frac;
-        outR[i] = s0R + (s1R - s0R) * frac;
+      let pos = this.hasPrevSample ? this.resamplerPos : 0;
+      const maxOut = Math.max(1, Math.ceil((inLen + 1) / ratio) + 2);
+      const tmpL = new Float32Array(maxOut);
+      const tmpR = new Float32Array(maxOut);
+      let outCount = 0;
+
+      if (this.hasPrevSample) {
+        while (pos < 0 && outCount < maxOut) {
+          const frac = pos + 1;
+          tmpL[outCount] = this.prevSampleL + (rawL[0] - this.prevSampleL) * frac;
+          tmpR[outCount] = this.prevSampleR + (rawR[0] - this.prevSampleR) * frac;
+          outCount++;
+          pos += ratio;
+        }
       }
+
+      while (pos < inLen - 1 && outCount < maxOut) {
+        const idx0 = Math.floor(pos);
+        const frac = pos - idx0;
+        const s0L = rawL[idx0];
+        const s1L = rawL[idx0 + 1];
+        const s0R = rawR[idx0];
+        const s1R = rawR[idx0 + 1];
+        tmpL[outCount] = s0L + (s1L - s0L) * frac;
+        tmpR[outCount] = s0R + (s1R - s0R) * frac;
+        outCount++;
+        pos += ratio;
+      }
+
+      this.hasPrevSample = true;
+      this.prevSampleL = rawL[inLen - 1];
+      this.prevSampleR = rawR[inLen - 1];
+      this.resamplerPos = pos - inLen;
+
+      if (outCount === 0) return;
+      outL = tmpL.subarray(0, outCount);
+      outR = tmpR.subarray(0, outCount);
     }
 
     if (this.workletNode) {
       try {
+        const copyL = outL.length === outL.buffer.byteLength / 4 ? outL : new Float32Array(outL);
+        const copyR = outR.length === outR.buffer.byteLength / 4 ? outR : new Float32Array(outR);
         this.workletNode.port.postMessage(
-          { type: 'push', left: outL, right: outR },
-          [outL.buffer, outR.buffer]
+          { type: 'push', left: copyL, right: copyR },
+          [copyL.buffer, copyR.buffer]
         );
       } catch {
         // ignore
@@ -833,7 +879,7 @@ export class IosWebAudioStreamPlayer {
         if (decoded.samplesDecoded > 0) {
           totalSamples += decoded.samplesDecoded;
           this.pushPcm(decoded.channelData, decoded.sampleRate);
-          await this.waitBackpressure(seq, signal);
+          await this.waitBackpressure(seq, signal, 12.0);
         } else if (totalSamples === 0 && bytesSeen > 65536) {
           throw new UnsupportedStreamError('No decodable frames found');
         }
@@ -1014,7 +1060,7 @@ export class IosWebAudioStreamPlayer {
         for (const segUrl of toFetch) {
           if (this.sessionSeq !== seq || signal.aborted) break;
 
-          await this.waitBackpressure(seq, signal, 5.5);
+          await this.waitBackpressure(seq, signal, 14.0);
           if (this.sessionSeq !== seq || signal.aborted) break;
 
           let segRes: Response | null = null;
@@ -1061,8 +1107,8 @@ export class IosWebAudioStreamPlayer {
 
         const waitMs =
           toFetch.length === 0
-            ? Math.min(2000, Math.max(900, targetDurSec * 250))
-            : Math.max(700, Math.min(2200, targetDurSec * 380));
+            ? Math.min(1100, Math.max(500, targetDurSec * 200))
+            : Math.max(550, Math.min(1600, targetDurSec * 300));
         await new Promise((r) => setTimeout(r, waitMs));
       }
       return totalSamples;

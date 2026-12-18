@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Download, Share, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { useScrollLock } from '../utils/scrollLock';
 
 interface PWAInstallButtonProps {
   variant?: 'sidebar' | 'settings';
@@ -9,6 +10,8 @@ interface PWAInstallButtonProps {
 export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ variant = 'sidebar' }) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
+
+  useScrollLock(showIOSGuide);
 
   if (isInstalled) {
     return null;
@@ -55,7 +58,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ variant = 's
 
         {showIOSGuide && (
           <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 overscroll-none"
             onClick={() => setShowIOSGuide(false)}
           >
             <div

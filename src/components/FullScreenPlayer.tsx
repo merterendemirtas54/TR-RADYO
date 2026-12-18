@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import type { RadioStation } from '../types/radio';
 import { getStationHue } from '../utils/turkish';
+import { useScrollLock } from '../utils/scrollLock';
 import { StationLogo } from './StationLogo';
 
 interface FullScreenPlayerProps {
@@ -71,6 +72,8 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = ({
   const touchStart = useRef<{ x: number; y: number } | null>(null);
   const [copiedSong, setCopiedSong] = useState(false);
 
+  useScrollLock(open && Boolean(station));
+
   if (!station) return null;
 
   const hue = getStationHue(station.name);
@@ -90,7 +93,7 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = ({
   return (
     <div
       aria-hidden={!open}
-      className={`fixed inset-0 z-50 flex flex-col items-center justify-between px-6 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))] transition-transform duration-300 ease-out bg-[#f4f3ef] dark:bg-[#080a0f] text-stone-900 dark:text-white overflow-y-auto ${
+      className={`fixed inset-0 z-50 flex flex-col items-center justify-between px-6 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))] transition-transform duration-300 ease-out bg-[#f4f3ef] dark:bg-[#080a0f] text-stone-900 dark:text-white overflow-y-auto overscroll-contain ${
         open ? 'translate-y-0 pointer-events-auto' : 'translate-y-full pointer-events-none'
       }`}
       style={{

@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { YouTubeVideo, YouTubeVideoDetails } from '../types/radio';
 import { getStationColor, getStationMonogram } from '../utils/turkish';
+import { useScrollLock } from '../utils/scrollLock';
 
 interface YouTubePlayerProps {
   video: YouTubeVideo | null;
@@ -44,6 +45,8 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({
   const [descExpanded, setDescExpanded] = useState(false);
   const [useNoCookie, setUseNoCookie] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
+
+  useScrollLock(Boolean(video));
 
   useEffect(() => {
     if (!video) return;
@@ -105,7 +108,7 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label={`${activeTitle} YouTube oynatıcı`}
-      className="fixed inset-0 z-50 bg-[#080a0f]/98 backdrop-blur-xl text-white flex flex-col overflow-hidden"
+      className="fixed inset-0 z-50 bg-[#080a0f]/98 backdrop-blur-xl text-white flex flex-col overflow-hidden overscroll-none"
     >
       {/* Top Bar */}
       <header className="flex items-center justify-between gap-3 px-4 sm:px-6 pt-[max(0.75rem,env(safe-area-inset-top))] pb-2.5 border-b border-white/[0.08] shrink-0">
@@ -156,7 +159,7 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({
       </header>
 
       {/* Main Content: Responsive Cinema + Related Videos */}
-      <div className="flex-1 min-h-0 overflow-y-auto">
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 py-3 sm:py-5 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_400px] gap-5 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
           {/* Left Column: Video Frame + Metadata + Controls */}
           <div className="space-y-3.5 min-w-0">
