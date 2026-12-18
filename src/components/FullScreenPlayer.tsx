@@ -8,6 +8,7 @@ import {
   Heart,
   Info,
   ListMusic,
+  Loader2,
   Moon,
   Pause,
   Play,
@@ -164,10 +165,20 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = ({
           {station.name}
         </h2>
 
-        <div className="mt-2 flex items-center gap-2 text-sm font-semibold text-rose-600 dark:text-rose-400">
+        <div
+          className={`mt-2 flex items-center gap-2 text-sm font-semibold ${
+            isReconnecting
+              ? 'text-amber-600 dark:text-amber-400'
+              : 'text-rose-600 dark:text-rose-400'
+          }`}
+        >
           <span
-            className={`w-2 h-2 rounded-full bg-rose-500 ${
-              isPlaying && !isReconnecting ? 'animate-pulse' : 'opacity-40'
+            className={`w-2 h-2 rounded-full ${
+              isReconnecting
+                ? 'bg-amber-500 animate-pulse'
+                : isPlaying
+                ? 'bg-rose-500 animate-pulse'
+                : 'bg-rose-500 opacity-40'
             }`}
           />
           <span>{isReconnecting ? statusLabel : isPlaying ? 'Canlı yayın' : 'Duraklatıldı'}</span>
@@ -246,10 +257,12 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = ({
           <button
             type="button"
             onClick={onTogglePlay}
-            aria-label={isPlaying ? 'Duraklat' : 'Oynat'}
+            aria-label={isPlaying || isReconnecting ? 'Duraklat' : 'Oynat'}
             className="w-20 h-20 rounded-full bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center shadow-xl shadow-rose-600/35 active:scale-95 transition cursor-pointer"
           >
-            {isPlaying ? (
+            {isReconnecting ? (
+              <Loader2 className="w-9 h-9 animate-spin" />
+            ) : isPlaying ? (
               <Pause className="w-9 h-9 fill-current" />
             ) : (
               <Play className="w-9 h-9 fill-current ml-1" />

@@ -16,8 +16,8 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ visible, fading }) =
       role="status"
       aria-live="polite"
       aria-label="Uygulama açılıyor, lütfen bekleyiniz"
-      className={`fixed inset-0 z-[100] flex flex-col items-center justify-center px-6 bg-[#f4f3ef] dark:bg-[#080a0f] text-stone-900 dark:text-stone-100 select-none transition-opacity duration-400 ease-out overscroll-none ${
-        fading ? 'opacity-0 pointer-events-none' : 'opacity-100'
+      className={`fixed inset-0 z-[100] flex flex-col items-center justify-center px-6 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] bg-[#f4f3ef] dark:bg-[#080a0f] text-stone-900 dark:text-stone-100 select-none transition-all duration-500 ease-out overscroll-none ${
+        fading ? 'opacity-0 scale-[1.03] pointer-events-none' : 'opacity-100 scale-100'
       }`}
     >
       <div
@@ -34,7 +34,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ visible, fading }) =
           <img
             src="/icon.svg"
             alt="TV&RADYO TR"
-            className="relative w-22 h-22 rounded-[24px] shadow-2xl shadow-rose-900/30 ring-1 ring-black/10 dark:ring-white/15"
+            className="relative w-[88px] h-[88px] rounded-[24px] shadow-2xl shadow-rose-900/30 ring-1 ring-black/10 dark:ring-white/15"
           />
         </div>
 
@@ -53,7 +53,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ visible, fading }) =
           <span className="viz-bar w-1 h-full rounded-full bg-gradient-to-t from-rose-600 to-orange-400" style={{ animationDuration: '0.78s', animationDelay: '-0.3s' }} />
         </div>
 
-        <div className="mt-5 flex items-center gap-2.5 text-sm font-semibold text-stone-700 dark:text-stone-200">
+        <div className="mt-5 flex items-center justify-center gap-2.5 text-sm font-semibold text-stone-700 dark:text-stone-200">
           <span
             aria-hidden="true"
             className="w-4 h-4 rounded-full border-2 border-rose-600/30 border-t-rose-600 dark:border-rose-400/30 dark:border-t-rose-400 animate-spin shrink-0"

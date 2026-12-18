@@ -13,6 +13,7 @@ import {
   FolderPlus,
   Heart,
   ListMusic,
+  Loader2,
   Moon,
   Pause,
   Pencil,
@@ -622,7 +623,7 @@ export default function App() {
     if (wasPlaying) {
       bufferingRef.current = true;
       setIsBuffering(true);
-      setPlayerStatusLabel('Bağlanıyor…');
+      setPlayerStatusLabel('Yükleniyor…');
       audio.play().catch(() => {
         bufferingRef.current = false;
         setIsBuffering(false);
@@ -1855,7 +1856,7 @@ export default function App() {
           bufferingRef.current = true;
           setIsBuffering(true);
           if (!reconnectingRef.current) {
-            setPlayerStatusLabel('Tamponlanıyor…');
+            setPlayerStatusLabel('Yükleniyor…');
           }
         },
         onReconnecting: () => {
@@ -1948,13 +1949,15 @@ export default function App() {
       const useEqProxy = shouldUseEqProxy(station.stationuuid);
 
       if (currentStationRef.current?.stationuuid === station.stationuuid) {
-        const currentlyActive = iosStreamActiveRef.current ? wantPlayingRef.current : !audio.paused;
+        const currentlyActive = iosStreamActiveRef.current
+          ? wantPlayingRef.current
+          : !audio.paused || (wantPlayingRef.current && (bufferingRef.current || reconnectingRef.current));
         if (!currentlyActive) {
           wantPlayingRef.current = true;
           const desired = getPlayableUrl(station.url_resolved, useEqProxy);
           bufferingRef.current = true;
           setIsBuffering(true);
-          setPlayerStatusLabel('Bağlanıyor…');
+          setPlayerStatusLabel('Yükleniyor…');
           setLastMediaType('radio');
           try {
             localStorage.setItem('radyo_last_media_type', 'radio');
@@ -2005,7 +2008,7 @@ export default function App() {
       bufferingRef.current = true;
       setIsReconnecting(false);
       setIsBuffering(true);
-      setPlayerStatusLabel('Bağlanıyor…');
+      setPlayerStatusLabel('Yükleniyor…');
       setCurrentUuid(station.stationuuid);
 
       const playable = getPlayableUrl(station.url_resolved, nextUseEqProxy);
@@ -2331,7 +2334,9 @@ export default function App() {
       window.clearTimeout(reconnectTimerRef.current);
       reconnectTimerRef.current = null;
     }
-    const isCurrentlyPlaying = iosStreamActiveRef.current ? wantPlayingRef.current : !audio.paused;
+    const isCurrentlyPlaying = iosStreamActiveRef.current
+      ? wantPlayingRef.current
+      : !audio.paused || (wantPlayingRef.current && (bufferingRef.current || reconnectingRef.current));
     if (!isCurrentlyPlaying) {
       wantPlayingRef.current = true;
       if (bypassProxyStationRef.current !== st.stationuuid) {
@@ -2345,7 +2350,7 @@ export default function App() {
       const desired = getPlayableUrl(st.url_resolved, useEqProxy);
       bufferingRef.current = true;
       setIsBuffering(true);
-      setPlayerStatusLabel('Bağlanıyor…');
+      setPlayerStatusLabel('Yükleniyor…');
       setLastMediaType('radio');
       try {
         localStorage.setItem('radyo_last_media_type', 'radio');
@@ -2655,7 +2660,7 @@ export default function App() {
         setIsBuffering(true);
       }
       if (!reconnectingRef.current && !uiReconnectingRef.current) {
-        setPlayerStatusLabel('Tamponlanıyor…');
+        setPlayerStatusLabel('Yükleniyor…');
       }
     };
     const onStalled = () => {
@@ -4645,7 +4650,8 @@ export default function App() {
                   <div className="flex items-stretch gap-2.5 overflow-x-auto no-scrollbar snap-x pb-1">
                     {carPresetStations.map((preset) => {
                       const active = currentStation?.stationuuid === preset.stationuuid;
-                      const playingHere = active && isPlaying;
+                      const loadingHere = active && (isBuffering || isReconnecting);
+                      const playingHere = active && isPlaying && !loadingHere;
                       return (
                         <button
                           key={`quick-${preset.stationuuid}`}
@@ -4654,6 +4660,8 @@ export default function App() {
                           className={`w-[126px] sm:w-[138px] shrink-0 snap-start rounded-2xl p-3 border text-left transition cursor-pointer flex flex-col justify-between gap-2.5 active:scale-[0.98] ${
                             playingHere
                               ? 'bg-rose-600 text-white border-rose-500 shadow-md shadow-rose-600/25'
+                              : loadingHere
+                              ? 'bg-rose-50/90 dark:bg-rose-500/[0.12] border-rose-500/50 shadow-xs'
                               : active
                               ? 'bg-white dark:bg-[#10131b] border-rose-500/35 dark:border-rose-400/30 shadow-xs'
                               : 'bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08] hover:border-stone-300 dark:hover:border-white/20 shadow-xs'
@@ -4672,10 +4680,14 @@ export default function App() {
                               className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
                                 playingHere
                                   ? 'bg-white/20 text-white'
+                                  : loadingHere
+                                  ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
                                   : 'bg-stone-100 dark:bg-white/[0.06] text-stone-500 dark:text-stone-300'
                               }`}
                             >
-                              {playingHere ? (
+                              {loadingHere ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : playingHere ? (
                                 <Pause className="w-3.5 h-3.5 fill-current" />
                               ) : (
                                 <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
@@ -4690,10 +4702,12 @@ export default function App() {
                               className={`text-[11px] truncate mt-0.5 ${
                                 playingHere
                                   ? 'text-rose-100'
+                                  : loadingHere
+                                  ? 'font-semibold text-amber-600 dark:text-amber-400'
                                   : 'text-stone-500 dark:text-stone-400'
                               }`}
                             >
-                              {preset.state || 'Türkiye'}
+                              {loadingHere ? playerStatusLabel : preset.state || 'Türkiye'}
                             </div>
                           </div>
                         </button>
@@ -5094,6 +5108,7 @@ export default function App() {
 
                       const station = entry.station;
                       const isActive = currentStation?.stationuuid === station.stationuuid;
+                      const isLoadingHere = isActive && (isBuffering || isReconnecting);
                       const isPlayingHere = isActive && isPlaying;
                       const isFav = favoritesSet.has(station.stationuuid);
                       const primaryTag = station.tags
@@ -5110,7 +5125,7 @@ export default function App() {
                         <div
                           key={station.stationuuid}
                           className={`group flex items-center gap-2.5 rounded-2xl p-3 border transition-colors ${
-                            isPlayingHere
+                            isPlayingHere || isLoadingHere
                               ? 'bg-rose-50/90 dark:bg-rose-500/[0.11] border-rose-500/50 shadow-xs'
                               : isActive
                               ? 'bg-white dark:bg-[#10131b] border-rose-500/30 dark:border-rose-400/25 shadow-xs'
@@ -5130,8 +5145,14 @@ export default function App() {
                               <div className="text-[15px] font-bold tracking-tight truncate">
                                 {station.name}
                               </div>
-                              <div className="text-xs text-stone-500 dark:text-stone-400 mt-0.5 truncate tabular-nums">
-                                {metaLine}
+                              <div
+                                className={`text-xs mt-0.5 truncate tabular-nums ${
+                                  isLoadingHere
+                                    ? 'font-semibold text-amber-600 dark:text-amber-400'
+                                    : 'text-stone-500 dark:text-stone-400'
+                                }`}
+                              >
+                                {isLoadingHere ? playerStatusLabel : metaLine}
                               </div>
                             </div>
 
@@ -5139,7 +5160,9 @@ export default function App() {
                               aria-hidden="true"
                               className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 text-rose-600 dark:text-rose-400 bg-rose-600/[0.07] dark:bg-rose-500/[0.12]"
                             >
-                              {isPlayingHere && !isBuffering && !isReconnecting ? (
+                              {isLoadingHere ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-500" />
+                              ) : isPlayingHere ? (
                                 <span className="flex items-end gap-0.5 h-3.5">
                                   <span className="eq-bar w-0.5 h-2 rounded-full bg-rose-600 dark:bg-rose-400" />
                                   <span
@@ -5151,8 +5174,6 @@ export default function App() {
                                     style={{ animationDelay: '-0.6s' }}
                                   />
                                 </span>
-                              ) : isPlayingHere ? (
-                                <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse" />
                               ) : (
                                 <Play className="w-3.5 h-3.5 fill-current ml-0.5 opacity-85 group-hover:opacity-100" />
                               )}
@@ -5238,6 +5259,7 @@ export default function App() {
                       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
                         {group.items.map((station) => {
                           const isActive = currentStation?.stationuuid === station.stationuuid;
+                          const isLoadingHere = isActive && (isBuffering || isReconnecting);
                           const isPlayingHere = isActive && isPlaying;
                           const isFav = favoritesSet.has(station.stationuuid);
                           const primaryTag = station.tags
@@ -5254,7 +5276,7 @@ export default function App() {
                             <div
                               key={station.stationuuid}
                               className={`group flex items-center gap-2.5 rounded-2xl p-3 border transition-colors ${
-                                isPlayingHere
+                                isPlayingHere || isLoadingHere
                                   ? 'bg-rose-50/90 dark:bg-rose-500/[0.11] border-rose-500/50 shadow-xs'
                                   : isActive
                                   ? 'bg-white dark:bg-[#10131b] border-rose-500/30 dark:border-rose-400/25 shadow-xs'
@@ -5277,8 +5299,14 @@ export default function App() {
                                   <div className="text-[15px] font-bold tracking-tight truncate">
                                     {station.name}
                                   </div>
-                                  <div className="text-xs text-stone-500 dark:text-stone-400 mt-0.5 truncate tabular-nums">
-                                    {metaLine}
+                                  <div
+                                    className={`text-xs mt-0.5 truncate tabular-nums ${
+                                      isLoadingHere
+                                        ? 'font-semibold text-amber-600 dark:text-amber-400'
+                                        : 'text-stone-500 dark:text-stone-400'
+                                    }`}
+                                  >
+                                    {isLoadingHere ? playerStatusLabel : metaLine}
                                   </div>
                                 </div>
 
@@ -5286,7 +5314,9 @@ export default function App() {
                                   aria-hidden="true"
                                   className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 text-rose-600 dark:text-rose-400 bg-rose-600/[0.07] dark:bg-rose-500/[0.12]"
                                 >
-                                  {isPlayingHere && !isBuffering && !isReconnecting ? (
+                                  {isLoadingHere ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-500" />
+                                  ) : isPlayingHere ? (
                                     <span className="flex items-end gap-0.5 h-3.5">
                                       <span className="eq-bar w-0.5 h-2 rounded-full bg-rose-600 dark:bg-rose-400" />
                                       <span
@@ -5298,8 +5328,6 @@ export default function App() {
                                         style={{ animationDelay: '-0.6s' }}
                                       />
                                     </span>
-                                  ) : isPlayingHere ? (
-                                    <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse" />
                                   ) : (
                                     <Play className="w-3.5 h-3.5 fill-current ml-0.5 opacity-85 group-hover:opacity-100" />
                                   )}
@@ -5357,15 +5385,25 @@ export default function App() {
             </div>
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-1.5 text-[11px] font-semibold text-stone-500 dark:text-stone-400 truncate tabular-nums">
-                {isPlaying && (
+                {(isPlaying || isBuffering || isReconnecting) && (
                   <span
                     className={`w-1.5 h-1.5 rounded-full animate-pulse shrink-0 ${
                       isBuffering || isReconnecting ? 'bg-amber-500' : 'bg-rose-600'
                     }`}
                   />
                 )}
-                <span className="truncate">
-                  {isPlaying ? playerStatusLabel : 'Duraklatıldı'}
+                <span
+                  className={`truncate ${
+                    isBuffering || isReconnecting
+                      ? 'text-amber-600 dark:text-amber-400'
+                      : ''
+                  }`}
+                >
+                  {isBuffering || isReconnecting
+                    ? playerStatusLabel
+                    : isPlaying
+                    ? playerStatusLabel
+                    : 'Duraklatıldı'}
                   {sleepText ? ` · ${sleepText}` : ''}
                 </span>
               </div>
@@ -5433,10 +5471,12 @@ export default function App() {
           <button
             type="button"
             onClick={togglePlay}
-            aria-label={isPlaying ? 'Duraklat' : 'Oynat'}
+            aria-label={isPlaying || isBuffering || isReconnecting ? 'Duraklat' : 'Oynat'}
             className="min-w-[48px] min-h-[48px] rounded-full bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center shadow-lg shadow-rose-600/35 active:scale-95 transition cursor-pointer shrink-0"
           >
-            {isPlaying ? (
+            {isBuffering || isReconnecting ? (
+              <Loader2 className="w-5 h-5 animate-spin" />
+            ) : isPlaying ? (
               <Pause className="w-5 h-5 fill-current" />
             ) : (
               <Play className="w-5 h-5 fill-current ml-0.5" />
@@ -5668,6 +5708,8 @@ export default function App() {
         station={currentStation}
         presetStations={carPresetStations}
         isPlaying={isPlaying}
+        isLoading={isReconnecting || isBuffering}
+        statusLabel={playerStatusLabel}
         isMuted={isMuted}
         isFavorite={currentStation ? favoritesSet.has(currentStation.stationuuid) : false}
         nowPlayingSong={currentSongTitle}

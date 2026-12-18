@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import {
   Car,
   Heart,
+  Loader2,
   Pause,
   Play,
   SkipBack,
@@ -19,6 +20,8 @@ interface CarModeProps {
   station: RadioStation | null;
   presetStations: RadioStation[];
   isPlaying: boolean;
+  isLoading?: boolean;
+  statusLabel?: string;
   isMuted: boolean;
   isFavorite: boolean;
   nowPlayingSong: string;
@@ -36,6 +39,8 @@ export const CarMode: React.FC<CarModeProps> = ({
   station,
   presetStations,
   isPlaying,
+  isLoading = false,
+  statusLabel = 'Yükleniyor…',
   isMuted,
   isFavorite,
   nowPlayingSong,
@@ -97,7 +102,15 @@ export const CarMode: React.FC<CarModeProps> = ({
             </h2>
 
             <p className="mt-2 min-h-[1.5rem] text-base sm:text-lg font-medium text-slate-300 line-clamp-1">
-              {nowPlayingSong ? `♪ ${nowPlayingSong}` : isPlaying ? 'Canlı yayın çalıyor' : 'Duraklatıldı'}
+              {isLoading ? (
+                <span className="text-amber-400">{statusLabel}</span>
+              ) : nowPlayingSong ? (
+                `♪ ${nowPlayingSong}`
+              ) : isPlaying ? (
+                'Canlı yayın çalıyor'
+              ) : (
+                'Duraklatıldı'
+              )}
             </p>
           </>
         ) : (
@@ -132,10 +145,12 @@ export const CarMode: React.FC<CarModeProps> = ({
           <button
             type="button"
             onClick={onTogglePlay}
-            aria-label={isPlaying ? 'Duraklat' : 'Oynat'}
+            aria-label={isPlaying || isLoading ? 'Duraklat' : 'Oynat'}
             className="w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center shadow-2xl shadow-rose-600/40 transition active:scale-95 cursor-pointer"
           >
-            {isPlaying ? (
+            {isLoading ? (
+              <Loader2 className="w-11 h-11 animate-spin" />
+            ) : isPlaying ? (
               <Pause className="w-11 h-11 fill-current" />
             ) : (
               <Play className="w-11 h-11 fill-current ml-1" />
