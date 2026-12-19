@@ -400,7 +400,7 @@ const KNOWN_STATION_LOGOS: [RegExp, string][] = [
   [/\bjoy\s*turk\b/, 'https://mediacdns.karnaval.com/media/station_media/4/logos/android_default_logo.png'],
   [/\bjoy\s*fm\b/, 'https://mediacdns.karnaval.com/media/station_media/3/logos/android_default_logo.png'],
   [/\bmetro\s*fm\b/, 'https://mediacdns.karnaval.com/media/station_media/1/logos/android_default_logo.png'],
-  [/\bvirgin\b/, 'https://mediacdns.karnaval.com/media/station_media/5/logos/android_default_logo.png'],
+  [/\bvirgin\b/, '/assets/aistudio/image_425b44b4.jpeg'],
   [/\bfenomen\b/, 'https://cdn.radyofenomen.com/image/200x200/u/Channels/v2/logo_20.png'],
   [/\bpower\s*(fm|turk|pop|love|xl|deep|dance|r\s*b|smooth|greek|italia)?\b/, 'https://www.powerapp.com.tr/i/favicov2/apple-icon-120x120.png?v=817'],
   [/\bkral\s*fm\b/, 'https://cdn1.kralmuzik.com.tr/media/content/19-05/17/kralfm.png'],
@@ -463,7 +463,10 @@ export function getLogoSources(station: RadioStation): string[] {
     }
   }
 
-  // If the station's favicon is a white-on-transparent PNG or missing, prefer verified known logo first
+  // Always prefer local custom station logo overrides (or verified known logo over generic site icons / white hints)
+  if (known && (known.startsWith('/assets/') || !fav || isWhiteLogoHint(fav) || /site_media\/icons/i.test(fav))) {
+    pushUnique(known);
+  }
   if (fav && !isWhiteLogoHint(fav)) {
     pushUnique(fav);
     if (/^https:\/\//i.test(fav) && !/google\.com\/s2\/favicons/i.test(fav)) {
