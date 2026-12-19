@@ -65,13 +65,22 @@
         top: 0;
         left: 0;
         right: 0;
-        bottom: -2px;
+        bottom: 0;
+        width: 100%;
+        height: 100%;
+        min-height: 100vh;
         min-height: 100lvh;
+        box-sizing: border-box;
         z-index: 9999;
+        display: -webkit-flex;
         display: flex;
+        -webkit-flex-direction: column;
         flex-direction: column;
+        -webkit-align-items: center;
         align-items: center;
+        -webkit-justify-content: center;
         justify-content: center;
+        padding: 24px;
         padding: env(safe-area-inset-top) 24px env(safe-area-inset-bottom);
         background-color: #f4f3ef;
         background-image: radial-gradient(85% 55% at 50% 0%, rgba(225, 29, 72, 0.16), transparent 65%);
@@ -84,19 +93,50 @@
         background-image: radial-gradient(85% 55% at 50% 0%, rgba(225, 29, 72, 0.22), transparent 65%);
         color: #f5f5f4;
       }
+      #boot-splash .boot-card {
+        position: relative;
+        width: 100%;
+        max-width: 320px;
+        margin: auto;
+        box-sizing: border-box;
+        display: -webkit-flex;
+        display: flex;
+        -webkit-flex-direction: column;
+        flex-direction: column;
+        -webkit-align-items: center;
+        align-items: center;
+        text-align: center;
+      }
       #boot-splash .boot-icon-wrap {
         position: relative;
         margin-bottom: 24px;
       }
+      #boot-splash .boot-glow {
+        position: absolute;
+        top: -12px;
+        left: -12px;
+        right: -12px;
+        bottom: -12px;
+        border-radius: 32px;
+        background: rgba(225, 29, 72, 0.2);
+        filter: blur(20px);
+        -webkit-filter: blur(20px);
+        pointer-events: none;
+      }
+      html.dark #boot-splash .boot-glow {
+        background: rgba(244, 63, 94, 0.26);
+      }
       #boot-splash img {
+        position: relative;
         width: 88px;
         height: 88px;
         border-radius: 24px;
         display: block;
-        box-shadow: 0 25px 50px -12px rgba(136, 19, 55, 0.3);
+        margin: 0 auto;
+        box-shadow: 0 25px 50px -12px rgba(136, 19, 55, 0.32);
       }
       #boot-splash .boot-title {
-        font-size: 24px;
+        font-size: 26px;
         line-height: 32px;
         font-weight: 800;
         letter-spacing: -0.025em;
@@ -107,30 +147,38 @@
         font-size: 12px;
         line-height: 16px;
         font-weight: 500;
-        opacity: 0.6;
+        opacity: 0.62;
       }
       #boot-splash .boot-bars {
         margin-top: 28px;
         height: 20px;
+        display: -webkit-flex;
         display: flex;
+        -webkit-align-items: flex-end;
         align-items: flex-end;
+        -webkit-justify-content: center;
         justify-content: center;
         gap: 4px;
       }
       #boot-splash .boot-bars span {
         width: 4px;
         height: 100%;
+        margin: 0 2px;
         border-radius: 9999px;
         background: linear-gradient(to top, #e11d48, #fb923c);
         transform-origin: bottom;
+        -webkit-transform-origin: bottom;
         animation: boot-viz 0.8s ease-in-out infinite;
+        -webkit-animation: boot-viz 0.8s ease-in-out infinite;
       }
       #boot-splash .boot-msg {
         margin-top: 20px;
+        display: -webkit-flex;
         display: flex;
+        -webkit-align-items: center;
         align-items: center;
+        -webkit-justify-content: center;
         justify-content: center;
-        gap: 10px;
         font-size: 14px;
         line-height: 20px;
         font-weight: 600;
@@ -138,44 +186,115 @@
       #boot-splash .boot-spin {
         width: 16px;
         height: 16px;
+        margin-right: 10px;
         border-radius: 9999px;
         border: 2px solid rgba(225, 29, 72, 0.3);
         border-top-color: #e11d48;
         animation: boot-spin 0.8s linear infinite;
+        -webkit-animation: boot-spin 0.8s linear infinite;
         flex-shrink: 0;
+        -webkit-flex-shrink: 0;
       }
       html.dark #boot-splash .boot-spin {
         border-color: rgba(251, 113, 133, 0.3);
         border-top-color: #fb7185;
       }
+      @media (min-width: 768px) {
+        #boot-splash {
+          background-image: radial-gradient(60% 50% at 50% 42%, rgba(225, 29, 72, 0.16), transparent 70%);
+        }
+        html.dark #boot-splash {
+          background-image: radial-gradient(60% 50% at 50% 42%, rgba(225, 29, 72, 0.24), transparent 70%);
+        }
+        #boot-splash .boot-card {
+          max-width: 400px;
+          padding: 44px 48px;
+          border-radius: 32px;
+          background-color: rgba(255, 255, 255, 0.68);
+          border: 1px solid rgba(0, 0, 0, 0.06);
+          box-shadow: 0 30px 60px -20px rgba(0, 0, 0, 0.12);
+          -webkit-backdrop-filter: blur(20px);
+          backdrop-filter: blur(20px);
+        }
+        html.dark #boot-splash .boot-card {
+          background-color: rgba(255, 255, 255, 0.045);
+          border: 1px solid rgba(255, 255, 255, 0.09);
+          box-shadow: 0 30px 70px -20px rgba(0, 0, 0, 0.55);
+        }
+        #boot-splash .boot-icon-wrap {
+          margin-bottom: 26px;
+        }
+        #boot-splash img {
+          width: 108px;
+          height: 108px;
+          border-radius: 28px;
+        }
+        #boot-splash .boot-title {
+          font-size: 32px;
+          line-height: 38px;
+        }
+        #boot-splash .boot-sub {
+          margin-top: 8px;
+          font-size: 14px;
+          line-height: 20px;
+        }
+        #boot-splash .boot-bars {
+          margin-top: 30px;
+          height: 24px;
+        }
+        #boot-splash .boot-bars span {
+          width: 5px;
+          margin: 0 2.5px;
+        }
+        #boot-splash .boot-msg {
+          margin-top: 22px;
+          font-size: 15px;
+        }
+      }
     </style>
   </head>
   <body>
     <div id="boot-splash" aria-hidden="true">
-      <div class="boot-icon-wrap">
-        <img src="/icon.svg" alt="" />
-      </div>
-      <div class="boot-title">TR+</div>
-      <div class="boot-sub">Radyo · Müzik · TV · YouTube</div>
-      <div class="boot-bars">
-        <span style="animation-duration:0.72s;animation-delay:0s"></span>
-        <span style="animation-duration:0.88s;animation-delay:-0.2s"></span>
-        <span style="animation-duration:0.68s;animation-delay:-0.4s"></span>
-        <span style="animation-duration:0.94s;animation-delay:-0.1s"></span>
-        <span style="animation-duration:0.78s;animation-delay:-0.3s"></span>
-      </div>
-      <div class="boot-msg">
-        <span class="boot-spin" id="boot-spin-el"></span>
-        <span id="boot-status-el">Açılıyor, lütfen bekleyiniz…</span>
-      </div>
-      <div id="boot-fallback" style="display:none;margin-top:16px;max-width:300px;font-size:12px;opacity:.85;line-height:1.4">
-        <div id="boot-err-text" style="margin-bottom:10px;word-break:break-word"></div>
-        <button type="button" onclick="location.reload()" style="padding:10px 20px;border:0;border-radius:12px;background:#e11d48;color:#fff;font-weight:700;font-size:13px;cursor:pointer">Yenile</button>
+      <div class="boot-card">
+        <div class="boot-icon-wrap">
+          <div class="boot-glow"></div>
+          <img src="/icon.svg" alt="TR+" />
+        </div>
+        <div class="boot-title">TR+</div>
+        <div class="boot-sub">Radyo · Müzik · TV · YouTube</div>
+        <div class="boot-bars">
+          <span style="animation-duration:0.72s;animation-delay:0s"></span>
+          <span style="animation-duration:0.88s;animation-delay:-0.2s"></span>
+          <span style="animation-duration:0.68s;animation-delay:-0.4s"></span>
+          <span style="animation-duration:0.94s;animation-delay:-0.1s"></span>
+          <span style="animation-duration:0.78s;animation-delay:-0.3s"></span>
+        </div>
+        <div class="boot-msg">
+          <span class="boot-spin" id="boot-spin-el"></span>
+          <span id="boot-status-el">Açılıyor, lütfen bekleyiniz…</span>
+        </div>
+        <div id="boot-fallback" style="display:none;margin-top:16px;max-width:300px;font-size:12px;opacity:.85;line-height:1.4">
+          <div id="boot-err-text" style="margin-bottom:10px;word-break:break-word"></div>
+          <button type="button" onclick="location.reload()" style="padding:10px 20px;border:0;border-radius:12px;background:#e11d48;color:#fff;font-weight:700;font-size:13px;cursor:pointer">Yenile</button>
+        </div>
       </div>
     </div>
     <div id="root"></div>
     <script>
       (function () {
+        if (typeof Object.hasOwn !== 'function') {
+          Object.hasOwn = function (obj, prop) {
+            return Object.prototype.hasOwnProperty.call(obj, prop);
+          };
+        }
+        if (typeof String.prototype.replaceAll !== 'function') {
+          String.prototype.replaceAll = function (search, replacement) {
+            if (search instanceof RegExp) {
+              return this.replace(search, replacement);
+            }
+            return this.split(search).join(replacement);
+          };
+        }
         var shown = false;
         function showFallback(msg) {
           var el = document.getElementById('boot-splash');
