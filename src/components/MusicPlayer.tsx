@@ -17,6 +17,7 @@ import {
   Shuffle,
   SkipBack,
   SkipForward,
+  Sliders,
   Trash2,
   Video,
   Volume2,
@@ -24,7 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import Hls from 'hls.js';
-import type { MusicPlaylist, MusicTrack } from '../types/radio';
+import type { EqPresetId, MusicPlaylist, MusicTrack } from '../types/radio';
 import {
   findAlternateEmbeddableTrack,
   formatTrackTime,
@@ -37,12 +38,15 @@ import {
   type YTPlayerInstance,
 } from '../utils/music';
 import {
+  applyMusicEqualizer,
   getSharedMusicAudioEl,
+  resumeMusicEqualizer,
   setPlaybackAudioSession,
   startSharedKeepaliveAudio,
   stopSharedKeepaliveAudio,
   stopSharedMusicAudio,
 } from '../utils/backgroundAudio';
+import { iosMusicEqPlayer } from '../utils/iosMusicEqPlayer';
 import { useScrollLock } from '../utils/scrollLock';
 
 export type MusicRepeatMode = 'off' | 'all' | 'one';
@@ -56,6 +60,9 @@ interface MusicPlayerProps {
   repeat: MusicRepeatMode;
   likedSongsSet: Set<string>;
   preloadApi?: boolean;
+  eqPreset?: EqPresetId;
+  eqGains?: number[];
+  onOpenEqualizer?: () => void;
   onTogglePlay: () => void;
   onSetPlaying: (playing: boolean) => void;
   onNext: (fromEnded?: boolean) => void;
@@ -82,6 +89,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   repeat,
   likedSongsSet,
   preloadApi = false,
+  eqPreset = 'normal',
+  eqGains,
+  onOpenEqualizer,
   onTogglePlay,
   onSetPlaying,
   onNext,
@@ -123,6 +133,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const [previewFallbackActive, setPreviewFallbackActive] = useState(false);
   const [directStreamActive, setDirectStreamActive] = useState(false);
   const [directStreamStatus, setDirectStreamStatus] = useState<'idle' | 'loading' | 'ready' | 'unavailable'>('idle');
+  const [iosEqActive, setIosEqActive] = useState(false);
+  const [iosEqFailedTrackId, setIosEqFailedTrackId] = useState<string>('');
   const [slotRect, setSlotRect] = useState<{
     top: number;
     left: number;
@@ -170,6 +182,40 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       (!showVideoFrameRef.current && directStreamStatusRef.current !== 'unavailable')
     );
   }, []);
+
+  const iosEqActiveRef = useRef(false);
+  const eqGainsRef = useRef<number[]>(Array.isArray(eqGains) ? eqGains : [0, 0, 0, 0, 0]);
+  eqGainsRef.current = Array.isArray(eqGains) ? eqGains : [0, 0, 0, 0, 0];
+
+  const hasActiveEq = Boolean(
+    Array.isArray(eqGains) && eqGains.some((g) => g !== 0)
+  );
+  const useIosEqEngine = Boolean(
+    isAppleMobile && hasActiveEq && track && iosEqFailedTrackId !== track.id
+  );
+
+  useEffect(() => {
+    iosEqActiveRef.current = iosEqActive;
+  }, [iosEqActive]);
+
+  useEffect(() => {
+    if (!track || !directStreamActive || !Array.isArray(eqGains)) return;
+    if (iosEqActiveRef.current) {
+      iosMusicEqPlayer.setEqualizer(eqGains, hasActiveEq);
+      return;
+    }
+    applyMusicEqualizer(eqGains, hasActiveEq);
+  }, [track?.id, directStreamActive, iosEqActive, eqGains, hasActiveEq]);
+
+  useEffect(() => {
+    if (isPlaying && directStreamActive) {
+      if (iosEqActiveRef.current) {
+        iosMusicEqPlayer.resume();
+      } else {
+        resumeMusicEqualizer();
+      }
+    }
+  }, [isPlaying, directStreamActive]);
 
   useEffect(() => {
     shouldPlayRef.current = isPlaying;
@@ -330,15 +376,32 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       }
     };
 
+    // Preserve current position when switching between native <audio> and iOS EQ engine on the same song
+    if (!isTrackSwitch && track) {
+      if (iosEqActiveRef.current) {
+        const eqPos = iosMusicEqPlayer.getCurrentTime();
+        if (Number.isFinite(eqPos) && eqPos > 0.5) {
+          lastKnownTimeRef.current = eqPos;
+          pendingResumeTimeRef.current = eqPos;
+        }
+      } else if (el && Number.isFinite(el.currentTime) && el.currentTime > 0.5) {
+        lastKnownTimeRef.current = el.currentTime;
+        pendingResumeTimeRef.current = el.currentTime;
+      }
+    }
+
     const myGen = ++streamGenRef.current;
-    // Always stop previous native <audio> / hls.js immediately so two tracks can never overlap
+    // Always stop previous native <audio> / hls.js / iOS EQ engine immediately so two tracks can never overlap
     switchingNativeSrcRef.current = true;
     destroyHls();
+    iosMusicEqPlayer.stop();
+    iosEqActiveRef.current = false;
+    setIosEqActive(false);
     activeDirectUrlRef.current = '';
     if (el) {
       el.setAttribute('data-gen', String(myGen));
       const hasRealPrevSrc = Boolean(el.getAttribute('data-active-src'));
-      if (!el.paused && (hasRealPrevSrc || !track || track.source === 'preview' || showVideoFrame)) {
+      if (!el.paused && (hasRealPrevSrc || !track || track.source === 'preview' || showVideoFrame || useIosEqEngine)) {
         try {
           el.pause();
         } catch {
@@ -391,9 +454,120 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     const attachAndPlayStream = (url: string, isHls: boolean, knownDur?: number) => {
       if (isStale()) return;
       destroyHls();
-      // Pause YouTube & preview cleanly so only native <audio> owns the lock-screen session
+      iosMusicEqPlayer.stop();
+      // Pause YouTube & preview cleanly so only active music engine owns the lock-screen session
       pauseYtSafely();
       pausePreviewSafely();
+
+      // iOS with active EQ: play via isolated Web Audio fMP4/MP3 engine + silent keepalive
+      if (useIosEqEngine) {
+        if (!el.paused) {
+          try {
+            el.pause();
+          } catch {
+            // ignore
+          }
+        }
+        el.removeAttribute('data-active-src');
+        activeDirectUrlRef.current = url;
+        iosEqActiveRef.current = true;
+        setIosEqActive(true);
+        setDirectStreamActive(true);
+        directStreamActiveRef.current = true;
+        setDirectStreamStatus('ready');
+        directStreamStatusRef.current = 'ready';
+        setIsBuffering(true);
+        setYtError(null);
+        switchingNativeSrcRef.current = false;
+        if (knownDur && knownDur > 0) {
+          lastKnownDurationRef.current = knownDur;
+          setDuration(knownDur);
+        }
+        const eqStartAt = pendingResumeTimeRef.current && pendingResumeTimeRef.current > 0.5
+          ? pendingResumeTimeRef.current
+          : 0;
+        pendingResumeTimeRef.current = null;
+        iosMusicEqPlayer.start({
+          url,
+          isHls,
+          startSec: eqStartAt,
+          knownDuration: knownDur,
+          gains: eqGainsRef.current,
+          muted: mutedRef.current,
+          autoplay: Boolean(shouldPlayRef.current || wasPlayingWhenHiddenRef.current),
+          callbacks: {
+            onBuffering: () => {
+              if (!isStale()) setIsBuffering(true);
+            },
+            onPlaying: () => {
+              if (isStale()) return;
+              setIsBuffering(false);
+              setYtError(null);
+              userWantsPlayingRef.current = true;
+              wasPlayingWhenHiddenRef.current = false;
+              onSetPlayingRef.current(true);
+              if ('mediaSession' in navigator) {
+                navigator.mediaSession.playbackState = 'playing';
+              }
+            },
+            onTimeUpdate: (t, d) => {
+              if (isStale()) return;
+              if (Number.isFinite(t) && t >= 0) {
+                lastKnownTimeRef.current = t;
+                setCurrentTime(t);
+              }
+              if (Number.isFinite(d) && d > 0) {
+                lastKnownDurationRef.current = d;
+                setDuration(d);
+              }
+              if (
+                'mediaSession' in navigator &&
+                typeof navigator.mediaSession.setPositionState === 'function' &&
+                Number.isFinite(d) &&
+                d > 0
+              ) {
+                try {
+                  navigator.mediaSession.setPositionState({
+                    duration: d,
+                    position: Math.min(t, d),
+                    playbackRate: 1,
+                  });
+                } catch {
+                  // ignore
+                }
+              }
+            },
+            onEnded: () => {
+              if (isStale()) return;
+              pendingResumeTimeRef.current = null;
+              lastKnownTimeRef.current = 0;
+              if (repeatRef.current === 'one') {
+                iosMusicEqPlayer.seek(0);
+                iosMusicEqPlayer.resume();
+              } else {
+                onNextRef.current(true);
+              }
+            },
+            onError: () => {
+              if (isStale()) return;
+              const fallbackPos = iosMusicEqPlayer.getCurrentTime();
+              if (Number.isFinite(fallbackPos) && fallbackPos > 0.5) {
+                pendingResumeTimeRef.current = fallbackPos;
+                lastKnownTimeRef.current = fallbackPos;
+              }
+              iosMusicEqPlayer.stop();
+              iosEqActiveRef.current = false;
+              setIosEqActive(false);
+              setIosEqFailedTrackId(track.id);
+              onNotifyRef.current?.('Bu parçada ekolayzır açılamadı, normal modda devam ediyor');
+            },
+          },
+        });
+        return;
+      }
+
+      iosEqActiveRef.current = false;
+      setIosEqActive(false);
       stopSharedKeepaliveAudio();
 
       switchingNativeSrcRef.current = true;
@@ -484,6 +658,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       if (myGen === streamGenRef.current) {
         switchingNativeSrcRef.current = true;
         destroyHls();
+        iosMusicEqPlayer.stop();
         if (!el.paused) {
           try {
             el.pause();
@@ -530,7 +705,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       });
 
     return cleanupEffect;
-  }, [track?.id, track?.artist, track?.title, track?.source, showVideoFrame]);
+  }, [track?.id, track?.artist, track?.title, track?.source, showVideoFrame, useIosEqEngine]);
 
   // Bind DOM playback events on the persistent singleton native music <audio> element
   useEffect(() => {
@@ -707,8 +882,12 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     }
   }, [isPlaying, track?.source, track?.previewUrl, muted]);
 
-  // Only run silent keepalive when playing via YouTube iframe fallback (NEVER while native <audio> owns the lock-screen!)
+  // Run silent keepalive when playing via YouTube iframe fallback OR iOS Music EQ Web Audio engine
   useEffect(() => {
+    if (track && isPlaying && iosEqActive) {
+      startSharedKeepaliveAudio();
+      return;
+    }
     if (!track || !isPlaying || directStreamActive || track.source === 'preview' || previewFallbackActive) {
       stopSharedKeepaliveAudio();
       return;
@@ -719,7 +898,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     return () => {
       stopSharedKeepaliveAudio();
     };
-  }, [Boolean(track), isPlaying, directStreamActive, track?.source, previewFallbackActive, showVideoFrame, directStreamStatus]);
+  }, [Boolean(track), isPlaying, directStreamActive, iosEqActive, track?.source, previewFallbackActive, showVideoFrame, directStreamStatus]);
 
 
 
@@ -1086,8 +1265,17 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [Boolean(track), isYtTrack, ytVideoId, showVideoFrame, directStreamStatus]);
 
-  // Sync play/pause for active engine (native background <audio>, preview fallback, or YouTube player)
+  // Sync play/pause for active engine (iOS Music EQ, native background <audio>, preview fallback, or YouTube player)
   useEffect(() => {
+    if (iosEqActiveRef.current) {
+      iosMusicEqPlayer.setMuted(mutedRef.current);
+      if (isPlaying) {
+        iosMusicEqPlayer.resume();
+      } else {
+        iosMusicEqPlayer.pause();
+      }
+      return;
+    }
     if (directStreamActiveRef.current) {
       const el = getSharedMusicAudioEl();
       if (!el) return;
@@ -1120,10 +1308,13 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     } catch {
       // ignore
     }
-  }, [isPlaying, isYtTrack, directStreamActive]);
+  }, [isPlaying, isYtTrack, directStreamActive, iosEqActive]);
 
   // Sync mute state
   useEffect(() => {
+    if (iosEqActiveRef.current) {
+      iosMusicEqPlayer.setMuted(muted);
+    }
     const el = getSharedMusicAudioEl();
     if (el && directStreamActiveRef.current) {
       el.muted = muted;
@@ -1138,9 +1329,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     }
   }, [muted]);
 
-  // Destroy YouTube player & HLS instance on unmount
+  // Destroy YouTube player, iOS EQ engine & HLS instance on unmount
   useEffect(() => {
     return () => {
+      iosMusicEqPlayer.stop();
       if (nativeHlsRef.current) {
         try {
           nativeHlsRef.current.destroy();
@@ -1402,7 +1594,12 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       if (userWantsPlayingRef.current || shouldPlayRef.current) {
         wasPlayingWhenHiddenRef.current = true;
       }
-      if (directStreamActiveRef.current) {
+      if (iosEqActiveRef.current) {
+        const eqTime = iosMusicEqPlayer.getCurrentTime();
+        if (Number.isFinite(eqTime) && eqTime > 0.5) {
+          lastKnownTimeRef.current = eqTime;
+        }
+      } else if (directStreamActiveRef.current) {
         const el = getSharedMusicAudioEl();
         if (el && Number.isFinite(el.currentTime) && el.currentTime > 0.5) {
           lastKnownTimeRef.current = el.currentTime;
@@ -1451,6 +1648,12 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
       const restoreOnce = () => {
         if (!wasPlayingWhenHiddenRef.current && !userWantsPlayingRef.current) return;
+        if (iosEqActiveRef.current) {
+          startSharedKeepaliveAudio();
+          iosMusicEqPlayer.resume();
+          wasPlayingWhenHiddenRef.current = false;
+          return;
+        }
         if (directStreamActiveRef.current) {
           const el = getSharedMusicAudioEl();
           if (!el) return;
@@ -1533,7 +1736,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       const target = Math.max(0, lastKnownTimeRef.current + delta);
       lastKnownTimeRef.current = target;
       setCurrentTime(target);
-      if (directStreamActiveRef.current) {
+      if (iosEqActiveRef.current) {
+        iosMusicEqPlayer.seek(target);
+      } else if (directStreamActiveRef.current) {
         const el = getSharedMusicAudioEl();
         if (el) {
           try {
@@ -1563,7 +1768,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       navigator.mediaSession.setActionHandler('play', () => {
         userWantsPlayingRef.current = true;
         setPlaybackAudioSession();
-        if (directStreamActiveRef.current) {
+        if (iosEqActiveRef.current) {
+          startSharedKeepaliveAudio();
+          iosMusicEqPlayer.resume();
+        } else if (directStreamActiveRef.current) {
           const el = getSharedMusicAudioEl();
           if (el) el.play().catch(() => {});
         } else {
@@ -1585,7 +1793,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         userWantsPlayingRef.current = false;
         wasPlayingWhenHiddenRef.current = false;
         stopSharedKeepaliveAudio();
-        if (directStreamActiveRef.current) {
+        if (iosEqActiveRef.current) {
+          iosMusicEqPlayer.pause();
+        } else if (directStreamActiveRef.current) {
           const el = getSharedMusicAudioEl();
           if (el) el.pause();
         } else if (!previewFallbackActiveRef.current && isYtTrack && ytPlayerRef.current && ytReadyRef.current) {
@@ -1613,7 +1823,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       navigator.mediaSession.setActionHandler('seekto', (details) => {
         if (typeof details.seekTime !== 'number') return;
         lastKnownTimeRef.current = details.seekTime;
-        if (directStreamActiveRef.current) {
+        if (iosEqActiveRef.current) {
+          iosMusicEqPlayer.seek(details.seekTime);
+        } else if (directStreamActiveRef.current) {
           const el = getSharedMusicAudioEl();
           if (el) {
             try {
@@ -1640,7 +1852,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       setCurrentTime(sec);
       lastKnownTimeRef.current = sec;
       pendingResumeTimeRef.current = null;
-      if (directStreamActiveRef.current) {
+      if (iosEqActiveRef.current) {
+        iosMusicEqPlayer.seek(sec);
+      } else if (directStreamActiveRef.current) {
         const el = getSharedMusicAudioEl();
         if (el) {
           try {
@@ -2026,7 +2240,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  if (!isPlaying && !directStreamActiveRef.current && showVideoFrameRef.current) {
+                  if (!isPlaying && (iosEqActiveRef.current || useIosEqEngine)) {
+                    iosMusicEqPlayer.unlockFromGesture();
+                    startSharedKeepaliveAudio();
+                  } else if (!isPlaying && !directStreamActiveRef.current && showVideoFrameRef.current) {
                     startSharedKeepaliveAudio();
                   }
                   onTogglePlay();
@@ -2189,7 +2406,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    if (!isPlaying && !directStreamActiveRef.current && showVideoFrameRef.current) {
+                    if (!isPlaying && (iosEqActiveRef.current || useIosEqEngine)) {
+                      iosMusicEqPlayer.unlockFromGesture();
+                      startSharedKeepaliveAudio();
+                    } else if (!isPlaying && !directStreamActiveRef.current && showVideoFrameRef.current) {
                       startSharedKeepaliveAudio();
                     }
                     onTogglePlay();
@@ -2229,12 +2449,12 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                 </button>
               </div>
 
-              {/* Drawer Toggles: Lyrics, Queue, Mute */}
-              <div className="flex items-center justify-center gap-2 pt-1">
+              {/* Drawer Toggles: Lyrics, Queue, Equalizer, Mute */}
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
                 <button
                   type="button"
                   onClick={() => setDrawer((d) => (d === 'lyrics' ? 'none' : 'lyrics'))}
-                  className={`min-h-[40px] px-4 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition ${
+                  className={`min-h-[40px] px-3.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition ${
                     drawer === 'lyrics'
                       ? 'bg-rose-600 text-white'
                       : 'bg-stone-200/75 dark:bg-white/[0.08] text-stone-700 dark:text-stone-200'
@@ -2246,7 +2466,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                 <button
                   type="button"
                   onClick={() => setDrawer((d) => (d === 'queue' ? 'none' : 'queue'))}
-                  className={`min-h-[40px] px-4 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition ${
+                  className={`min-h-[40px] px-3.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition ${
                     drawer === 'queue'
                       ? 'bg-rose-600 text-white'
                       : 'bg-stone-200/75 dark:bg-white/[0.08] text-stone-700 dark:text-stone-200'
@@ -2255,6 +2475,30 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                   <ListMusic className="w-4 h-4" />
                   <span>Sıra ({queue.length})</span>
                 </button>
+                {onOpenEqualizer && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isAppleMobile) {
+                        iosMusicEqPlayer.unlockFromGesture();
+                        startSharedKeepaliveAudio();
+                      } else if (Array.isArray(eqGains)) {
+                        applyMusicEqualizer(eqGains, hasActiveEq);
+                        resumeMusicEqualizer();
+                      }
+                      onOpenEqualizer();
+                    }}
+                    aria-label="Ses ekolayzırı"
+                    className={`min-h-[40px] px-3.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition ${
+                      hasActiveEq
+                        ? 'bg-rose-600 text-white'
+                        : 'bg-stone-200/75 dark:bg-white/[0.08] text-stone-700 dark:text-stone-200'
+                    }`}
+                  >
+                    <Sliders className="w-4 h-4" />
+                    <span>Ekolayzır</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setMuted((m) => !m)}

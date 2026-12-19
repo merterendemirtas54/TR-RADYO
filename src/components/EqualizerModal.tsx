@@ -65,7 +65,7 @@ export const EqualizerModal: React.FC<EqualizerModalProps> = ({
       aria-modal="true"
       aria-label="Ses Ekolayzırı"
       onClick={onClose}
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200 overscroll-none"
+      className="fixed inset-0 z-[90] bg-black/75 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200 overscroll-none"
     >
       <div
         onClick={(e) => e.stopPropagation()}

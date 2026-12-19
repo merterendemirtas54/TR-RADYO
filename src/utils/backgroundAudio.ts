@@ -144,3 +144,96 @@ export function stopSharedMusicAudio(): void {
     // ignore
   }
 }
+
+interface MusicEqGraph {
+  ctx: AudioContext;
+  filters: BiquadFilterNode[];
+}
+
+let musicEqGraph: MusicEqGraph | null = null;
+
+function ensureMusicEqGraph(el: HTMLAudioElement): MusicEqGraph | null {
+  if (musicEqGraph) return musicEqGraph;
+  if (isAppleTouchDevice() || typeof window === 'undefined') return null;
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) return null;
+  try {
+    const ctx = new AudioCtx();
+    const source = ctx.createMediaElementSource(el);
+    const preGain = ctx.createGain();
+    preGain.gain.value = 0.88;
+    const specs: Array<{ type: BiquadFilterType; freq: number; q?: number }> = [
+      { type: 'lowshelf', freq: 100 },
+      { type: 'peaking', freq: 300, q: 0.8 },
+      { type: 'peaking', freq: 1000, q: 0.8 },
+      { type: 'peaking', freq: 3000, q: 0.8 },
+      { type: 'highshelf', freq: 7000 },
+    ];
+    const filters = specs.map((spec) => {
+      const f = ctx.createBiquadFilter();
+      f.type = spec.type;
+      f.frequency.value = spec.freq;
+      if (spec.q) f.Q.value = spec.q;
+      f.gain.value = 0;
+      return f;
+    });
+
+    source.connect(preGain);
+    let lastNode: AudioNode = preGain;
+    for (const f of filters) {
+      lastNode.connect(f);
+      lastNode = f;
+    }
+    try {
+      const limiter = ctx.createDynamicsCompressor();
+      limiter.threshold.value = -2;
+      limiter.knee.value = 6;
+      limiter.ratio.value = 12;
+      limiter.attack.value = 0.002;
+      limiter.release.value = 0.08;
+      lastNode.connect(limiter);
+      limiter.connect(ctx.destination);
+    } catch {
+      lastNode.connect(ctx.destination);
+    }
+
+    musicEqGraph = { ctx, filters };
+    return musicEqGraph;
+  } catch {
+    return null;
+  }
+}
+
+export function applyMusicEqualizer(gains: number[], isActive: boolean): boolean {
+  if (isAppleTouchDevice()) return false;
+  const el = getSharedMusicAudioEl();
+  if (!el) return false;
+  // Lazily attach Web Audio graph only when a non-flat EQ curve is requested (or already attached)
+  if (!musicEqGraph && !isActive) return false;
+  const graph = ensureMusicEqGraph(el);
+  if (!graph) return false;
+  for (let i = 0; i < graph.filters.length; i++) {
+    const scale = i === 0 || i === 4 ? 1.5 : 1.4;
+    const raw = isActive ? Number(gains[i] ?? 0) : 0;
+    const nextGain = Math.max(-24, Math.min(24, raw * scale));
+    try {
+      graph.filters[i].gain.setTargetAtTime(nextGain, graph.ctx.currentTime, 0.015);
+    } catch {
+      graph.filters[i].gain.value = nextGain;
+    }
+  }
+  if (graph.ctx.state !== 'running' && !el.paused) {
+    graph.ctx.resume().catch(() => {});
+  }
+  return true;
+}
+
+export function resumeMusicEqualizer(): void {
+  if (!musicEqGraph) return;
+  if (musicEqGraph.ctx.state !== 'running') {
+    musicEqGraph.ctx.resume().catch(() => {});
+  }
+}
+
