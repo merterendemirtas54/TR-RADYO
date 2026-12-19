@@ -1,6 +1,9 @@
 import express from 'express';
 import fs from 'fs';
+import http from 'http';
+import https from 'https';
 import path from 'path';
+import { Readable } from 'stream';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
 
@@ -1902,13 +1905,86 @@ async function startServer() {
       if (!res.writableEnded) controller.abort();
     });
 
+    const openUpstreamNode = (target: URL, redirectDepth = 0): Promise<Response | null> =>
+      new Promise((resolve) => {
+        if (controller.signal.aborted || redirectDepth > 3) {
+          resolve(null);
+          return;
+        }
+        const mod = target.protocol === 'https:' ? https : http;
+        const reqOpts: https.RequestOptions = {
+          hostname: target.hostname,
+          port: target.port || (target.protocol === 'https:' ? 443 : 80),
+          path: `${target.pathname}${target.search}`,
+          method: 'GET',
+          insecureHTTPParser: true,
+          rejectUnauthorized: false,
+          timeout: 5500,
+          headers: {
+            'User-Agent': 'Lavf/60.16.100',
+            Accept: '*/*',
+            Connection: 'keep-alive',
+            'Icy-MetaData': '0',
+          },
+        };
+        const nodeReq = mod.request(reqOpts, (nodeRes) => {
+          const code = nodeRes.statusCode || 0;
+          const loc = nodeRes.headers.location;
+          if ([301, 302, 303, 307, 308].includes(code) && loc) {
+            nodeReq.destroy();
+            try {
+              const nextUrl = new URL(loc, target);
+              const nextSafe = isSafePublicUrl(nextUrl.toString());
+              if (nextSafe) {
+                resolve(openUpstreamNode(nextSafe, redirectDepth + 1));
+                return;
+              }
+            } catch {
+              // ignore
+            }
+            resolve(null);
+            return;
+          }
+          if (code < 200 || code >= 300) {
+            nodeReq.destroy();
+            resolve(null);
+            return;
+          }
+          const hdrs = new Headers();
+          for (const [k, v] of Object.entries(nodeRes.headers)) {
+            if (typeof v === 'string') hdrs.set(k, v);
+            else if (Array.isArray(v)) hdrs.set(k, v.join(', '));
+          }
+          const onAbort = () => nodeReq.destroy();
+          controller.signal.addEventListener('abort', onAbort, { once: true });
+          nodeRes.on('close', () => controller.signal.removeEventListener('abort', onAbort));
+          const webStream = Readable.toWeb(nodeRes) as unknown as ReadableStream<Uint8Array>;
+          resolve(new Response(webStream, { status: code, headers: hdrs }));
+        });
+        nodeReq.on('error', () => resolve(null));
+        nodeReq.on('timeout', () => {
+          nodeReq.destroy();
+          resolve(null);
+        });
+        const onParentAbort = () => nodeReq.destroy();
+        if (controller.signal.aborted) {
+          nodeReq.destroy();
+          resolve(null);
+          return;
+        }
+        controller.signal.addEventListener('abort', onParentAbort, { once: true });
+        nodeReq.on('close', () => controller.signal.removeEventListener('abort', onParentAbort));
+        nodeReq.end();
+      });
+
     const openUpstream = async (target: URL, depth = 0): Promise<Response | null> => {
       const connectController = new AbortController();
       const onParentAbort = () => connectController.abort();
       controller.signal.addEventListener('abort', onParentAbort, { once: true });
       const connectTimer = setTimeout(() => connectController.abort(), 5000);
 
-      let upstream: Response;
+      let upstream: Response | null = null;
+      let resolvedFinalUrl = target.toString();
       try {
         upstream = await fetch(target.toString(), {
           signal: connectController.signal,
@@ -1920,19 +1996,37 @@ async function startServer() {
             'Icy-MetaData': '0',
           },
         });
+        resolvedFinalUrl = upstream.url || target.toString();
+      } catch (err) {
+        const cause = (err as { cause?: { code?: string; message?: string } })?.cause;
+        const code = String(cause?.code || '');
+        const msg = String(cause?.message || (err instanceof Error ? err.message : ''));
+        const isIcyOrTlsError =
+          code === 'HPE_INVALID_CONSTANT' ||
+          code.startsWith('ERR_TLS_') ||
+          code === 'CERT_HAS_EXPIRED' ||
+          code === 'DEPTH_ZERO_SELF_SIGNED_CERT' ||
+          code === 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' ||
+          code === 'SELF_SIGNED_CERT_IN_CHAIN' ||
+          /HPE_INVALID_CONSTANT|certificate|SSL|TLS/i.test(msg);
+        if (isIcyOrTlsError && !controller.signal.aborted) {
+          upstream = await openUpstreamNode(target);
+        }
       } finally {
         clearTimeout(connectTimer);
         controller.signal.removeEventListener('abort', onParentAbort);
       }
 
-      const finalSafe = isSafePublicUrl(upstream.url || target.toString());
+      if (!upstream) return null;
+      const finalSafe = isSafePublicUrl(resolvedFinalUrl);
       if (!finalSafe || !upstream.ok || !upstream.body) return null;
 
       const ct = (upstream.headers.get('content-type') || '').toLowerCase();
-      if (
-        depth < 2 &&
-        (ct.includes('scpls') || ct.includes('mpegurl') || /\.(pls|m3u)(\?|$)/i.test(finalSafe.pathname))
-      ) {
+      const isPlaylistResponse =
+        !ct.startsWith('audio/') &&
+        !ct.startsWith('video/') &&
+        (ct.includes('scpls') || ct.includes('mpegurl') || /\.(pls|m3u)(\?|$)/i.test(finalSafe.pathname));
+      if (depth < 2 && isPlaylistResponse) {
         const text = await upstream.text();
         const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
         let pickedUrl: string | null = null;
@@ -1953,6 +2047,10 @@ async function startServer() {
           const nextSafe = isSafePublicUrl(pickedUrl);
           if (nextSafe) return openUpstream(nextSafe, depth + 1);
         }
+        return null;
+      }
+      if (ct.includes('text/html')) {
+        await upstream.body.cancel().catch(() => {});
         return null;
       }
       return upstream;
