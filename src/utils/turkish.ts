@@ -646,6 +646,7 @@ export function parseTvM3uFallback(m3uText: string): RawTvChannel[] {
 
 export const YOUTUBE_CATEGORIES = [
   { id: 'all', label: 'Tümü' },
+  { id: 'trendler', label: 'Trendler' },
   { id: 'muzik', label: 'Müzik' },
   { id: 'canli', label: 'Canlı' },
   { id: 'haber', label: 'Haber' },
@@ -655,6 +656,8 @@ export const YOUTUBE_CATEGORIES = [
   { id: 'podcast', label: 'Podcast' },
   { id: 'belgesel', label: 'Belgesel' },
   { id: 'teknoloji', label: 'Teknoloji' },
+  { id: 'gezi', label: 'Yemek & Gezi' },
+  { id: 'egitim', label: 'Bilim & Eğitim' },
 ] as const;
 
 export function extractYouTubeVideoId(input: string): string | null {

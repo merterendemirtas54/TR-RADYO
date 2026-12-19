@@ -46,13 +46,13 @@ type MusicMoodId =
 
 const MOOD_TABS: { id: MusicMoodId; label: string; query?: string }[] = [
   { id: 'top25', label: 'Top 25 TR' },
-  { id: 'tr-pop', label: 'Türkçe Pop', query: 'türkçe pop hit şarkılar official audio' },
-  { id: 'tr-rap', label: 'Türkçe Rap', query: 'türkçe rap hit official audio' },
-  { id: 'arabesk', label: 'Arabesk', query: 'arabesk damar şarkılar official audio' },
-  { id: 'slow', label: 'Slow', query: 'türkçe slow akustik şarkılar' },
-  { id: 'rock', label: 'Rock', query: 'türkçe rock en iyi şarkılar' },
-  { id: '90lar', label: "90'lar", query: '90lar türkçe pop klasikler' },
-  { id: 'global', label: 'Yabancı Hit', query: 'top global pop hits official audio' },
+  { id: 'tr-pop', label: 'Türkçe Pop', query: 'netd müzik türkçe pop yeni' },
+  { id: 'tr-rap', label: 'Türkçe Rap', query: 'türkçe rap resmi video klip' },
+  { id: 'arabesk', label: 'Arabesk', query: 'arabesk resmi video klip' },
+  { id: 'slow', label: 'Slow', query: 'türkçe slow şarkı resmi klip' },
+  { id: 'rock', label: 'Rock', query: 'türkçe rock resmi klip' },
+  { id: '90lar', label: "90'lar", query: '90lar türkçe pop resmi klip' },
+  { id: 'global', label: 'Yabancı Hit', query: 'vevo pop official music video' },
   { id: 'playlists', label: 'Listelerim' },
 ];
 

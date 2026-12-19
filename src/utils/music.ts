@@ -92,92 +92,162 @@ export function getCachedChartTrack(song: ChartSong): MusicTrack | null {
   return null;
 }
 
-const BAD_TITLE_WORDS = /\b(1\s*saat|1\s*hour|10\s*hour|karaoke|instrumental|enstrümantal|slowed|reverb|sped\s*up|nightcore|8d\s*audio|bass\s*boosted|piano\s*cover|guitar\s*cover|cover|parody|parodi|reaction|tepki|teaser|fragman|shorts?)\b/i;
+const OFFICIAL_LABEL_PATTERN =
+  /(netd\s*m[uü]zik|eva\s*records|pasaj\s*m[uü]zik|poll\s*production|dmc|dogan\s*music|do[gğ]ulu|avrupa\s*m[uü]zik|istanbul\s*plak|esen\s*m[uü]zik|ulus\s*m[uü]zik|muzikplay|m[uü]zikplay|kalan\s*m[uü]zik|dokuz\s*sekiz|seyhan\s*m[uü]zik|emre\s*m[uü]zik|bonus\s*m[uü]zik|samsun\s*demir|turkuola|t[uü]rk[uü]ola|uzelli|arda\s*m[uü]zik|gnl\s*entertainment|hypers\s*music|sony\s*music|universal\s*music|warner\s*music|atlantic\s*records|interscope|republic\s*records|columbia\s*records|rca\s*records|def\s*jam|island\s*records|epic\s*records|capitol\s*records|vevo\b|-\s*topic$)/i;
 
-function scoreRawVideo(v: YouTubeVideo, artist?: string, title?: string): number {
+const FAN_UPLOAD_CHANNEL_PATTERN =
+  /(lyrics?|s[oö]zleri|s[oö]zler|letra|7clouds|hd\s*kay[iı]t|m[uü]zik\s*a[sş][iı][gğ][iı]|music\s*world|sound\s*mason|music\s*audios|deep\s*feelings|remixsos|remix|mashup|cover|slowed|reverb|nightcore|karaoke|8d\s*audio|lofi|lo-fi|beats?|edits?\b|arabesk\s*design|fan\s*(club|page|channel)?|arsiv|ar[sş]iv|kar[iı][sş][iı]k)/i;
+
+const VARIANT_RULES: Array<{ allowRe: RegExp; badRe: RegExp }> = [
+  { allowRe: /remix|remiks|rmx/i, badRe: /(^|[^a-z0-9])(remix|remiks|rmx|club\s*mix|deep\s*house|house\s*mix|trap\s*remix|drill\s*remix|techno\s*remix)([^a-z0-9]|$)/i },
+  { allowRe: /mix|mashup|megamix|potpori|medley|non\s*-?\s*stop/i, badRe: /(^|[^a-z0-9])(mix|mashup|megamix|potpori|medley|nonstop|non-stop|mixtape)([^a-z0-9]|$)/i },
+  { allowRe: /cover|ai\s*cover|yapay\s*zeka/i, badRe: /(^|[^a-z0-9])(cover|ai\s*cover|yapay\s*zeka|ai\s*versiyon|piano\s*cover|guitar\s*cover|tribute|parody|parodi)([^a-z0-9]|$)/i },
+  { allowRe: /slowed|reverb|sped\s*up|speed\s*up|nightcore/i, badRe: /(slowed|reverb|sped\s*up|speed\s*up|nightcore|chipmunk|8d\s*audio|432\s*hz|bass\s*boosted|lo-?fi)/i },
+  { allowRe: /karaoke|instrumental|enstr[uü]mantal|sozsuz|s[oö]zs[uü]z|beat/i, badRe: /(karaoke|instrumental|enstrumantal|sozsuz|type\s*beat|fl\s*studio|ableton|fon\s*muzik)/i },
+  { allowRe: /live|canl[iı]|konser|concert|unplugged|akustik|acoustic|session/i, badRe: /(^|[^a-z0-9])(live|canli|konser|concert|unplugged|akustik|acoustic|session|rock'n\s*coke|mtv\s*vmas)([^a-z0-9]|$)/i },
+  { allowRe: /versiyon|version|edit|bootleg|rework|remake|extended/i, badRe: /(^|[^a-z0-9])(versiyon|version|bootleg|flip|rework|remake|extended|edit\s*audio|audio\s*edit|reupload|unofficial|fan\s*made)([^a-z0-9]|$)/i },
+  { allowRe: /1\s*saat|hour|playlist|alb[uü]m|album|derleme|full/i, badRe: /(1\s*saat|1\s*hour|10\s*hour|full\s*album|tam\s*album|playlist|karisik|derleme|en\s*iyi\s*20\d\d|en\s*cok\s*dinlenen|\d+\s*dakika|\d+\s*sarki)/i },
+  { allowRe: /teaser|fragman|reaction|tepki|shorts?/i, badRe: /(^|[^a-z0-9])(teaser|fragman|reaction|tepki|shorts?|tiktok|choreography)([^a-z0-9]|$)/i },
+];
+
+function normalizeForMatch(input: string): string {
+  return (input || '')
+    .toLocaleLowerCase('tr-TR')
+    .replace(/ı/g, 'i')
+    .replace(/ğ/g, 'g')
+    .replace(/ü/g, 'u')
+    .replace(/ş/g, 's')
+    .replace(/ö/g, 'o')
+    .replace(/ç/g, 'c')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function parseDurationSeconds(duration?: string): number | null {
+  if (!duration) return null;
+  const parts = duration.split(':').map(Number);
+  if (parts.some((n) => !Number.isFinite(n))) return null;
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  return null;
+}
+
+function hasDisallowedVariant(titleAndChannel: string, allowedContext: string): boolean {
+  const normText = normalizeForMatch(titleAndChannel);
+  const normAllowed = normalizeForMatch(allowedContext);
+  for (const rule of VARIANT_RULES) {
+    if (rule.badRe.test(normText) && !rule.allowRe.test(normAllowed)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isOfficialChannelSignal(v: YouTubeVideo, artist?: string): {
+  authentic: boolean;
+  bonus: number;
+} {
+  const rawChannel = (v.channel || '').trim();
+  const normChannel = normalizeForMatch(rawChannel);
+  const cleanArtist = artist ? normalizeForMatch(artist.split(/[,&xX]/)[0]) : '';
+  const isTopic = /\s*-\s*topic$/i.test(rawChannel);
+  const isVevo = /vevo$/i.test(rawChannel) || normChannel.includes('vevo');
+  const isLabel = OFFICIAL_LABEL_PATTERN.test(rawChannel);
+  const isFanChannel = FAN_UPLOAD_CHANNEL_PATTERN.test(rawChannel) && !v.officialArtist && !isTopic && !isVevo;
+  const channelMatchesArtist =
+    Boolean(cleanArtist && cleanArtist.length >= 2) &&
+    (normChannel === cleanArtist ||
+      normChannel.replace(/\s*-\s*topic$/, '').replace(/\s*official$/, '').trim() === cleanArtist ||
+      normChannel.includes(cleanArtist));
+
+  if (v.officialArtist) {
+    return { authentic: true, bonus: channelMatchesArtist ? 140 : 115 };
+  }
+  if (isTopic) {
+    return { authentic: true, bonus: channelMatchesArtist ? 135 : 105 };
+  }
+  if (isVevo) {
+    return { authentic: true, bonus: channelMatchesArtist ? 120 : 95 };
+  }
+  if (channelMatchesArtist && !isFanChannel) {
+    return { authentic: true, bonus: 85 };
+  }
+  if (isLabel && !isFanChannel) {
+    return { authentic: true, bonus: v.verified ? 78 : 62 };
+  }
+  if (v.verified && !isFanChannel) {
+    return { authentic: true, bonus: 46 };
+  }
+  return { authentic: false, bonus: isFanChannel ? -90 : -15 };
+}
+
+function scoreRawVideo(v: YouTubeVideo, artist?: string, title?: string, userQuery?: string): number {
   if (!v.id || badYtIds.has(v.id)) return -9999;
-  const raw = `${v.channel || ''} ${v.title || ''}`.toLocaleLowerCase('tr-TR');
+  const combinedRaw = `${v.channel || ''} ${v.title || ''}`;
+  const normCombined = normalizeForMatch(combinedRaw);
+  const normTitle = normalizeForMatch(v.title || '');
+  const allowedContext = `${title || ''} ${userQuery || ''}`;
+  const normAllowed = normalizeForMatch(allowedContext);
+
   let score = 0;
 
-  if (BAD_TITLE_WORDS.test(raw)) score -= 80;
-  if (/\bremix\b/i.test(raw) && !(title && /\bremix\b/i.test(title))) score -= 35;
-  if (/\b(live|canlı\s*performans|konser)\b/i.test(raw) && !(title && /\b(live|canlı)\b/i.test(title))) score -= 20;
+  // 1. Channel authenticity comes FIRST (beats fake "(Official Audio)" reuploads!)
+  const auth = isOfficialChannelSignal(v, artist);
+  score += auth.bonus;
 
+  // 2. Reject/penalize non-original variants unless explicitly requested
+  for (const rule of VARIANT_RULES) {
+    if (rule.badRe.test(normCombined) && !rule.allowRe.test(normAllowed)) {
+      score -= 180;
+    }
+  }
+
+  // Penalize fan lyric/sozleri uploads and drama/TV-series scene clips
+  if (/(lyrics?|sozleri|sarki\s*soz|letra)/i.test(normTitle) && !v.officialArtist && !/lyrics?|soz/i.test(normAllowed)) {
+    score -= 55;
+  }
+  if (/\b\d+\s*\.?\s*bolum\b/i.test(normTitle) && !/bolum/i.test(normAllowed)) {
+    score -= 70;
+  }
+
+  // 3. Exact title & artist matching (Turkish-normalized)
   if (title) {
-    const tLow = title.toLocaleLowerCase('tr-TR').trim();
-    if (tLow && raw.includes(tLow)) score += 45;
+    const tNorm = normalizeForMatch(title);
+    if (tNorm && normTitle.includes(tNorm)) score += 50;
+    else if (tNorm && normCombined.includes(tNorm)) score += 30;
+    else score -= 40;
   }
   if (artist) {
-    const firstArtist = artist.split(/[,&xX]/)[0].toLocaleLowerCase('tr-TR').trim();
-    if (firstArtist && raw.includes(firstArtist)) score += 25;
-  }
-
-  // Raw YouTube upload signals (evaluated BEFORE parseMusicTitle strips suffixes)
-  if (/official\s*audio|\btopic\b/i.test(raw)) score += 18;
-  else if (/lyric|sözleri/i.test(raw)) score += 12;
-  else if (/official\s*music|official\s*video/i.test(raw)) score += 10;
-
-  if (v.duration) {
-    const parts = v.duration.split(':').map(Number);
-    if (parts.length === 2 && Number.isFinite(parts[0]) && Number.isFinite(parts[1])) {
-      const secs = parts[0] * 60 + parts[1];
-      if (secs >= 60 && secs <= 600) score += 15;
-      else if (secs > 900) score -= 50;
-    } else if (parts.length === 3) {
-      score -= 60;
+    const firstArtist = normalizeForMatch(artist.split(/[,&xX]/)[0]);
+    if (firstArtist && normCombined.includes(firstArtist)) score += 28;
+  } else if (userQuery) {
+    const qNorm = normalizeForMatch(userQuery);
+    const normChannel = normalizeForMatch(v.channel || '');
+    if (qNorm && qNorm.length >= 3 && (normChannel === qNorm || normChannel.includes(qNorm))) {
+      score += 65;
     }
   }
+
+  // 4. Official title signals ONLY count on authentic channels (stops fake "Official Audio" uploaders!)
+  if (auth.authentic) {
+    if (/official\s*audio|\baudio\b/i.test(normTitle)) score += 24;
+    else if (/official\s*music\s*video|official\s*video|resmi\s*klip/i.test(normTitle)) score += 18;
+    else if (/official\s*visualizer/i.test(normTitle)) score += 14;
+  }
+
+  // 5. Realistic single-song duration
+  const secs = parseDurationSeconds(v.duration);
+  if (secs !== null) {
+    if (secs >= 90 && secs <= 420) score += 20;
+    else if (secs >= 65 && secs <= 480) score += 6;
+    else if (secs > 600 || secs < 55) score -= 140;
+    else score -= 45;
+  }
+
   return score;
-}
-
-function scoreCandidate(track: MusicTrack, artist?: string, title?: string): number {
-  if (!track.ytId || badYtIds.has(track.ytId)) return -9999;
-  const raw = `${track.artist} ${track.title}`.toLocaleLowerCase('tr-TR');
-  let score = 0;
-
-  if (BAD_TITLE_WORDS.test(raw)) score -= 80;
-  if (/\bremix\b/i.test(raw) && !(title && /\bremix\b/i.test(title))) score -= 35;
-  if (/\b(live|canlı\s*performans|konser)\b/i.test(raw) && !(title && /\b(live|canlı)\b/i.test(title))) score -= 20;
-
-  if (title) {
-    const tLow = title.toLocaleLowerCase('tr-TR').trim();
-    if (tLow && raw.includes(tLow)) score += 45;
-  }
-  if (artist) {
-    const firstArtist = artist.split(/[,&xX]/)[0].toLocaleLowerCase('tr-TR').trim();
-    if (firstArtist && raw.includes(firstArtist)) score += 25;
-  }
-
-  if (/official\s*audio|topic/i.test(raw)) score += 18;
-  else if (/lyric|sözleri/i.test(raw)) score += 12;
-  else if (/official\s*music|official\s*video/i.test(raw)) score += 10;
-
-  if (track.duration) {
-    const parts = track.duration.split(':').map(Number);
-    if (parts.length === 2 && Number.isFinite(parts[0]) && Number.isFinite(parts[1])) {
-      const secs = parts[0] * 60 + parts[1];
-      if (secs >= 60 && secs <= 600) score += 15;
-      else if (secs > 900) score -= 50;
-    } else if (parts.length === 3) {
-      score -= 60;
-    }
-  }
-  return score;
-}
-
-function pickBestCandidate(candidates: MusicTrack[], artist?: string, title?: string): MusicTrack | null {
-  const valid = candidates.filter((t) => t.ytId && !badYtIds.has(t.ytId));
-  if (valid.length === 0) return null;
-  let best = valid[0];
-  let bestScore = scoreCandidate(best, artist, title);
-  for (let i = 1; i < valid.length; i++) {
-    const s = scoreCandidate(valid[i], artist, title);
-    if (s > bestScore) {
-      bestScore = s;
-      best = valid[i];
-    }
-  }
-  return best;
 }
 
 async function searchMusicRawVideos(query: string): Promise<YouTubeVideo[]> {
@@ -189,16 +259,21 @@ async function searchMusicRawVideos(query: string): Promise<YouTubeVideo[]> {
   if (!res.ok) throw new Error('music-search-failed');
   const data = (await res.json()) as { videos?: YouTubeVideo[] };
   const videos = Array.isArray(data.videos) ? data.videos : [];
-  return videos.filter((v) => v && v.id && !v.isLive && !v.isShort).slice(0, 24);
+  return videos.filter((v) => v && v.id && !v.isLive && !v.isShort).slice(0, 30);
 }
 
-function pickBestRawVideo(videos: YouTubeVideo[], artist?: string, title?: string): MusicTrack | null {
+function pickBestRawVideo(
+  videos: YouTubeVideo[],
+  artist?: string,
+  title?: string,
+  userQuery?: string
+): MusicTrack | null {
   const valid = videos.filter((v) => v.id && !badYtIds.has(v.id));
   if (valid.length === 0) return null;
   let best = valid[0];
-  let bestScore = scoreRawVideo(best, artist, title);
+  let bestScore = scoreRawVideo(best, artist, title, userQuery);
   for (let i = 1; i < valid.length; i++) {
-    const s = scoreRawVideo(valid[i], artist, title);
+    const s = scoreRawVideo(valid[i], artist, title, userQuery);
     if (s > bestScore) {
       bestScore = s;
       best = valid[i];
@@ -208,8 +283,23 @@ function pickBestRawVideo(videos: YouTubeVideo[], artist?: string, title?: strin
 }
 
 export async function searchMusicTracks(query: string): Promise<MusicTrack[]> {
-  const videos = await searchMusicRawVideos(query);
-  return videos.map(youtubeVideoToMusicTrack);
+  const rawVideos = await searchMusicRawVideos(query);
+  const allowLong = /(1\s*saat|hour|mix|playlist|alb[uü]m|konser|full)/i.test(query);
+
+  // Filter out obvious non-original uploads & long mixes/compilations unless user asked for them
+  const cleanVideos = rawVideos.filter((v) => {
+    if (!v.id || badYtIds.has(v.id)) return false;
+    const secs = parseDurationSeconds(v.duration);
+    if (!allowLong && secs !== null && (secs > 480 || secs < 65)) return false;
+    if (hasDisallowedVariant(`${v.channel || ''} ${v.title || ''}`, query)) return false;
+    return true;
+  });
+
+  const pool = cleanVideos.length >= 3 ? cleanVideos : rawVideos.filter((v) => v.id && !badYtIds.has(v.id));
+  const ranked = [...pool].sort(
+    (a, b) => scoreRawVideo(b, undefined, undefined, query) - scoreRawVideo(a, undefined, undefined, query)
+  );
+  return ranked.map(youtubeVideoToMusicTrack);
 }
 
 export async function findAlternateEmbeddableTrack(
@@ -218,15 +308,17 @@ export async function findAlternateEmbeddableTrack(
   excludeIds: Set<string>
 ): Promise<MusicTrack | null> {
   const queries = [
-    `${artist} ${title} audio`,
-    `${artist} ${title} lyrics`,
     `${artist} ${title}`,
+    `${artist} ${title} audio`,
+    `${artist} ${title} official`,
   ];
   for (const q of queries) {
     try {
-      const results = await searchMusicTracks(q);
-      const filtered = results.filter((t) => t.ytId && !excludeIds.has(t.ytId) && !badYtIds.has(t.ytId));
-      const picked = pickBestCandidate(filtered, artist, title);
+      const rawVideos = await searchMusicRawVideos(q);
+      const filtered = rawVideos.filter(
+        (v) => v.id && !excludeIds.has(v.id) && !badYtIds.has(v.id)
+      );
+      const picked = pickBestRawVideo(filtered, artist, title, `${artist} ${title}`);
       if (picked && picked.ytId) return picked;
     } catch {
       // try next query
@@ -245,8 +337,9 @@ export async function resolveFullTrackForChartSong(song: ChartSong): Promise<Mus
 
   const promise = (async () => {
     try {
-      const rawVideos = await searchMusicRawVideos(`${song.artist} ${song.title} official audio`);
-      const picked = pickBestRawVideo(rawVideos, song.artist, song.title);
+      // Clean artist + title search avoids fake "(Official Audio)" reuploads & AI covers!
+      const rawVideos = await searchMusicRawVideos(`${song.artist} ${song.title}`);
+      const picked = pickBestRawVideo(rawVideos, song.artist, song.title, `${song.artist} ${song.title}`);
       if (picked && picked.ytId) {
         const merged: MusicTrack = {
           ...picked,
@@ -312,8 +405,9 @@ export async function resolveFullTrackByQuery(
   if (cached && cached.ytId && !badYtIds.has(cached.ytId)) return cached;
 
   try {
-    const rawVideos = await searchMusicRawVideos(`${query} official audio`);
-    const picked = pickBestRawVideo(rawVideos, meta?.artist, meta?.title);
+    const cleanQuery = query.replace(/\s+official\s+audio$/i, '').trim();
+    const rawVideos = await searchMusicRawVideos(cleanQuery);
+    const picked = pickBestRawVideo(rawVideos, meta?.artist, meta?.title, cleanQuery);
     if (picked && picked.ytId) {
       const merged: MusicTrack = {
         ...picked,
@@ -379,6 +473,43 @@ export function warmYtWatch(videoId: string): void {
   void fetchYtWatchCached(videoId);
 }
 
+export interface YTPlayerChapter {
+  seconds: number;
+  label: string;
+  title: string;
+}
+
+export function parseVideoChapters(description?: string): YTPlayerChapter[] {
+  if (!description) return [];
+  const chapters: YTPlayerChapter[] = [];
+  const seen = new Set<number>();
+  const lines = description.split(/\r?\n/);
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line || line.length > 140) continue;
+    const match = /^(?:\[|\()?((?:\d{1,2}:)?\d{1,2}:\d{2})(?:\]|\))?\s*[-–—:|•]?\s*(.+)$/.exec(line);
+    if (!match) continue;
+    const timeStr = match[1];
+    const title = match[2].replace(/^[-–—:|•\s]+/, '').trim();
+    if (!title || title.length < 2) continue;
+    const parts = timeStr.split(':').map(Number);
+    if (parts.some((n) => !Number.isFinite(n))) continue;
+    let seconds = 0;
+    if (parts.length === 2) {
+      seconds = parts[0] * 60 + parts[1];
+    } else if (parts.length === 3) {
+      seconds = parts[0] * 3600 + parts[1] * 60 + parts[2];
+    } else {
+      continue;
+    }
+    if (seen.has(seconds)) continue;
+    seen.add(seconds);
+    chapters.push({ seconds, label: timeStr, title });
+    if (chapters.length >= 25) break;
+  }
+  return chapters.length >= 2 ? chapters : [];
+}
+
 // Minimal singleton loader for the official YouTube IFrame Player API
 export interface YTPlayerInstance {
   loadVideoById: (videoId: string) => void;
@@ -390,6 +521,8 @@ export interface YTPlayerInstance {
   getCurrentTime: () => number;
   getDuration: () => number;
   getPlayerState: () => number;
+  setPlaybackRate?: (suggestedRate: number) => void;
+  getPlaybackRate?: () => number;
   setVolume: (vol: number) => void;
   mute: () => void;
   unMute: () => void;
@@ -473,4 +606,71 @@ export function loadYouTubeIframeApi(): Promise<YTNamespace> {
   });
 
   return ytApiPromise;
+}
+
+export interface ResolvedAudioStream {
+  found: boolean;
+  scId?: string;
+  hlsUrl?: string;
+  mp3Url?: string;
+  durationSec?: number;
+  title?: string;
+  user?: string;
+}
+
+const directAudioCache = new Map<string, ResolvedAudioStream>();
+const directAudioInFlight = new Map<string, Promise<ResolvedAudioStream>>();
+
+function getDirectAudioCacheKey(artist: string, title: string, durSec?: number | null): string {
+  return `${normalizeForMatch(artist)}|${normalizeForMatch(title)}|${durSec || 0}`;
+}
+
+export function getCachedDirectAudioStream(track: MusicTrack): ResolvedAudioStream | null {
+  const durSec = parseDurationSeconds(track.duration);
+  const key = getDirectAudioCacheKey(track.artist, track.title, durSec);
+  return directAudioCache.get(key) || null;
+}
+
+export async function resolveDirectAudioStream(track: MusicTrack): Promise<ResolvedAudioStream> {
+  const durSec = parseDurationSeconds(track.duration);
+  const key = getDirectAudioCacheKey(track.artist, track.title, durSec);
+  const cached = directAudioCache.get(key);
+  if (cached) return cached;
+
+  const existing = directAudioInFlight.get(key);
+  if (existing) return existing;
+
+  const q = `${track.artist} ${track.title}`.trim();
+  const params = new URLSearchParams({
+    q,
+    artist: track.artist || '',
+    title: track.title || '',
+  });
+  if (durSec && durSec >= 45 && durSec <= 600) {
+    params.set('dur', String(durSec));
+  }
+
+  const req = fetch(`/api/music/stream-resolve?${params.toString()}`)
+    .then((res) => (res.ok ? (res.json() as Promise<ResolvedAudioStream>) : { found: false }))
+    .then((data) => {
+      if (directAudioCache.size >= 150) {
+        const first = directAudioCache.keys().next().value;
+        if (first) directAudioCache.delete(first);
+      }
+      directAudioCache.set(key, data);
+      return data;
+    })
+    .catch(() => ({ found: false }))
+    .finally(() => {
+      directAudioInFlight.delete(key);
+    });
+
+  directAudioInFlight.set(key, req);
+  return req;
+}
+
+export function prefetchDirectAudioStream(track: MusicTrack | null | undefined): void {
+  if (!track) return;
+  if (getCachedDirectAudioStream(track)) return;
+  void resolveDirectAudioStream(track).catch(() => {});
 }

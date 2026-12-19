@@ -23,15 +23,26 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import Hls from 'hls.js';
 import type { MusicPlaylist, MusicTrack } from '../types/radio';
 import {
   findAlternateEmbeddableTrack,
   formatTrackTime,
+  getCachedDirectAudioStream,
   getMusicSearchKey,
   loadYouTubeIframeApi,
+  prefetchDirectAudioStream,
   rememberBadYtId,
+  resolveDirectAudioStream,
   type YTPlayerInstance,
 } from '../utils/music';
+import {
+  getSharedMusicAudioEl,
+  setPlaybackAudioSession,
+  startSharedKeepaliveAudio,
+  stopSharedKeepaliveAudio,
+  stopSharedMusicAudio,
+} from '../utils/backgroundAudio';
 import { useScrollLock } from '../utils/scrollLock';
 
 export type MusicRepeatMode = 'off' | 'all' | 'one';
@@ -110,7 +121,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const [lyricsForKey, setLyricsForKey] = useState('');
   const [seekingValue, setSeekingValue] = useState<number | null>(null);
   const [previewFallbackActive, setPreviewFallbackActive] = useState(false);
-  const [ytAwaitingTap, setYtAwaitingTap] = useState(false);
+  const [directStreamActive, setDirectStreamActive] = useState(false);
+  const [directStreamStatus, setDirectStreamStatus] = useState<'idle' | 'loading' | 'ready' | 'unavailable'>('idle');
   const [slotRect, setSlotRect] = useState<{
     top: number;
     left: number;
@@ -143,6 +155,21 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const userWantsPlayingRef = useRef(isPlaying);
   const wasPlayingWhenHiddenRef = useRef(false);
   const pendingResumeTimeRef = useRef<number | null>(null);
+  const videoStartedOnceRef = useRef(false);
+  const directStreamActiveRef = useRef(false);
+  const directStreamStatusRef = useRef<'idle' | 'loading' | 'ready' | 'unavailable'>('idle');
+  const nativeHlsRef = useRef<Hls | null>(null);
+  const switchingNativeSrcRef = useRef(false);
+  const activeDirectUrlRef = useRef<string>('');
+  const streamGenRef = useRef(0);
+  const lastNativeTrackIdRef = useRef<string>('');
+  const shouldYtYieldToNative = useCallback(() => {
+    if (!trackRef.current || trackRef.current.source === 'preview') return true;
+    return (
+      directStreamActiveRef.current ||
+      (!showVideoFrameRef.current && directStreamStatusRef.current !== 'unavailable')
+    );
+  }, []);
 
   useEffect(() => {
     shouldPlayRef.current = isPlaying;
@@ -156,6 +183,12 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   useEffect(() => {
     showVideoFrameRef.current = showVideoFrame;
   }, [showVideoFrame]);
+  useEffect(() => {
+    directStreamActiveRef.current = directStreamActive;
+  }, [directStreamActive]);
+  useEffect(() => {
+    directStreamStatusRef.current = directStreamStatus;
+  }, [directStreamStatus]);
   useEffect(() => {
     repeatRef.current = repeat;
   }, [repeat]);
@@ -192,7 +225,6 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     setDuration(0);
     setSeekingValue(null);
     setYtError(null);
-    setYtAwaitingTap(false);
     previewFallbackActiveRef.current = false;
     setPreviewFallbackActive(false);
     retryingAltRef.current = null;
@@ -200,15 +232,433 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     lastKnownDurationRef.current = 0;
     pendingResumeTimeRef.current = null;
     wasPlayingWhenHiddenRef.current = false;
+    videoStartedOnceRef.current = false;
+    activeDirectUrlRef.current = '';
     if (!track) {
       hasUnlockedYtGestureRef.current = false;
+      streamGenRef.current += 1;
+      switchingNativeSrcRef.current = false;
       setDrawer('none');
       setShowVideoFrame(false);
-    } else if (isAppleMobile && track.source === 'youtube' && !hasUnlockedYtGestureRef.current) {
-      // On iOS Safari/WebKit, initial full-song YouTube playback requires a direct tap on a visible frame
-      setShowVideoFrame(true);
+      setDirectStreamActive(false);
+      directStreamActiveRef.current = false;
+      setDirectStreamStatus('idle');
+      directStreamStatusRef.current = 'idle';
+      if (nativeHlsRef.current) {
+        try {
+          nativeHlsRef.current.stopLoad();
+          nativeHlsRef.current.detachMedia();
+          nativeHlsRef.current.destroy();
+        } catch {
+          // ignore
+        }
+        nativeHlsRef.current = null;
+      }
+      stopSharedMusicAudio();
+    } else if (!showVideoFrameRef.current && track.source !== 'preview') {
+      const cachedDirect = getCachedDirectAudioStream(track);
+      if (cachedDirect && !cachedDirect.found) {
+        setDirectStreamActive(false);
+        directStreamActiveRef.current = false;
+        setDirectStreamStatus('unavailable');
+        directStreamStatusRef.current = 'unavailable';
+      } else if (!(lastNativeTrackIdRef.current === track.id && directStreamActiveRef.current)) {
+        setDirectStreamActive(false);
+        directStreamActiveRef.current = false;
+        setDirectStreamStatus('loading');
+        directStreamStatusRef.current = 'loading';
+      }
     }
   }, [track?.id, track?.ytId, isAppleMobile]);
+
+  // Prefetch next track's direct background audio stream so lock-screen song changes never stall
+  useEffect(() => {
+    if (!track || queue.length === 0) return;
+    const nextIdx = currentIndex + 1;
+    if (nextIdx >= 0 && nextIdx < queue.length) {
+      prefetchDirectAudioStream(queue[nextIdx]);
+    }
+  }, [track?.id, currentIndex, queue]);
+
+  // Primary Background-Safe Engine: full-length native <audio> (native HLS on iOS Safari, hls.js elsewhere)
+  useEffect(() => {
+    const destroyHls = () => {
+      const hls = nativeHlsRef.current;
+      nativeHlsRef.current = null;
+      if (hls) {
+        try {
+          hls.stopLoad();
+        } catch {
+          // ignore
+        }
+        try {
+          hls.detachMedia();
+        } catch {
+          // ignore
+        }
+        try {
+          hls.destroy();
+        } catch {
+          // ignore
+        }
+      }
+    };
+
+    const el = getSharedMusicAudioEl();
+    const currentTrackId = track?.id ?? '';
+    const isTrackSwitch = lastNativeTrackIdRef.current !== currentTrackId;
+    lastNativeTrackIdRef.current = currentTrackId;
+
+    const pauseYtSafely = () => {
+      if (ytPlayerRef.current && ytReadyRef.current) {
+        try {
+          ytPlayerRef.current.pauseVideo();
+        } catch {
+          // ignore
+        }
+      }
+    };
+
+    const pausePreviewSafely = () => {
+      const pAudio = previewAudioRef.current;
+      if (pAudio && !pAudio.paused) {
+        try {
+          pAudio.pause();
+        } catch {
+          // ignore
+        }
+      }
+    };
+
+    const myGen = ++streamGenRef.current;
+    // Always stop previous native <audio> / hls.js immediately so two tracks can never overlap
+    switchingNativeSrcRef.current = true;
+    destroyHls();
+    activeDirectUrlRef.current = '';
+    if (el) {
+      el.setAttribute('data-gen', String(myGen));
+      const hasRealPrevSrc = Boolean(el.getAttribute('data-active-src'));
+      if (!el.paused && (hasRealPrevSrc || !track || track.source === 'preview' || showVideoFrame)) {
+        try {
+          el.pause();
+        } catch {
+          // ignore
+        }
+      }
+    }
+    setDirectStreamActive(false);
+    directStreamActiveRef.current = false;
+
+    if (isTrackSwitch || !track) {
+      stopSharedKeepaliveAudio();
+      pauseYtSafely();
+      pausePreviewSafely();
+    }
+
+    if (!track || track.source === 'preview' || showVideoFrame) {
+      switchingNativeSrcRef.current = false;
+      return;
+    }
+
+    let cancelled = false;
+    if (!el) {
+      switchingNativeSrcRef.current = false;
+      setDirectStreamStatus('unavailable');
+      directStreamStatusRef.current = 'unavailable';
+      return;
+    }
+
+    const isStale = () => cancelled || myGen !== streamGenRef.current;
+
+    const fallbackToYouTube = () => {
+      if (isStale()) return;
+      destroyHls();
+      if (!el.paused) {
+        try {
+          el.pause();
+        } catch {
+          // ignore
+        }
+      }
+      switchingNativeSrcRef.current = false;
+      activeDirectUrlRef.current = '';
+      setDirectStreamActive(false);
+      directStreamActiveRef.current = false;
+      setDirectStreamStatus('unavailable');
+      directStreamStatusRef.current = 'unavailable';
+    };
+
+    const attachAndPlayStream = (url: string, isHls: boolean, knownDur?: number) => {
+      if (isStale()) return;
+      destroyHls();
+      // Pause YouTube & preview cleanly so only native <audio> owns the lock-screen session
+      pauseYtSafely();
+      pausePreviewSafely();
+      stopSharedKeepaliveAudio();
+
+      switchingNativeSrcRef.current = true;
+      activeDirectUrlRef.current = url;
+      setDirectStreamActive(true);
+      directStreamActiveRef.current = true;
+      setDirectStreamStatus('ready');
+      directStreamStatusRef.current = 'ready';
+      setIsBuffering(true);
+      setYtError(null);
+      el.setAttribute('data-gen', String(myGen));
+      el.setAttribute('data-active-src', url);
+      el.muted = mutedRef.current;
+      el.volume = 1;
+      if (knownDur && knownDur > 0) {
+        lastKnownDurationRef.current = knownDur;
+        setDuration(knownDur);
+      }
+
+      const startAt = pendingResumeTimeRef.current;
+      const playNow = () => {
+        if (isStale()) return;
+        if (startAt && startAt > 1.5) {
+          try {
+            el.currentTime = startAt;
+          } catch {
+            // ignore
+          }
+          pendingResumeTimeRef.current = null;
+        }
+        if (shouldPlayRef.current || wasPlayingWhenHiddenRef.current) {
+          setPlaybackAudioSession();
+          // Keep switchingNativeSrcRef true until onPlay fires or play() settles,
+          // so intermediate pause/abort events during src swap never flip UI to paused.
+          el.play()
+            .then(() => {
+              if (!isStale()) {
+                switchingNativeSrcRef.current = false;
+              }
+            })
+            .catch(() => {
+              if (!isStale()) {
+                switchingNativeSrcRef.current = false;
+                setIsBuffering(false);
+              }
+            });
+        } else {
+          switchingNativeSrcRef.current = false;
+          setIsBuffering(false);
+        }
+      };
+
+      const canNativeHls = Boolean(el.canPlayType('application/vnd.apple.mpegurl'));
+      if (isHls && !canNativeHls && Hls.isSupported()) {
+        const hls = new Hls({
+          enableWorker: true,
+          maxBufferLength: 35,
+          backBufferLength: 30,
+        });
+        nativeHlsRef.current = hls;
+        hls.on(Hls.Events.MANIFEST_PARSED, () => {
+          if (isStale() || nativeHlsRef.current !== hls) return;
+          playNow();
+        });
+        hls.on(Hls.Events.ERROR, (_ev, data) => {
+          if (data.fatal && !isStale() && nativeHlsRef.current === hls) {
+            fallbackToYouTube();
+          }
+        });
+        hls.loadSource(url);
+        hls.attachMedia(el);
+      } else {
+        if (!el.paused) {
+          try {
+            el.pause();
+          } catch {
+            // ignore
+          }
+        }
+        el.src = url;
+        el.load();
+        playNow();
+      }
+    };
+
+    const cleanupEffect = () => {
+      cancelled = true;
+      if (myGen === streamGenRef.current) {
+        switchingNativeSrcRef.current = true;
+        destroyHls();
+        if (!el.paused) {
+          try {
+            el.pause();
+          } catch {
+            // ignore
+          }
+        }
+      }
+    };
+
+    const cached = getCachedDirectAudioStream(track);
+    if (cached) {
+      if (cached.found && (cached.hlsUrl || cached.mp3Url)) {
+        attachAndPlayStream(
+          cached.mp3Url || cached.hlsUrl!,
+          Boolean(cached.hlsUrl && !cached.mp3Url),
+          cached.durationSec
+        );
+      } else {
+        fallbackToYouTube();
+      }
+      return cleanupEffect;
+    }
+
+    setDirectStreamStatus('loading');
+    directStreamStatusRef.current = 'loading';
+    setIsBuffering(true);
+
+    resolveDirectAudioStream(track)
+      .then((resolved) => {
+        if (isStale() || showVideoFrameRef.current) return;
+        if (resolved.found && (resolved.hlsUrl || resolved.mp3Url)) {
+          attachAndPlayStream(
+            resolved.mp3Url || resolved.hlsUrl!,
+            Boolean(resolved.hlsUrl && !resolved.mp3Url),
+            resolved.durationSec
+          );
+        } else {
+          fallbackToYouTube();
+        }
+      })
+      .catch(() => {
+        fallbackToYouTube();
+      });
+
+    return cleanupEffect;
+  }, [track?.id, track?.artist, track?.title, track?.source, showVideoFrame]);
+
+  // Bind DOM playback events on the persistent singleton native music <audio> element
+  useEffect(() => {
+    const el = getSharedMusicAudioEl();
+    if (!el) return;
+
+    const isCurrentGen = () => el.getAttribute('data-gen') === String(streamGenRef.current);
+
+    const onPlay = () => {
+      if (!isCurrentGen() || !directStreamActiveRef.current) return;
+      switchingNativeSrcRef.current = false;
+      setIsBuffering(false);
+      setYtError(null);
+      userWantsPlayingRef.current = true;
+      wasPlayingWhenHiddenRef.current = false;
+      onSetPlayingRef.current(true);
+      if ('mediaSession' in navigator) {
+        navigator.mediaSession.playbackState = 'playing';
+      }
+    };
+    const onPause = () => {
+      if (!isCurrentGen() || !directStreamActiveRef.current || switchingNativeSrcRef.current) return;
+      userWantsPlayingRef.current = false;
+      onSetPlayingRef.current(false);
+      if ('mediaSession' in navigator) {
+        navigator.mediaSession.playbackState = 'paused';
+      }
+    };
+    const onWaiting = () => {
+      if (isCurrentGen() && directStreamActiveRef.current) setIsBuffering(true);
+    };
+    const onCanPlay = () => {
+      if (isCurrentGen() && directStreamActiveRef.current) setIsBuffering(false);
+    };
+    const onTimeUpdate = () => {
+      if (!isCurrentGen() || !directStreamActiveRef.current) return;
+      const t = el.currentTime;
+      const d = el.duration;
+      if (Number.isFinite(t) && t >= 0) {
+        lastKnownTimeRef.current = t;
+        setCurrentTime(t);
+      }
+      if (Number.isFinite(d) && d > 0) {
+        lastKnownDurationRef.current = d;
+        setDuration(d);
+      }
+      if (
+        'mediaSession' in navigator &&
+        typeof navigator.mediaSession.setPositionState === 'function' &&
+        Number.isFinite(d) &&
+        d > 0
+      ) {
+        try {
+          navigator.mediaSession.setPositionState({
+            duration: d,
+            position: Math.min(t, d),
+            playbackRate: 1,
+          });
+        } catch {
+          // ignore
+        }
+      }
+    };
+    const onLoadedMeta = () => {
+      if (!isCurrentGen() || !directStreamActiveRef.current) return;
+      if (Number.isFinite(el.duration) && el.duration > 0) {
+        lastKnownDurationRef.current = el.duration;
+        setDuration(el.duration);
+      }
+    };
+    const onEnded = () => {
+      if (!isCurrentGen() || !directStreamActiveRef.current) return;
+      pendingResumeTimeRef.current = null;
+      lastKnownTimeRef.current = 0;
+      if (repeatRef.current === 'one') {
+        el.currentTime = 0;
+        el.play().catch(() => {});
+      } else {
+        onNextRef.current(true);
+      }
+    };
+    const onError = () => {
+      if (!isCurrentGen() || !directStreamActiveRef.current || switchingNativeSrcRef.current) return;
+      // Fall back smoothly to official YouTube playback if direct audio fails
+      const hls = nativeHlsRef.current;
+      nativeHlsRef.current = null;
+      if (hls) {
+        try {
+          hls.stopLoad();
+          hls.detachMedia();
+          hls.destroy();
+        } catch {
+          // ignore
+        }
+      }
+      if (!el.paused) {
+        try {
+          el.pause();
+        } catch {
+          // ignore
+        }
+      }
+      activeDirectUrlRef.current = '';
+      setDirectStreamActive(false);
+      directStreamActiveRef.current = false;
+      setDirectStreamStatus('unavailable');
+      directStreamStatusRef.current = 'unavailable';
+    };
+
+    el.addEventListener('play', onPlay);
+    el.addEventListener('pause', onPause);
+    el.addEventListener('waiting', onWaiting);
+    el.addEventListener('canplay', onCanPlay);
+    el.addEventListener('timeupdate', onTimeUpdate);
+    el.addEventListener('loadedmetadata', onLoadedMeta);
+    el.addEventListener('ended', onEnded);
+    el.addEventListener('error', onError);
+    return () => {
+      el.removeEventListener('play', onPlay);
+      el.removeEventListener('pause', onPause);
+      el.removeEventListener('waiting', onWaiting);
+      el.removeEventListener('canplay', onCanPlay);
+      el.removeEventListener('timeupdate', onTimeUpdate);
+      el.removeEventListener('loadedmetadata', onLoadedMeta);
+      el.removeEventListener('ended', onEnded);
+      el.removeEventListener('error', onError);
+    };
+  }, []);
 
   // Helper to play/pause direct <audio> stream (only for preview-only tracks without YouTube)
   useEffect(() => {
@@ -233,6 +683,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     audio.src = track.previewUrl;
     audio.muted = mutedRef.current;
     if (isPlaying) {
+      setPlaybackAudioSession();
       audio.play().catch(() => {
         setIsBuffering(false);
         onSetPlayingRef.current(false);
@@ -249,11 +700,26 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     if (track.source !== 'preview' && !previewFallbackActiveRef.current) return;
     audio.muted = muted;
     if (isPlaying) {
+      setPlaybackAudioSession();
       audio.play().catch(() => onSetPlayingRef.current(false));
     } else {
       audio.pause();
     }
   }, [isPlaying, track?.source, track?.previewUrl, muted]);
+
+  // Only run silent keepalive when playing via YouTube iframe fallback (NEVER while native <audio> owns the lock-screen!)
+  useEffect(() => {
+    if (!track || !isPlaying || directStreamActive || track.source === 'preview' || previewFallbackActive) {
+      stopSharedKeepaliveAudio();
+      return;
+    }
+    if (showVideoFrame || directStreamStatus === 'unavailable') {
+      startSharedKeepaliveAudio();
+    }
+    return () => {
+      stopSharedKeepaliveAudio();
+    };
+  }, [Boolean(track), isPlaying, directStreamActive, track?.source, previewFallbackActive, showVideoFrame, directStreamStatus]);
 
 
 
@@ -278,7 +744,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       return;
     }
 
-    if (!isYtTrack || !ytVideoId) {
+    if (!isYtTrack || !ytVideoId || (!showVideoFrame && directStreamStatus !== 'unavailable')) {
       if (ytPlayerRef.current && ytReadyRef.current) {
         try {
           ytPlayerRef.current.pauseVideo();
@@ -369,12 +835,16 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
     const createEmbedIframe = (videoId: string, autoplay: boolean) => {
       const iframe = document.createElement('iframe');
+      const embedOrigin =
+        typeof window !== 'undefined' && window.location?.origin
+          ? `&origin=${encodeURIComponent(window.location.origin)}`
+          : '';
       iframe.id = 'trplus-yt-player-iframe';
       iframe.src = `https://www.youtube.com/embed/${encodeURIComponent(
         videoId
-      )}?enablejsapi=1&playsinline=1&rel=0&modestbranding=1&controls=1&fs=1&iv_load_policy=3&hl=tr&autoplay=${
+      )}?enablejsapi=1&playsinline=1&mute=0&rel=0&modestbranding=1&controls=1&fs=1&iv_load_policy=3&hl=tr&autoplay=${
         autoplay ? 1 : 0
-      }`;
+      }${embedOrigin}`;
       iframe.title = trackRef.current?.title || 'TR+ Müzik';
       iframe.setAttribute('data-video-id', videoId);
       iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
@@ -460,6 +930,14 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             events: {
               onReady: (ev) => {
                 ytReadyRef.current = true;
+                if (shouldYtYieldToNative() || previewFallbackActiveRef.current) {
+                  try {
+                    ev.target.pauseVideo();
+                  } catch {
+                    // ignore
+                  }
+                  return;
+                }
                 try {
                   if (mutedRef.current) ev.target.mute();
                   else ev.target.unMute();
@@ -470,10 +948,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                     pendingResumeTimeRef.current = null;
                   }
                   if (shouldPlayRef.current || wasPlayingWhenHiddenRef.current) {
-                    if (isAppleMobile && !hasUnlockedYtGestureRef.current) {
-                      setIsBuffering(false);
-                      setYtAwaitingTap(true);
-                    }
+                    setPlaybackAudioSession();
+                    startSharedKeepaliveAudio();
                     ev.target.playVideo();
                   }
                   const d = ev.target.getDuration();
@@ -488,13 +964,26 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
               onStateChange: (ev) => {
                 const st = window.YT?.PlayerState;
                 if (!st) return;
+                if (shouldYtYieldToNative() || previewFallbackActiveRef.current) {
+                  if (ev.data === st.PLAYING || ev.data === st.BUFFERING) {
+                    try {
+                      ev.target.pauseVideo();
+                    } catch {
+                      // ignore
+                    }
+                  }
+                  return;
+                }
                 if (ev.data === st.PLAYING) {
                   hasUnlockedYtGestureRef.current = true;
+                  videoStartedOnceRef.current = true;
                   setIsBuffering(false);
-                  setYtAwaitingTap(false);
                   setYtError(null);
                   const resumeAt = pendingResumeTimeRef.current;
                   try {
+                    if (!mutedRef.current) {
+                      ev.target.unMute();
+                    }
                     const nowPos = ev.target.getCurrentTime();
                     if (resumeAt !== null && resumeAt > 2 && Number.isFinite(nowPos) && nowPos < 2) {
                       ev.target.seekTo(resumeAt, true);
@@ -520,13 +1009,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                   onSetPlayingRef.current(true);
                 } else if (ev.data === st.BUFFERING) {
                   setIsBuffering(true);
-                } else if (ev.data === st.CUED) {
-                  setIsBuffering(false);
+                } else if (ev.data === st.CUED || ev.data === st.UNSTARTED) {
                   if (shouldPlayRef.current || wasPlayingWhenHiddenRef.current) {
-                    if (isAppleMobile && !hasUnlockedYtGestureRef.current) {
-                      setYtAwaitingTap(true);
-                      return;
-                    }
                     try {
                       const resumeAt = pendingResumeTimeRef.current ?? lastKnownTimeRef.current;
                       if (resumeAt > 1.5) {
@@ -536,6 +1020,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                     } catch {
                       // ignore
                     }
+                  } else {
+                    setIsBuffering(false);
                   }
                 } else if (ev.data === st.PAUSED) {
                   setIsBuffering(false);
@@ -549,8 +1035,15 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                     }
                     return;
                   }
-                  if (isAppleMobile && !hasUnlockedYtGestureRef.current) {
-                    setYtAwaitingTap(true);
+                  // If browser fired PAUSED before playback ever started, retry play unmuted without dropping intent
+                  if (!videoStartedOnceRef.current && shouldPlayRef.current) {
+                    try {
+                      if (!mutedRef.current) ev.target.unMute();
+                      ev.target.playVideo();
+                    } catch {
+                      // ignore
+                    }
+                    return;
                   }
                   if (!previewFallbackActiveRef.current) {
                     userWantsPlayingRef.current = false;
@@ -573,6 +1066,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                 }
               },
               onError: (ev) => {
+                if (shouldYtYieldToNative() || previewFallbackActiveRef.current) return;
                 void handleYtFailure(ev.data);
               },
             },
@@ -581,7 +1075,6 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       } catch {
         if (!cancelled) {
           setIsBuffering(false);
-          setYtError('Başlatmak için yukarıdaki oynatıcıya dokun.');
         }
       }
     };
@@ -591,10 +1084,23 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [Boolean(track), isYtTrack, ytVideoId, showVideoFrame]);
+  }, [Boolean(track), isYtTrack, ytVideoId, showVideoFrame, directStreamStatus]);
 
-  // Sync play/pause for YouTube player (or preview fallback) when toggled from app UI
+  // Sync play/pause for active engine (native background <audio>, preview fallback, or YouTube player)
   useEffect(() => {
+    if (directStreamActiveRef.current) {
+      const el = getSharedMusicAudioEl();
+      if (!el) return;
+      el.muted = mutedRef.current;
+      if (isPlaying) {
+        setPlaybackAudioSession();
+        if (el.paused && !switchingNativeSrcRef.current) el.play().catch(() => {});
+      } else {
+        switchingNativeSrcRef.current = false;
+        if (!el.paused) el.pause();
+      }
+      return;
+    }
     if (previewFallbackActiveRef.current && previewAudioRef.current) {
       if (isPlaying) previewAudioRef.current.play().catch(() => {});
       else previewAudioRef.current.pause();
@@ -614,10 +1120,14 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     } catch {
       // ignore
     }
-  }, [isPlaying, isYtTrack]);
+  }, [isPlaying, isYtTrack, directStreamActive]);
 
   // Sync mute state
   useEffect(() => {
+    const el = getSharedMusicAudioEl();
+    if (el && directStreamActiveRef.current) {
+      el.muted = muted;
+    }
     if (ytPlayerRef.current && ytReadyRef.current) {
       try {
         if (muted) ytPlayerRef.current.mute();
@@ -628,9 +1138,17 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     }
   }, [muted]);
 
-  // Destroy YouTube player on unmount
+  // Destroy YouTube player & HLS instance on unmount
   useEffect(() => {
     return () => {
+      if (nativeHlsRef.current) {
+        try {
+          nativeHlsRef.current.destroy();
+        } catch {
+          // ignore
+        }
+        nativeHlsRef.current = null;
+      }
       if (ytPlayerRef.current) {
         try {
           ytPlayerRef.current.destroy();
@@ -644,65 +1162,89 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     };
   }, []);
 
-  // Startup watchdog: keep spinner crisp and surface the sleek mini-player cleanly if iOS requires a tap.
+  // Startup autoplay watchdog (YouTube iframe fallback only)
   useEffect(() => {
-    if (!track || !isYtTrack || !ytVideoId || !isPlaying || previewFallbackActiveRef.current) return;
-    const retryDelay = isAppleMobile ? 800 : 2200;
-    const settleDelay = showVideoFrame ? 1500 : isAppleMobile ? 1600 : 4500;
+    if (
+      !track ||
+      !isYtTrack ||
+      !ytVideoId ||
+      !isPlaying ||
+      previewFallbackActiveRef.current ||
+      directStreamActive ||
+      (!showVideoFrame && directStreamStatus !== 'unavailable')
+    ) {
+      return;
+    }
 
     const retryTimer = window.setTimeout(() => {
-      if (document.hidden || previewFallbackActiveRef.current) return;
+      if (document.hidden || previewFallbackActiveRef.current || videoStartedOnceRef.current) return;
       const p = ytPlayerRef.current;
       if (!p || !ytReadyRef.current) return;
       try {
         const st = window.YT?.PlayerState;
         const state = p.getPlayerState();
-        if (st && state !== st.PLAYING && state !== st.PAUSED) {
+        if (!st || (state !== st.PLAYING && state !== st.BUFFERING)) {
+          if (!mutedRef.current) p.unMute();
           p.playVideo();
         }
       } catch {
         // ignore
       }
-    }, retryDelay);
+    }, 450);
 
-    const warnTimer = window.setTimeout(() => {
-      if (document.hidden || previewFallbackActiveRef.current) return;
+    const secondRetryTimer = window.setTimeout(() => {
+      if (document.hidden || previewFallbackActiveRef.current || videoStartedOnceRef.current) return;
       const p = ytPlayerRef.current;
-      const st = window.YT?.PlayerState;
-      let state = -1;
+      if (!p || !ytReadyRef.current) return;
       try {
-        state = p && ytReadyRef.current ? p.getPlayerState() : -1;
+        const st = window.YT?.PlayerState;
+        const state = p.getPlayerState();
+        if (!st || (state !== st.PLAYING && state !== st.BUFFERING)) {
+          if (!mutedRef.current) p.unMute();
+          p.playVideo();
+        }
       } catch {
-        state = -1;
+        // ignore
       }
-      if (st && (state === st.PLAYING || state === st.PAUSED)) return;
-
-      setIsBuffering(false);
-      if (showVideoFrameRef.current) {
-        // Video frame is already visible right in front of the user — show a calm caption instead of a warning box
-        setYtAwaitingTap(true);
-        setYtError(null);
-        return;
-      }
-
-      if (isAppleMobile) {
-        // Seamlessly reveal the compact mini-player so 1 tap starts full playback without throwing an error
-        setShowVideoFrame(true);
-        setYtAwaitingTap(true);
-        setYtError(null);
-        return;
-      }
-
-      setYtError('Oynatıcı otomatik başlatılamadı.');
-    }, settleDelay);
+    }, 1050);
 
     return () => {
       window.clearTimeout(retryTimer);
-      window.clearTimeout(warnTimer);
+      window.clearTimeout(secondRetryTimer);
     };
-  }, [track?.id, ytVideoId, isYtTrack, isPlaying, isAppleMobile, showVideoFrame]);
+  }, [track?.id, ytVideoId, isYtTrack, isPlaying, directStreamActive, directStreamStatus, showVideoFrame]);
 
   const handleSwitchToFullClip = useCallback(() => {
+    streamGenRef.current += 1;
+    switchingNativeSrcRef.current = true;
+    const hls = nativeHlsRef.current;
+    nativeHlsRef.current = null;
+    if (hls) {
+      try {
+        hls.stopLoad();
+        hls.detachMedia();
+        hls.destroy();
+      } catch {
+        // ignore
+      }
+    }
+    const nativeEl = getSharedMusicAudioEl();
+    if (nativeEl && directStreamActiveRef.current) {
+      if (Number.isFinite(nativeEl.currentTime) && nativeEl.currentTime > 1) {
+        pendingResumeTimeRef.current = nativeEl.currentTime;
+        lastKnownTimeRef.current = nativeEl.currentTime;
+      }
+    }
+    if (nativeEl && !nativeEl.paused) {
+      try {
+        nativeEl.pause();
+      } catch {
+        // ignore
+      }
+    }
+    activeDirectUrlRef.current = '';
+    setDirectStreamActive(false);
+    directStreamActiveRef.current = false;
     previewFallbackActiveRef.current = false;
     setPreviewFallbackActive(false);
     setYtError(null);
@@ -719,6 +1261,30 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     const active = trackRef.current;
     const audio = previewAudioRef.current;
     if (!active?.previewUrl || !audio) return;
+    streamGenRef.current += 1;
+    switchingNativeSrcRef.current = true;
+    const hls = nativeHlsRef.current;
+    nativeHlsRef.current = null;
+    if (hls) {
+      try {
+        hls.stopLoad();
+        hls.detachMedia();
+        hls.destroy();
+      } catch {
+        // ignore
+      }
+    }
+    const nativeEl = getSharedMusicAudioEl();
+    if (nativeEl && !nativeEl.paused) {
+      try {
+        nativeEl.pause();
+      } catch {
+        // ignore
+      }
+    }
+    activeDirectUrlRef.current = '';
+    setDirectStreamActive(false);
+    directStreamActiveRef.current = false;
     if (ytPlayerRef.current && ytReadyRef.current) {
       try {
         ytPlayerRef.current.pauseVideo();
@@ -785,11 +1351,11 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     }
   }, []);
 
-  // Poll YouTube playback progress & keep last known position fresh
+  // Poll YouTube playback progress (native <audio> emits timeupdate events directly)
   useEffect(() => {
-    if (!track || !isYtTrack) return;
+    if (!track || !isYtTrack || directStreamActive) return;
     const id = window.setInterval(() => {
-      if (previewFallbackActiveRef.current) return;
+      if (previewFallbackActiveRef.current || directStreamActiveRef.current) return;
       const p = ytPlayerRef.current;
       if (!p || !ytReadyRef.current) return;
       try {
@@ -826,7 +1392,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       }
     }, 400);
     return () => window.clearInterval(id);
-  }, [track?.id, isYtTrack]);
+  }, [track?.id, isYtTrack, directStreamActive]);
 
   // Recover seamlessly after screen lock / unlock without restarting from 0:00
   useEffect(() => {
@@ -836,7 +1402,12 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       if (userWantsPlayingRef.current || shouldPlayRef.current) {
         wasPlayingWhenHiddenRef.current = true;
       }
-      if (!previewFallbackActiveRef.current && isYtTrack && ytPlayerRef.current && ytReadyRef.current) {
+      if (directStreamActiveRef.current) {
+        const el = getSharedMusicAudioEl();
+        if (el && Number.isFinite(el.currentTime) && el.currentTime > 0.5) {
+          lastKnownTimeRef.current = el.currentTime;
+        }
+      } else if (!previewFallbackActiveRef.current && isYtTrack && ytPlayerRef.current && ytReadyRef.current) {
         try {
           const t = ytPlayerRef.current.getCurrentTime();
           if (Number.isFinite(t) && t > 0.5) {
@@ -880,6 +1451,17 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
       const restoreOnce = () => {
         if (!wasPlayingWhenHiddenRef.current && !userWantsPlayingRef.current) return;
+        if (directStreamActiveRef.current) {
+          const el = getSharedMusicAudioEl();
+          if (!el) return;
+          if (el.paused) {
+            setPlaybackAudioSession();
+            el.play().catch(() => {});
+          } else {
+            wasPlayingWhenHiddenRef.current = false;
+          }
+          return;
+        }
         if (previewFallbackActiveRef.current || !isYtTrack) {
           const audio = previewAudioRef.current;
           if (!audio) return;
@@ -934,17 +1516,42 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('pagehide', snapshotPosition);
     window.addEventListener('pageshow', recoverPlayback);
+    window.addEventListener('focus', recoverPlayback);
     return () => {
       clearTimers();
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('pagehide', snapshotPosition);
       window.removeEventListener('pageshow', recoverPlayback);
+      window.removeEventListener('focus', recoverPlayback);
     };
   }, [track?.id, isYtTrack]);
 
   // Media Session integration for lock-screen controls
   useEffect(() => {
     if (!track || !('mediaSession' in navigator)) return;
+    const seekBy = (delta: number) => {
+      const target = Math.max(0, lastKnownTimeRef.current + delta);
+      lastKnownTimeRef.current = target;
+      setCurrentTime(target);
+      if (directStreamActiveRef.current) {
+        const el = getSharedMusicAudioEl();
+        if (el) {
+          try {
+            el.currentTime = target;
+          } catch {
+            // ignore
+          }
+        }
+      } else if (!previewFallbackActiveRef.current && isYtTrack && ytPlayerRef.current && ytReadyRef.current) {
+        try {
+          ytPlayerRef.current.seekTo(target, true);
+        } catch {
+          // ignore
+        }
+      } else if (previewAudioRef.current) {
+        previewAudioRef.current.currentTime = target;
+      }
+    };
     try {
       navigator.mediaSession.metadata = new MediaMetadata({
         title: track.title,
@@ -955,18 +1562,67 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
       navigator.mediaSession.setActionHandler('play', () => {
         userWantsPlayingRef.current = true;
+        setPlaybackAudioSession();
+        if (directStreamActiveRef.current) {
+          const el = getSharedMusicAudioEl();
+          if (el) el.play().catch(() => {});
+        } else {
+          startSharedKeepaliveAudio();
+          if (!previewFallbackActiveRef.current && isYtTrack && ytPlayerRef.current && ytReadyRef.current) {
+            try {
+              ytPlayerRef.current.playVideo();
+            } catch {
+              // ignore
+            }
+          } else if (previewAudioRef.current) {
+            previewAudioRef.current.play().catch(() => {});
+          }
+        }
         onSetPlayingRef.current(true);
+        navigator.mediaSession.playbackState = 'playing';
       });
-      navigator.mediaSession.setActionHandler('pause', () => {
+      const handlePauseAction = () => {
         userWantsPlayingRef.current = false;
         wasPlayingWhenHiddenRef.current = false;
+        stopSharedKeepaliveAudio();
+        if (directStreamActiveRef.current) {
+          const el = getSharedMusicAudioEl();
+          if (el) el.pause();
+        } else if (!previewFallbackActiveRef.current && isYtTrack && ytPlayerRef.current && ytReadyRef.current) {
+          try {
+            ytPlayerRef.current.pauseVideo();
+          } catch {
+            // ignore
+          }
+        } else if (previewAudioRef.current) {
+          previewAudioRef.current.pause();
+        }
         onSetPlayingRef.current(false);
-      });
+        navigator.mediaSession.playbackState = 'paused';
+      };
+      navigator.mediaSession.setActionHandler('pause', handlePauseAction);
+      navigator.mediaSession.setActionHandler('stop', handlePauseAction);
       navigator.mediaSession.setActionHandler('previoustrack', () => onPrevRef.current());
       navigator.mediaSession.setActionHandler('nexttrack', () => onNextRef.current(false));
+      navigator.mediaSession.setActionHandler('seekbackward', (details) => {
+        seekBy(-(details.seekOffset || 10));
+      });
+      navigator.mediaSession.setActionHandler('seekforward', (details) => {
+        seekBy(details.seekOffset || 10);
+      });
       navigator.mediaSession.setActionHandler('seekto', (details) => {
         if (typeof details.seekTime !== 'number') return;
-        if (isYtTrack && ytPlayerRef.current && ytReadyRef.current) {
+        lastKnownTimeRef.current = details.seekTime;
+        if (directStreamActiveRef.current) {
+          const el = getSharedMusicAudioEl();
+          if (el) {
+            try {
+              el.currentTime = details.seekTime;
+            } catch {
+              // ignore
+            }
+          }
+        } else if (!previewFallbackActiveRef.current && isYtTrack && ytPlayerRef.current && ytReadyRef.current) {
           ytPlayerRef.current.seekTo(details.seekTime, true);
         } else if (previewAudioRef.current) {
           previewAudioRef.current.currentTime = details.seekTime;
@@ -984,7 +1640,16 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       setCurrentTime(sec);
       lastKnownTimeRef.current = sec;
       pendingResumeTimeRef.current = null;
-      if (!previewFallbackActiveRef.current && isYtTrack && ytPlayerRef.current && ytReadyRef.current) {
+      if (directStreamActiveRef.current) {
+        const el = getSharedMusicAudioEl();
+        if (el) {
+          try {
+            el.currentTime = sec;
+          } catch {
+            // ignore
+          }
+        }
+      } else if (!previewFallbackActiveRef.current && isYtTrack && ytPlayerRef.current && ytReadyRef.current) {
         try {
           ytPlayerRef.current.seekTo(sec, true);
         } catch {
@@ -1079,27 +1744,58 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         playsInline
         preload="auto"
         onPlay={() => {
+          if (trackRef.current?.source !== 'preview' && !previewFallbackActiveRef.current) return;
           setIsBuffering(false);
           onSetPlaying(true);
         }}
         onPause={() => {
-          if (!isYtTrack || previewFallbackActiveRef.current) onSetPlaying(false);
+          if (trackRef.current?.source !== 'preview' && !previewFallbackActiveRef.current) return;
+          onSetPlaying(false);
         }}
-        onWaiting={() => setIsBuffering(true)}
-        onCanPlay={() => setIsBuffering(false)}
+        onWaiting={() => {
+          if (trackRef.current?.source === 'preview' || previewFallbackActiveRef.current) {
+            setIsBuffering(true);
+          }
+        }}
+        onCanPlay={() => {
+          if (trackRef.current?.source === 'preview' || previewFallbackActiveRef.current) {
+            setIsBuffering(false);
+          }
+        }}
         onTimeUpdate={(e) => {
-          if (!isYtTrack || previewFallbackActiveRef.current) {
+          if (trackRef.current?.source === 'preview' || previewFallbackActiveRef.current) {
             const t = e.currentTarget.currentTime;
+            const d = e.currentTarget.duration;
             lastKnownTimeRef.current = t;
             setCurrentTime(t);
+            if (
+              'mediaSession' in navigator &&
+              typeof navigator.mediaSession.setPositionState === 'function' &&
+              Number.isFinite(d) &&
+              d > 0
+            ) {
+              try {
+                navigator.mediaSession.setPositionState({
+                  duration: d,
+                  position: Math.min(t, d),
+                  playbackRate: 1,
+                });
+              } catch {
+                // ignore
+              }
+            }
           }
         }}
         onLoadedMetadata={(e) => {
-          if ((!isYtTrack || previewFallbackActiveRef.current) && Number.isFinite(e.currentTarget.duration)) {
+          if (
+            (trackRef.current?.source === 'preview' || previewFallbackActiveRef.current) &&
+            Number.isFinite(e.currentTarget.duration)
+          ) {
             setDuration(e.currentTarget.duration);
           }
         }}
         onEnded={() => {
+          if (trackRef.current?.source !== 'preview' && !previewFallbackActiveRef.current) return;
           if (repeat === 'one') {
             eReplay(previewAudioRef.current);
           } else {
@@ -1213,6 +1909,18 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                   type="button"
                   onClick={() => {
                     if (showVideoFrame) {
+                      if (ytPlayerRef.current && ytReadyRef.current) {
+                        try {
+                          const t = ytPlayerRef.current.getCurrentTime();
+                          if (Number.isFinite(t) && t > 1) {
+                            pendingResumeTimeRef.current = t;
+                            lastKnownTimeRef.current = t;
+                          }
+                          ytPlayerRef.current.pauseVideo();
+                        } catch {
+                          // ignore
+                        }
+                      }
                       setShowVideoFrame(false);
                     } else {
                       handleSwitchToFullClip();
@@ -1248,11 +1956,6 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
               ref={videoSlotRef}
               className="w-[min(88vw,340px)] aspect-video rounded-3xl bg-black/90 ring-1 ring-black/10 dark:ring-white/15 shadow-2xl"
             />
-            {ytAwaitingTap && (
-              <p className="mt-2 text-[11.5px] font-medium text-stone-500 dark:text-stone-400 text-center">
-                Tam sürümü başlatmak için oynatıcıya dokun · Küçültünce arkada çalar
-              </p>
-            )}
           </div>
         )}
 
@@ -1323,10 +2026,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  if (isAppleMobile && isYtTrack && ytAwaitingTap) {
-                    setShowVideoFrame(true);
-                    onToggleExpand(true);
-                    return;
+                  if (!isPlaying && !directStreamActiveRef.current && showVideoFrameRef.current) {
+                    startSharedKeepaliveAudio();
                   }
                   onTogglePlay();
                 }}
@@ -1487,7 +2188,12 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
                 <button
                   type="button"
-                  onClick={onTogglePlay}
+                  onClick={() => {
+                    if (!isPlaying && !directStreamActiveRef.current && showVideoFrameRef.current) {
+                      startSharedKeepaliveAudio();
+                    }
+                    onTogglePlay();
+                  }}
                   aria-label={isPlaying ? 'Duraklat' : 'Çal'}
                   className="w-[68px] h-[68px] rounded-full bg-rose-600 hover:bg-rose-500 text-white shadow-xl shadow-rose-600/30 flex items-center justify-center cursor-pointer active:scale-95 transition"
                 >

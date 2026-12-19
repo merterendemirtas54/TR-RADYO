@@ -253,6 +253,8 @@ interface YouTubeVideoItem {
   published?: string;
   isLive?: boolean;
   isShort?: boolean;
+  officialArtist?: boolean;
+  verified?: boolean;
 }
 
 interface YouTubeChannelItem {
@@ -271,8 +273,9 @@ interface YouTubeChannelDetails extends YouTubeChannelItem {
   videoCount?: string;
 }
 
-const YOUTUBE_CATEGORY_CONFIG: Record<string, { query: string; liveOnly?: boolean }> = {
+const YOUTUBE_CATEGORY_CONFIG: Record<string, { query: string; liveOnly?: boolean; sort?: string; date?: string }> = {
   all: { query: 'türkiye yeni videolar' },
+  trendler: { query: 'türkiye', sort: 'views', date: 'week' },
   muzik: { query: 'türkçe müzik klipleri' },
   canli: { query: 'türkiye canlı yayın', liveOnly: true },
   haber: { query: 'son dakika haber türkiye' },
@@ -282,6 +285,8 @@ const YOUTUBE_CATEGORY_CONFIG: Record<string, { query: string; liveOnly?: boolea
   podcast: { query: 'türkçe podcast sohbet' },
   belgesel: { query: 'türkçe belgesel izle' },
   teknoloji: { query: 'teknoloji inceleme türkçe' },
+  gezi: { query: 'türkiye yemek gezi vlog' },
+  egitim: { query: 'türkçe bilim tarih eğitim' },
 };
 
 const ytSearchCache = new Map<
@@ -411,6 +416,18 @@ function parseYtSearchRenderer(
   const channelAvatar =
     sanitizeYtImageUrl(avatarThumbs[avatarThumbs.length - 1]?.url) || fallbackAvatar || undefined;
 
+  const ownerBadges = Array.isArray(v.ownerBadges)
+    ? (v.ownerBadges as Array<Record<string, unknown>>)
+    : [];
+  const officialArtist = ownerBadges.some((b) => {
+    const style = String((b.metadataBadgeRenderer as { style?: string } | undefined)?.style || '');
+    return style.includes('VERIFIED_ARTIST') || style.includes('OFFICIAL_ARTIST');
+  });
+  const verified = ownerBadges.some((b) => {
+    const style = String((b.metadataBadgeRenderer as { style?: string } | undefined)?.style || '');
+    return style.includes('VERIFIED') || style.includes('ARTIST');
+  });
+
   return {
     id,
     title,
@@ -423,6 +440,8 @@ function parseYtSearchRenderer(
     published,
     isLive,
     isShort: isShort || undefined,
+    officialArtist: officialArtist || undefined,
+    verified: verified || undefined,
   };
 }
 
@@ -695,17 +714,45 @@ function collectSearchRenderers(
   return continuation;
 }
 
-function getSearchSp(type: string, sort: string, liveOnly: boolean): string | null {
+function getSearchSp(
+  type: string,
+  sort: string,
+  liveOnly: boolean,
+  duration = 'all',
+  date = 'all'
+): string | null {
   if (type === 'channels') return 'EgIQAg%3D%3D';
-  if (type === 'live' || liveOnly) return 'EgJAAQ%3D%3D';
-  if (type === 'videos') {
-    if (sort === 'date') return 'CAISAhAB';
-    if (sort === 'views') return 'CAMSAhAB';
-    return 'EgIQAQ%3D%3D';
+  const bytes: number[] = [];
+  const pushVarint = (field: number, val: number) => {
+    bytes.push((field << 3) | 0);
+    bytes.push(val);
+  };
+  if (sort === 'date') pushVarint(1, 2);
+  else if (sort === 'views') pushVarint(1, 3);
+
+  const f: number[] = [];
+  if (date === 'today') f.push(0x08, 2);
+  else if (date === 'week') f.push(0x08, 3);
+  else if (date === 'month') f.push(0x08, 4);
+
+  if (
+    type === 'videos' ||
+    liveOnly ||
+    (duration && duration !== 'all') ||
+    (date && date !== 'all')
+  ) {
+    f.push(0x10, 1);
   }
-  if (sort === 'date') return 'CAI%3D';
-  if (sort === 'views') return 'CAM%3D';
-  return null;
+  if (duration === 'short') f.push(0x18, 1);
+  else if (duration === 'medium') f.push(0x18, 3);
+  else if (duration === 'long') f.push(0x18, 2);
+  if (type === 'live' || liveOnly) f.push(0x40, 1);
+
+  if (f.length > 0) {
+    bytes.push((2 << 3) | 2, f.length, ...f);
+  }
+  if (bytes.length === 0) return null;
+  return encodeURIComponent(Buffer.from(bytes).toString('base64'));
 }
 
 async function fetchYouTubeSearch(
@@ -713,6 +760,8 @@ async function fetchYouTubeSearch(
   options: {
     type?: string;
     sort?: string;
+    duration?: string;
+    date?: string;
     liveOnly?: boolean;
     hasUserQuery?: boolean;
     continuation?: string;
@@ -726,6 +775,8 @@ async function fetchYouTubeSearch(
   const {
     type = 'all',
     sort = 'relevance',
+    duration = 'all',
+    date = 'all',
     liveOnly = false,
     hasUserQuery = false,
     continuation,
@@ -779,8 +830,8 @@ async function fetchYouTubeSearch(
   const effectiveQuery =
     type === 'shorts' && !/\bshorts\b/i.test(queryText) ? `${queryText} #shorts` : queryText;
   const spType = !hasUserQuery && type === 'all' && !liveOnly ? 'videos' : type;
-  const sp = getSearchSp(spType, sort, liveOnly);
-  const cacheKey = `${type}:${spType}:${sort}:${liveOnly ? '1' : '0'}:${effectiveQuery.toLowerCase()}`;
+  const sp = getSearchSp(spType, sort, liveOnly, duration, date);
+  const cacheKey = `${type}:${spType}:${sort}:${duration}:${date}:${liveOnly ? '1' : '0'}:${effectiveQuery.toLowerCase()}`;
   const cached = ytSearchCache.get(cacheKey);
   if (cached && Date.now() - cached.timestamp < YT_CACHE_TTL_MS) {
     return {
@@ -1565,6 +1616,8 @@ async function startServer() {
     const rawCat = typeof req.query.category === 'string' ? req.query.category.trim().toLowerCase() : 'all';
     const rawType = typeof req.query.type === 'string' ? req.query.type.trim().toLowerCase() : 'all';
     const rawSort = typeof req.query.sort === 'string' ? req.query.sort.trim().toLowerCase() : 'relevance';
+    const rawDuration = typeof req.query.duration === 'string' ? req.query.duration.trim().toLowerCase() : 'all';
+    const rawDate = typeof req.query.date === 'string' ? req.query.date.trim().toLowerCase() : 'all';
     const continuation = typeof req.query.continuation === 'string' ? req.query.continuation.trim() : '';
 
     if (continuation && !/^[a-zA-Z0-9%_=+/.-]{10,4000}$/.test(continuation)) {
@@ -1574,15 +1627,21 @@ async function startServer() {
 
     const type = ['all', 'videos', 'channels', 'live', 'shorts'].includes(rawType) ? rawType : 'all';
     const sort = ['relevance', 'date', 'views'].includes(rawSort) ? rawSort : 'relevance';
+    const duration = ['all', 'short', 'medium', 'long'].includes(rawDuration) ? rawDuration : 'all';
+    const date = ['all', 'today', 'week', 'month'].includes(rawDate) ? rawDate : 'all';
     const catConfig = YOUTUBE_CATEGORY_CONFIG[rawCat] || YOUTUBE_CATEGORY_CONFIG.all;
 
     const searchQuery = rawQuery || catConfig.query;
     const liveOnly = !rawQuery && Boolean(catConfig.liveOnly);
+    const effectiveSort = sort === 'relevance' && !rawQuery && catConfig.sort ? catConfig.sort : sort;
+    const effectiveDate = date === 'all' && !rawQuery && catConfig.date ? catConfig.date : date;
 
     try {
       const result = await fetchYouTubeSearch(searchQuery, {
         type,
-        sort,
+        sort: effectiveSort,
+        duration,
+        date: effectiveDate,
         liveOnly,
         hasUserQuery: Boolean(rawQuery),
         continuation: continuation || undefined,
@@ -2482,6 +2541,447 @@ async function startServer() {
       res.json({ songs });
     } catch {
       res.status(502).json({ error: 'Türkiye listesi yüklenemedi' });
+    }
+  });
+
+  // ---- Direct full-length Music Audio Stream Resolver & Safe HLS Proxy ----
+  // Enables genuine native <audio> playback on iOS/Android lock screens without YouTube iframe suspension.
+  const SC_UA =
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+  let scClientIdCache: { id: string; ts: number } | null = null;
+  const scTrackMetaCache = new Map<
+    string,
+    { transcodingUrl: string; protocol: 'hls' | 'progressive'; durationSec: number; ts: number }
+  >();
+  const scResolveCache = new Map<
+    string,
+    { ts: number; data: { found: boolean; hlsUrl?: string; mp3Url?: string; scId?: string; durationSec?: number; title?: string; user?: string } }
+  >();
+  const scPlaylistCache = new Map<string, { ts: number; rawM3u8Url: string }>();
+
+  const isAllowedScMediaUrl = (rawUrl: string): string | null => {
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== 'https:') return null;
+      const host = parsed.hostname.toLowerCase();
+      if (
+        host.endsWith('.soundcloud.cloud') ||
+        host === 'soundcloud.cloud' ||
+        host.endsWith('.sndcdn.com') ||
+        host === 'sndcdn.com'
+      ) {
+        return parsed.toString();
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  };
+
+  const normalizeMusicText = (input: string): string =>
+    (input || '')
+      .toLocaleLowerCase('tr-TR')
+      .replace(/ı/g, 'i')
+      .replace(/ğ/g, 'g')
+      .replace(/ü/g, 'u')
+      .replace(/ş/g, 's')
+      .replace(/ö/g, 'o')
+      .replace(/ç/g, 'c')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9\s-]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const SC_BAD_VARIANT_RULES: Array<{ allowRe: RegExp; badRe: RegExp }> = [
+    { allowRe: /remix|remiks|rmx/i, badRe: /(^|[^a-z0-9])(remix|remiks|rmx|club\s*mix|deep\s*house|house\s*mix|trap\s*remix|drill|techno|afro|slap\s*house)([^a-z0-9]|$)/i },
+    { allowRe: /mix|mashup|megamix|potpori/i, badRe: /(^|[^a-z0-9])(mix|mashup|megamix|potpori|medley|nonstop|non-stop|mixtape)([^a-z0-9]|$)/i },
+    { allowRe: /cover|ai/i, badRe: /(^|[^a-z0-9])(cover|ai\s*cover|yapay\s*zeka|tribute|parody|parodi|remake|rework|flip|bootleg|edit)([^a-z0-9]|$)/i },
+    { allowRe: /slowed|reverb|sped\s*up|speed\s*up|nightcore/i, badRe: /(slowed|reverb|sped\s*up|speed\s*up|nightcore|chipmunk|8d|432\s*hz|bass\s*boosted|lo-?fi)/i },
+    { allowRe: /karaoke|instrumental|enstrumantal|sozsuz|beat/i, badRe: /(karaoke|instrumental|enstrumantal|sozsuz|type\s*beat|acapella|a\s*cappella)/i },
+    { allowRe: /live|canli|konser|akustik|acoustic|unplugged/i, badRe: /(^|[^a-z0-9])(live|canli|konser|concert|unplugged|akustik|acoustic|session)([^a-z0-9]|$)/i },
+    { allowRe: /versiyon|version/i, badRe: /(^|[^a-z0-9])(versiyon|version|extended|radio\s*edit|demo)([^a-z0-9]|$)/i },
+  ];
+
+  const getScClientId = async (forceRefresh = false): Promise<string | null> => {
+    if (!forceRefresh && scClientIdCache && Date.now() - scClientIdCache.ts < 6 * 60 * 60 * 1000) {
+      return scClientIdCache.id;
+    }
+    try {
+      const pageRes = await fetch('https://soundcloud.com/discover', {
+        headers: { 'User-Agent': SC_UA },
+        signal: AbortSignal.timeout(7000),
+      });
+      if (!pageRes.ok) return null;
+      const html = await pageRes.text();
+      const scripts = [...html.matchAll(/https:\/\/a-v2\.sndcdn\.com\/assets\/[^"']+\.js/g)].map((m) => m[0]);
+      for (const scriptUrl of scripts.slice(-6).reverse()) {
+        try {
+          const js = await fetch(scriptUrl, { signal: AbortSignal.timeout(6000) }).then((r) => r.text());
+          const match = js.match(/client_id:"([a-zA-Z0-9]{32})"/);
+          if (match?.[1]) {
+            scClientIdCache = { id: match[1], ts: Date.now() };
+            return match[1];
+          }
+        } catch {
+          // try next script bundle
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return null;
+  };
+
+  interface ScTrackCandidate {
+    id?: number;
+    title?: string;
+    duration?: number;
+    policy?: string;
+    streamable?: boolean;
+    user?: { username?: string; verified?: boolean };
+    media?: {
+      transcodings?: Array<{
+        url?: string;
+        format?: { protocol?: string; mime_type?: string };
+      }>;
+    };
+    playback_count?: number;
+  }
+
+  const pickBestScTrack = (
+    items: ScTrackCandidate[],
+    query: string,
+    artistHint: string,
+    titleHint: string,
+    targetDurSec: number | null
+  ): { track: ScTrackCandidate; transcodingUrl: string; protocol: 'hls' | 'progressive' } | null => {
+    const normAllowed = normalizeMusicText(`${query} ${titleHint}`);
+    const normArtist = normalizeMusicText(artistHint.split(/[,&xX]/)[0] || '');
+    const normTitle = normalizeMusicText(titleHint);
+    const normQueryWords = normalizeMusicText(query).split(' ').filter((w) => w.length >= 2);
+
+    let best: { track: ScTrackCandidate; transcodingUrl: string; protocol: 'hls' | 'progressive'; score: number } | null = null;
+
+    for (const item of items) {
+      if (!item || !item.id || item.streamable === false) continue;
+      if (item.policy && /SNIP|BLOCK/i.test(item.policy)) continue;
+      const durSec = typeof item.duration === 'number' ? Math.round(item.duration / 1000) : 0;
+      if (durSec < 65 || durSec > 480) continue;
+
+      const transcodings = Array.isArray(item.media?.transcodings) ? item.media!.transcodings! : [];
+      const progressive = transcodings.find(
+        (tr) => tr?.url && tr.format?.protocol === 'progressive' && !/encrypted/i.test(String(tr.format?.protocol))
+      );
+      const hlsAac = transcodings.find(
+        (tr) => tr?.url && tr.format?.protocol === 'hls' && /mp4/i.test(String(tr.format?.mime_type || ''))
+      );
+      const hlsAny = transcodings.find(
+        (tr) => tr?.url && tr.format?.protocol === 'hls' && !/encrypted/i.test(String(tr.format?.protocol))
+      );
+      const chosen = progressive || hlsAac || hlsAny;
+      if (!chosen?.url || !chosen.format?.protocol) continue;
+      const protocol = chosen.format.protocol === 'progressive' ? 'progressive' : 'hls';
+
+      const rawTitle = String(item.title || '');
+      const rawUser = String(item.user?.username || '');
+      const normItemTitle = normalizeMusicText(rawTitle);
+      const normItemCombined = normalizeMusicText(`${rawUser} ${rawTitle}`);
+
+      // Strict non-original variant filter
+      let isBadVariant = false;
+      for (const rule of SC_BAD_VARIANT_RULES) {
+        if (rule.badRe.test(normItemTitle) && !rule.allowRe.test(normAllowed)) {
+          isBadVariant = true;
+          break;
+        }
+      }
+      if (isBadVariant) continue;
+      // Reject obvious mashups ("song A x song B") when query doesn't contain x
+      if (/\s+x\s+/i.test(rawTitle) && !/\s+x\s+/i.test(`${query} ${titleHint} ${artistHint}`)) {
+        continue;
+      }
+
+      // Strict duration guard when target duration is known (prevents remakes/snippets/wrong songs)
+      let score = 0;
+      if (targetDurSec && targetDurSec >= 60) {
+        const diff = Math.abs(durSec - targetDurSec);
+        const maxAllowed = Math.max(22, Math.round(targetDurSec * 0.14));
+        if (diff > maxAllowed) continue;
+        if (diff <= 5) score += 50;
+        else if (diff <= 12) score += 30;
+        else score += 10;
+      } else if (durSec >= 110 && durSec <= 360) {
+        score += 18;
+      }
+
+      // Title / Artist matching
+      if (normTitle && normItemTitle.includes(normTitle)) score += 60;
+      else if (normTitle && normItemCombined.includes(normTitle)) score += 35;
+      else if (normTitle) continue;
+
+      if (normArtist && normItemCombined.includes(normArtist)) score += 45;
+      if (!normTitle && normQueryWords.length > 0) {
+        const hits = normQueryWords.filter((w) => normItemCombined.includes(w)).length;
+        if (hits < Math.ceil(normQueryWords.length * 0.6)) continue;
+        score += hits * 18;
+      }
+
+      if (item.user?.verified) score += 25;
+      if (normArtist && normalizeMusicText(rawUser).includes(normArtist)) score += 30;
+      if (protocol === 'progressive') score += 8;
+      if (typeof item.playback_count === 'number' && item.playback_count > 50000) score += 12;
+
+      if (!best || score > best.score) {
+        best = { track: item, transcodingUrl: chosen.url, protocol, score };
+      }
+    }
+
+    if (!best || best.score < 35) return null;
+    return { track: best.track, transcodingUrl: best.transcodingUrl, protocol: best.protocol };
+  };
+
+  app.get('/api/music/stream-resolve', async (req, res) => {
+    const rawQ = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const artistHint = typeof req.query.artist === 'string' ? req.query.artist.trim() : '';
+    const titleHint = typeof req.query.title === 'string' ? req.query.title.trim() : '';
+    const rawDur = typeof req.query.dur === 'string' ? Number(req.query.dur) : NaN;
+    const targetDurSec = Number.isFinite(rawDur) && rawDur >= 45 && rawDur <= 600 ? Math.round(rawDur) : null;
+
+    const searchQ = rawQ || `${artistHint} ${titleHint}`.trim();
+    if (!searchQ || searchQ.length < 2) {
+      res.status(400).json({ found: false });
+      return;
+    }
+
+    const cacheKey = `${normalizeMusicText(searchQ)}|${targetDurSec || 0}`;
+    const cached = scResolveCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < 30 * 60 * 1000) {
+      res.setHeader('Cache-Control', 'public, max-age=600');
+      res.json(cached.data);
+      return;
+    }
+
+    try {
+      let clientId = await getScClientId(false);
+      if (!clientId) {
+        res.json({ found: false });
+        return;
+      }
+
+      const doSearch = async (cid: string) =>
+        fetch(
+          `https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(searchQ)}&limit=18&client_id=${encodeURIComponent(cid)}`,
+          { headers: { 'User-Agent': SC_UA }, signal: AbortSignal.timeout(7000) }
+        );
+
+      let sr = await doSearch(clientId);
+      if (sr.status === 401 || sr.status === 403) {
+        clientId = await getScClientId(true);
+        if (!clientId) {
+          res.json({ found: false });
+          return;
+        }
+        sr = await doSearch(clientId);
+      }
+      if (!sr.ok) {
+        res.json({ found: false });
+        return;
+      }
+
+      const sd = (await sr.json()) as { collection?: ScTrackCandidate[] };
+      const picked = pickBestScTrack(
+        Array.isArray(sd.collection) ? sd.collection : [],
+        searchQ,
+        artistHint,
+        titleHint,
+        targetDurSec
+      );
+
+      if (!picked || !picked.track.id) {
+        const miss = { found: false };
+        if (scResolveCache.size > 400) {
+          const first = scResolveCache.keys().next().value;
+          if (first) scResolveCache.delete(first);
+        }
+        scResolveCache.set(cacheKey, { ts: Date.now(), data: miss });
+        res.json(miss);
+        return;
+      }
+
+      const scId = String(picked.track.id);
+      const durationSec = typeof picked.track.duration === 'number' ? Math.round(picked.track.duration / 1000) : 0;
+      scTrackMetaCache.set(scId, {
+        transcodingUrl: picked.transcodingUrl,
+        protocol: picked.protocol,
+        durationSec,
+        ts: Date.now(),
+      });
+
+      const payload =
+        picked.protocol === 'progressive'
+          ? {
+              found: true,
+              scId,
+              mp3Url: `/api/music/hls?id=${encodeURIComponent(scId)}&mode=mp3`,
+              durationSec,
+              title: picked.track.title,
+              user: picked.track.user?.username,
+            }
+          : {
+              found: true,
+              scId,
+              hlsUrl: `/api/music/hls?id=${encodeURIComponent(scId)}`,
+              durationSec,
+              title: picked.track.title,
+              user: picked.track.user?.username,
+            };
+
+      if (scResolveCache.size > 400) {
+        const first = scResolveCache.keys().next().value;
+        if (first) scResolveCache.delete(first);
+      }
+      scResolveCache.set(cacheKey, { ts: Date.now(), data: payload });
+      res.setHeader('Cache-Control', 'public, max-age=600');
+      res.json(payload);
+    } catch {
+      res.json({ found: false });
+    }
+  });
+
+  app.get('/api/music/hls', async (req, res) => {
+    const scId = typeof req.query.id === 'string' ? req.query.id.trim() : '';
+    const mode = typeof req.query.mode === 'string' ? req.query.mode.trim() : 'hls';
+    if (!/^\d{3,16}$/.test(scId)) {
+      res.status(400).send('Invalid track id');
+      return;
+    }
+
+    const meta = scTrackMetaCache.get(scId);
+    if (!meta) {
+      res.status(404).send('Track expired');
+      return;
+    }
+
+    try {
+      let signedUrl: string | null = null;
+      const cachedPl = scPlaylistCache.get(scId);
+      if (cachedPl && Date.now() - cachedPl.ts < 5 * 60 * 1000) {
+        signedUrl = cachedPl.rawM3u8Url;
+      } else {
+        let clientId = await getScClientId(false);
+        if (!clientId) {
+          res.status(502).send('Client unavailable');
+          return;
+        }
+        let infoRes = await fetch(`${meta.transcodingUrl}?client_id=${encodeURIComponent(clientId)}`, {
+          headers: { 'User-Agent': SC_UA },
+          signal: AbortSignal.timeout(7000),
+        });
+        if (infoRes.status === 401 || infoRes.status === 403) {
+          clientId = await getScClientId(true);
+          if (clientId) {
+            infoRes = await fetch(`${meta.transcodingUrl}?client_id=${encodeURIComponent(clientId)}`, {
+              headers: { 'User-Agent': SC_UA },
+              signal: AbortSignal.timeout(7000),
+            });
+          }
+        }
+        if (!infoRes.ok) {
+          res.status(502).send('Transcoding fetch failed');
+          return;
+        }
+        const infoJson = (await infoRes.json()) as { url?: string };
+        signedUrl = infoJson.url ? isAllowedScMediaUrl(infoJson.url) : null;
+        if (signedUrl) {
+          if (scPlaylistCache.size > 300) {
+            const first = scPlaylistCache.keys().next().value;
+            if (first) scPlaylistCache.delete(first);
+          }
+          scPlaylistCache.set(scId, { ts: Date.now(), rawM3u8Url: signedUrl });
+        }
+      }
+
+      if (!signedUrl) {
+        res.status(502).send('Invalid upstream media URL');
+        return;
+      }
+
+      if (mode === 'mp3' || meta.protocol === 'progressive') {
+        res.redirect(302, `/api/music/seg?u=${encodeURIComponent(signedUrl)}`);
+        return;
+      }
+
+      const m3u8Res = await fetch(signedUrl, {
+        headers: { 'User-Agent': SC_UA },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!m3u8Res.ok) {
+        scPlaylistCache.delete(scId);
+        res.status(502).send('Playlist fetch failed');
+        return;
+      }
+      const rawText = await m3u8Res.text();
+      const rewritten = rawText
+        .replace(/URI="([^"]+)"/g, (_m, uri: string) => {
+          const safe = isAllowedScMediaUrl(uri);
+          return safe ? `URI="/api/music/seg?u=${encodeURIComponent(safe)}"` : `URI="${uri}"`;
+        })
+        .split(/\r?\n/)
+        .map((line) => {
+          const t = line.trim();
+          if (t.startsWith('https://')) {
+            const safe = isAllowedScMediaUrl(t);
+            return safe ? `/api/music/seg?u=${encodeURIComponent(safe)}` : line;
+          }
+          return line;
+        })
+        .join('\n');
+
+      res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.send(rewritten);
+    } catch {
+      res.status(502).send('Audio playlist error');
+    }
+  });
+
+  app.get('/api/music/seg', async (req, res) => {
+    const rawU = typeof req.query.u === 'string' ? req.query.u : '';
+    const safeUrl = isAllowedScMediaUrl(rawU);
+    if (!safeUrl) {
+      res.status(400).send('Disallowed URL');
+      return;
+    }
+    try {
+      const headers: Record<string, string> = { 'User-Agent': SC_UA };
+      if (typeof req.headers.range === 'string') {
+        headers.Range = req.headers.range;
+      }
+      const upstream = await fetch(safeUrl, {
+        headers,
+        signal: AbortSignal.timeout(12000),
+      });
+      if (!upstream.ok && upstream.status !== 206) {
+        res.status(upstream.status).end();
+        return;
+      }
+      res.status(upstream.status);
+      const ct = upstream.headers.get('content-type');
+      if (ct) res.setHeader('Content-Type', ct);
+      const cr = upstream.headers.get('content-range');
+      if (cr) res.setHeader('Content-Range', cr);
+      const cl = upstream.headers.get('content-length');
+      if (cl) res.setHeader('Content-Length', cl);
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+
+      const ab = await upstream.arrayBuffer();
+      res.send(Buffer.from(ab));
+    } catch {
+      res.status(502).end();
     }
   });
 

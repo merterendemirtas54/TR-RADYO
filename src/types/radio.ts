@@ -46,6 +46,8 @@ export interface YouTubeVideo {
   published?: string;
   isLive?: boolean;
   isShort?: boolean;
+  officialArtist?: boolean;
+  verified?: boolean;
 }
 
 export interface YouTubeVideoDetails extends YouTubeVideo {
@@ -66,6 +68,8 @@ export interface YouTubeChannelItem {
 }
 
 export type YouTubeChannelTab = 'videos' | 'streams' | 'shorts';
+export type YouTubeDurationFilter = 'all' | 'short' | 'medium' | 'long';
+export type YouTubeDateFilter = 'all' | 'today' | 'week' | 'month';
 
 export interface YouTubeChannelDetails extends YouTubeChannelItem {
   banner?: string;
