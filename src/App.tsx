@@ -99,6 +99,7 @@ import {
   GENRES,
   getLogoSources,
   getPlayableUrl,
+  getPrimaryTurkishStationTag,
   isIosDevice,
   isSameOriginUrl,
   getStationColor,
@@ -107,6 +108,7 @@ import {
   normalizeTvChannels,
   parseTvM3uFallback,
   PROVINCES,
+  stationMatchesGenre,
   TV_CATEGORIES,
   YOUTUBE_CATEGORIES,
 } from './utils/turkish';
@@ -1429,9 +1431,7 @@ export default function App() {
     }
 
     if (activeTab === 'all' && activeGenre !== 'all') {
-      items = items.filter((s) =>
-        s.tags.toLocaleLowerCase('tr-TR').includes(activeGenre)
-      );
+      items = items.filter((s) => stationMatchesGenre(s.tags, activeGenre));
     }
 
     if (selectedCity && activeTab !== 'settings') {
@@ -1827,7 +1827,7 @@ export default function App() {
       navigator.mediaSession.metadata = new MediaMetadata({
         title: station.name || 'Radyo',
         artist: song || 'Canlı yayın · TR+',
-        album: station.state || 'Türkiye',
+        album: 'Türkiye',
         artwork,
       });
       syncLiveMediaSessionPosition();
@@ -1856,19 +1856,19 @@ export default function App() {
           maxBufferLength: dataSaverMode ? 16 : 32,
           maxMaxBufferLength: dataSaverMode ? 32 : 64,
           backBufferLength: dataSaverMode ? 10 : 20,
-          liveSyncDurationCount: 3,
+          liveSyncDurationCount: 2,
           liveMaxLatencyDurationCount: 8,
           maxBufferHole: 0.5,
           highBufferWatchdogPeriod: 2,
-          manifestLoadingTimeOut: 6000,
+          manifestLoadingTimeOut: 4500,
           manifestLoadingMaxRetry: 4,
-          manifestLoadingRetryDelay: 300,
-          levelLoadingTimeOut: 6000,
+          manifestLoadingRetryDelay: 250,
+          levelLoadingTimeOut: 4500,
           levelLoadingMaxRetry: 4,
-          levelLoadingRetryDelay: 300,
-          fragLoadingTimeOut: 9000,
+          levelLoadingRetryDelay: 250,
+          fragLoadingTimeOut: 7500,
           fragLoadingMaxRetry: 5,
-          fragLoadingRetryDelay: 300,
+          fragLoadingRetryDelay: 250,
           nudgeOffset: 0.2,
           nudgeMaxRetry: 10,
         });
@@ -2983,10 +2983,13 @@ export default function App() {
         lastTimeUpdateVal = -1;
         if (wantPlayingRef.current && !reconnectTimerRef.current) {
           pausedStuckSeconds += 1;
-          if (pausedStuckSeconds === 2 && getBufferedAheadSeconds() >= 0.8) {
+          const bufferedAhead = getBufferedAheadSeconds();
+          if (pausedStuckSeconds === 2 && bufferedAhead >= 0.6) {
             audio.play().catch(() => {});
           }
-          const threshold = initialConnectPendingRef.current ? 4 : 6;
+          const threshold = initialConnectPendingRef.current
+            ? (audio.readyState >= 1 || bufferedAhead > 0 ? 7 : 4)
+            : 6;
           if (pausedStuckSeconds >= threshold) {
             pausedStuckSeconds = 0;
             reconnect();
@@ -3023,7 +3026,7 @@ export default function App() {
           }
         }
         const stallLimit = initialConnectPendingRef.current
-          ? 4
+          ? (audio.readyState >= 1 || bufferedAhead > 0 ? 7 : 4)
           : bufferedAhead >= 2.0
             ? 12
             : 8;
@@ -4785,11 +4788,16 @@ export default function App() {
                   <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="search"
+                    name="tv-search"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    enterKeyHint="search"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="TV kanalı veya kategori ara…"
                     aria-label="TV kanalı ara"
-                    className="w-full min-h-[46px] pl-10 pr-10 rounded-2xl border border-stone-200/90 dark:border-white/[0.09] bg-white dark:bg-[#10131b] text-sm shadow-xs outline-none focus:border-rose-500 transition"
+                    className="w-full min-h-[46px] pl-10 pr-10 rounded-2xl border border-stone-200/90 dark:border-white/[0.09] bg-white dark:bg-[#10131b] text-base md:text-sm shadow-xs outline-none focus:border-rose-500 transition"
                   />
                   {searchQuery && (
                     <button
@@ -4949,6 +4957,11 @@ export default function App() {
                   <Youtube className="w-4 h-4 text-red-600 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="search"
+                    name="yt-search"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    enterKeyHint="search"
                     value={ytSearchInput}
                     onFocus={() => setYtSuggestOpen(true)}
                     onBlur={() => {
@@ -4960,7 +4973,7 @@ export default function App() {
                     }}
                     placeholder="Video, kanal adı veya @kanal ara, link yapıştır…"
                     aria-label="YouTube video veya kanal ara"
-                    className="w-full min-h-[46px] pl-10 pr-10 rounded-2xl border border-stone-200/90 dark:border-white/[0.09] bg-white dark:bg-[#10131b] text-sm shadow-xs outline-none focus:border-red-500 transition"
+                    className="w-full min-h-[46px] pl-10 pr-10 rounded-2xl border border-stone-200/90 dark:border-white/[0.09] bg-white dark:bg-[#10131b] text-base md:text-sm shadow-xs outline-none focus:border-red-500 transition"
                   />
                   {(ytSearchInput || ytSubmittedQuery) && (
                     <button
@@ -5642,6 +5655,11 @@ export default function App() {
                   <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="search"
+                    name="station-search"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    enterKeyHint="search"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder={
@@ -5650,7 +5668,7 @@ export default function App() {
                         : 'İstasyon, şehir veya tür ara…'
                     }
                     aria-label="İstasyon ara"
-                    className="w-full min-h-[46px] pl-10 pr-10 rounded-2xl border border-stone-200/90 dark:border-white/[0.09] bg-white dark:bg-[#10131b] text-sm shadow-xs outline-none focus:border-rose-500 transition"
+                    className="w-full min-h-[46px] pl-10 pr-10 rounded-2xl border border-stone-200/90 dark:border-white/[0.09] bg-white dark:bg-[#10131b] text-base md:text-sm shadow-xs outline-none focus:border-rose-500 transition"
                   />
                   {searchQuery && (
                     <button
@@ -5788,7 +5806,7 @@ export default function App() {
                                   : 'text-stone-500 dark:text-stone-400'
                               }`}
                             >
-                              {loadingHere ? playerStatusLabel : preset.state || 'Türkiye'}
+                              {loadingHere ? playerStatusLabel : 'Türkiye'}
                             </div>
                           </div>
                         </button>
@@ -6214,13 +6232,11 @@ export default function App() {
                       const isLoadingHere = isActive && (isBuffering || isReconnecting);
                       const isPlayingHere = isActive && isPlaying;
                       const isFav = favoritesSet.has(station.stationuuid);
-                      const primaryTag = station.tags
-                        ? station.tags.split(',')[0].trim()
-                        : '';
+                      const primaryTag = getPrimaryTurkishStationTag(station.tags);
                       const metaParts = [
                         primaryTag,
                         station.bitrate ? `${station.bitrate} kbps` : '',
-                        station.state || '',
+                        'Türkiye',
                       ].filter(Boolean);
                       const metaLine = metaParts.join(' · ') || 'Türkiye';
 
@@ -6365,13 +6381,11 @@ export default function App() {
                           const isLoadingHere = isActive && (isBuffering || isReconnecting);
                           const isPlayingHere = isActive && isPlaying;
                           const isFav = favoritesSet.has(station.stationuuid);
-                          const primaryTag = station.tags
-                            ? station.tags.split(',')[0].trim()
-                            : '';
+                          const primaryTag = getPrimaryTurkishStationTag(station.tags);
                           const metaParts = [
                             primaryTag,
                             station.bitrate ? `${station.bitrate} kbps` : '',
-                            station.state || '',
+                            'Türkiye',
                           ].filter(Boolean);
                           const metaLine = metaParts.join(' · ') || 'Türkiye';
 

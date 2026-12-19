@@ -1425,7 +1425,7 @@ async function startServer() {
     }
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 7500);
+    const timeout = setTimeout(() => controller.abort(), 5500);
     req.socket?.setKeepAlive?.(true, 10000);
     res.socket?.setKeepAlive?.(true, 10000);
     res.on('close', () => {
@@ -1906,7 +1906,7 @@ async function startServer() {
       const connectController = new AbortController();
       const onParentAbort = () => connectController.abort();
       controller.signal.addEventListener('abort', onParentAbort, { once: true });
-      const connectTimer = setTimeout(() => connectController.abort(), 7000);
+      const connectTimer = setTimeout(() => connectController.abort(), 5000);
 
       let upstream: Response;
       try {

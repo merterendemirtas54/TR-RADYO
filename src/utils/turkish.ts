@@ -702,3 +702,258 @@ export function extractYouTubeChannelTarget(input: string): string | null {
   }
   return null;
 }
+
+const SKIP_RADIO_TAGS = new Set([
+  'turkey',
+  'turkiye',
+  'türkiye',
+  'tr',
+  'rest-europe',
+  'europe',
+  'avrupa',
+  'vot',
+  'voice of türkiye',
+  'voice of turkey',
+  "türkiye'nin sesi",
+  'türkiyenin sesi',
+  'turk',
+  'turkish',
+  'türk',
+  'türkçe',
+  'turkce',
+  'local radio',
+  'national radio',
+  'public radio',
+  'community radio',
+  'internet radio',
+  'online radio',
+  'web radio',
+  'radio',
+  'radyo',
+  'fm',
+  'am',
+  'dab',
+  'mp3',
+  'aac',
+  'aac+',
+  'flac',
+  'lossless',
+  'stereo',
+  'hd',
+  'hq',
+  'live',
+  'stream',
+  'broadcast',
+  'international',
+  'multilingual',
+]);
+
+const CITY_TAG_KEYS = new Set([
+  ...PROVINCE_TABLE.map((p) => p.k),
+  ...Object.keys(PROVINCE_ALIAS),
+]);
+
+const STATION_TAG_TRANSLATIONS: Record<string, string> = {
+  news: 'Haber',
+  'local news': 'Yerel Haber',
+  'world news': 'Dünya Haberleri',
+  'breaking news': 'Son Dakika',
+  haber: 'Haber',
+  haberler: 'Haber',
+  'news talk': 'Haber & Sohbet',
+  talk: 'Sohbet',
+  'talk radio': 'Sohbet',
+  sohbet: 'Sohbet',
+  sports: 'Spor',
+  sport: 'Spor',
+  football: 'Futbol',
+  futbol: 'Futbol',
+  spor: 'Spor',
+  business: 'Ekonomi',
+  economy: 'Ekonomi',
+  finance: 'Ekonomi',
+  ekonomi: 'Ekonomi',
+  classical: 'Klasik',
+  'classic music': 'Klasik',
+  'klasik müzik': 'Klasik',
+  klasik: 'Klasik',
+  'classic rock': 'Klasik Rock',
+  'classic hits': 'Klasik Hit',
+  'greatest hits': 'Klasik Hit',
+  pop: 'Pop',
+  'turkish pop': 'Pop',
+  'türkçe pop': 'Pop',
+  'pop music': 'Pop',
+  'pop rock': 'Pop Rock',
+  'top 40': 'Pop',
+  top40: 'Pop',
+  hits: 'Pop',
+  chart: 'Pop',
+  charts: 'Pop',
+  'adult contemporary': 'Pop',
+  'hot adult contemporary': 'Pop',
+  'turkish music': 'Türkçe Müzik',
+  'türkçe müzik': 'Türkçe Müzik',
+  music: 'Müzik',
+  müzik: 'Müzik',
+  rock: 'Rock',
+  'turkish rock': 'Rock',
+  alternative: 'Alternatif',
+  'alternative rock': 'Alternatif Rock',
+  indie: 'Alternatif',
+  'indie rock': 'Alternatif Rock',
+  metal: 'Metal',
+  'heavy metal': 'Heavy Metal',
+  folk: 'Türkü',
+  'folk music': 'Türkü',
+  'turkish folk': 'Türkü',
+  'traditional music': 'Türkü',
+  'regional music': 'Türkü',
+  'halk müziği': 'Türkü',
+  'türk halk müziği': 'Türkü',
+  türkü: 'Türkü',
+  arabesk: 'Arabesk',
+  arabesque: 'Arabesk',
+  'arabesk fantazi': 'Arabesk',
+  fantazi: 'Arabesk',
+  islamic: 'Dini',
+  islam: 'Dini',
+  religion: 'Dini',
+  religious: 'Dini',
+  dini: 'Dini',
+  quran: "Kur'an-ı Kerim",
+  kuran: "Kur'an-ı Kerim",
+  "kur'an-ı kerim": "Kur'an-ı Kerim",
+  ilahi: 'İlahi',
+  electronic: 'Elektronik',
+  electronica: 'Elektronik',
+  electro: 'Elektronik',
+  elektronik: 'Elektronik',
+  dance: 'Dans',
+  club: 'Dans',
+  clubbing: 'Dans',
+  edm: 'Dans',
+  dans: 'Dans',
+  house: 'House',
+  'deep house': 'Deep House',
+  'tech house': 'Tech House',
+  'progressive house': 'House',
+  'nu disco': 'Disko',
+  disco: 'Disko',
+  techno: 'Elektronik',
+  trance: 'Elektronik',
+  dub: 'Elektronik',
+  downtempo: 'Dinlendirici',
+  jazz: 'Caz',
+  'smooth jazz': 'Caz',
+  caz: 'Caz',
+  blues: 'Blues',
+  chill: 'Dinlendirici',
+  chillout: 'Dinlendirici',
+  lounge: 'Dinlendirici',
+  ambient: 'Dinlendirici',
+  relaxing: 'Dinlendirici',
+  'easy listening': 'Hafif Müzik',
+  nostalgia: 'Nostalji',
+  nostalgic: 'Nostalji',
+  nostalji: 'Nostalji',
+  oldies: 'Nostalji',
+  retro: 'Nostalji',
+  gold: 'Nostalji',
+  '70s': "70'ler",
+  '80s': "80'ler",
+  '90s': "90'lar",
+  '00s': "2000'ler",
+  '2000s': "2000'ler",
+  slow: 'Slow',
+  love: 'Slow',
+  romantic: 'Slow',
+  romantik: 'Slow',
+  rap: 'Rap',
+  'hip hop': 'Rap',
+  'hip-hop': 'Rap',
+  hiphop: 'Rap',
+  'turkish rap': 'Rap',
+  'r&b': 'R&B',
+  rnb: 'R&B',
+  soul: 'Soul',
+  funk: 'Funk',
+  culture: 'Kültür',
+  education: 'Eğitim',
+  kültür: 'Kültür',
+  eğitim: 'Eğitim',
+  entertainment: 'Eğlence',
+  eğlence: 'Eğlence',
+  world: 'Dünya Müziği',
+  'world music': 'Dünya Müziği',
+  ethnic: 'Dünya Müziği',
+  etnik: 'Dünya Müziği',
+  country: 'Country',
+  acoustic: 'Akustik',
+  acustic: 'Akustik',
+  akustik: 'Akustik',
+  variety: 'Karışık',
+  mix: 'Karışık',
+  mixed: 'Karışık',
+  eclectic: 'Karışık',
+  karışık: 'Karışık',
+  kids: 'Çocuk',
+  children: 'Çocuk',
+  çocuk: 'Çocuk',
+  kurdish: 'Kürtçe',
+  'kurdish songs': 'Kürtçe',
+  'oyun havası': 'Oyun Havası',
+};
+
+export function translateStationTag(rawTag: string): string {
+  const cleaned = String(rawTag || '').trim();
+  if (!cleaned) return '';
+  const lower = cleaned.toLocaleLowerCase('tr-TR').replace(/\s+/g, ' ');
+  const folded = fold(lower);
+
+  if (SKIP_RADIO_TAGS.has(lower) || SKIP_RADIO_TAGS.has(folded) || CITY_TAG_KEYS.has(folded)) {
+    return '';
+  }
+  if (STATION_TAG_TRANSLATIONS[lower]) {
+    return STATION_TAG_TRANSLATIONS[lower];
+  }
+  if (STATION_TAG_TRANSLATIONS[folded]) {
+    return STATION_TAG_TRANSLATIONS[folded];
+  }
+  return lower.charAt(0).toLocaleUpperCase('tr-TR') + lower.slice(1);
+}
+
+export function getTurkishStationTags(rawTags: string, limit = 4): string[] {
+  if (!rawTags) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const parts = String(rawTags).split(/[,،;|/]+/);
+  for (const part of parts) {
+    const tr = translateStationTag(part);
+    if (!tr) continue;
+    const key = tr.toLocaleLowerCase('tr-TR');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(tr);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+export function getPrimaryTurkishStationTag(rawTags: string): string {
+  return getTurkishStationTags(rawTags, 1)[0] || '';
+}
+
+export function formatTurkishStationTags(rawTags: string, limit = 4): string {
+  return getTurkishStationTags(rawTags, limit).join(', ');
+}
+
+export function stationMatchesGenre(rawTags: string, genreId: string): boolean {
+  if (!genreId || genreId === 'all') return true;
+  const g = genreId.toLocaleLowerCase('tr-TR');
+  const rawLower = String(rawTags || '').toLocaleLowerCase('tr-TR');
+  if (rawLower.includes(g)) return true;
+  const translated = getTurkishStationTags(rawTags, 10);
+  return translated.some((t) => t.toLocaleLowerCase('tr-TR').includes(g));
+}
+

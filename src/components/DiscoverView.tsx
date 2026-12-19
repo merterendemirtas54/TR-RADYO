@@ -360,6 +360,11 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
               <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="search"
+                name="music-search"
+                autoComplete="off"
+                autoCorrect="off"
+                spellCheck={false}
+                enterKeyHint="search"
                 value={searchInput}
                 onFocus={() => setSuggestOpen(true)}
                 onBlur={() => window.setTimeout(() => setSuggestOpen(false), 160)}
@@ -370,7 +375,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                 }}
                 placeholder="Şarkı, sanatçı veya albüm ara…"
                 aria-label="Müzik ara"
-                className="w-full min-h-[46px] pl-10 pr-24 rounded-2xl border border-stone-200/90 dark:border-white/[0.09] bg-white dark:bg-[#10131b] text-sm shadow-xs outline-none focus:border-rose-500 transition"
+                className="w-full min-h-[46px] pl-10 pr-24 rounded-2xl border border-stone-200/90 dark:border-white/[0.09] bg-white dark:bg-[#10131b] text-base md:text-sm shadow-xs outline-none focus:border-rose-500 transition"
               />
               {searchInput && (
                 <button

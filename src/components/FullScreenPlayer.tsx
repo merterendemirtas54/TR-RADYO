@@ -261,7 +261,7 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = ({
           </div>
 
           <p className="mt-2 min-h-[1.35rem] text-sm font-medium text-stone-600 dark:text-stone-300 text-center px-2 line-clamp-1">
-            {nowPlayingSong ? `♪ ${nowPlayingSong}` : station.state || 'Türkiye'}
+            {nowPlayingSong ? `♪ ${nowPlayingSong}` : 'Türkiye'}
           </p>
 
           {/* Compact 1-Row Song Actions */}

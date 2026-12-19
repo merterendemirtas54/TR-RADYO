@@ -28,8 +28,9 @@ class IosPcmRingProcessor extends AudioWorkletProcessor {
     this.writeIdx = 0;
     this.available = 0;
     this.started = false;
-    this.startThreshold = Math.floor(sampleRate * 2.4);
-    this.rebufferThreshold = Math.floor(sampleRate * 4.0);
+    this.initialStartThreshold = Math.floor(sampleRate * 0.85);
+    this.startThreshold = this.initialStartThreshold;
+    this.rebufferThreshold = Math.floor(sampleRate * 3.5);
     this.targetFillAfterOverflow = Math.floor(sampleRate * 24);
     this.levelTick = 0;
 
@@ -41,6 +42,7 @@ class IosPcmRingProcessor extends AudioWorkletProcessor {
         this.writeIdx = 0;
         this.available = 0;
         this.started = false;
+        this.startThreshold = this.initialStartThreshold;
         return;
       }
       if (msg.type === 'push' && msg.left && msg.right) {
@@ -319,6 +321,7 @@ class FallbackRingBuffer {
   private writeIdx = 0;
   private available = 0;
   private started = false;
+  private initialStartThreshold: number;
   private startThreshold: number;
   private rebufferThreshold: number;
   private targetFillAfterOverflow: number;
@@ -329,8 +332,9 @@ class FallbackRingBuffer {
     this.cap = Math.max(16384, Math.floor(this.sampleRate * 48));
     this.leftBuf = new Float32Array(this.cap);
     this.rightBuf = new Float32Array(this.cap);
-    this.startThreshold = Math.floor(this.sampleRate * 2.4);
-    this.rebufferThreshold = Math.floor(this.sampleRate * 4.0);
+    this.initialStartThreshold = Math.floor(this.sampleRate * 0.85);
+    this.startThreshold = this.initialStartThreshold;
+    this.rebufferThreshold = Math.floor(this.sampleRate * 3.5);
     this.targetFillAfterOverflow = Math.floor(this.sampleRate * 24);
     this.onStatus = onStatus;
   }
@@ -344,6 +348,7 @@ class FallbackRingBuffer {
     this.writeIdx = 0;
     this.available = 0;
     this.started = false;
+    this.startThreshold = this.initialStartThreshold;
   }
 
   push(l: Float32Array, r: Float32Array) {
@@ -421,6 +426,8 @@ export class IosWebAudioStreamPlayer {
   private hasPrevSample = false;
   private prevSampleL = 0;
   private prevSampleR = 0;
+  private outputReadyPromise: Promise<void> | null = null;
+  private decodersWarmed = false;
 
   public get isActive(): boolean {
     return this.abortController !== null;
@@ -661,6 +668,13 @@ export class IosWebAudioStreamPlayer {
     void this.runSession(seq, controller, url, isHls, ctx, destinationNode, callbacks);
   }
 
+  public warmDecoders(): void {
+    if (this.decodersWarmed) return;
+    this.decodersWarmed = true;
+    void import('@wasm-audio-decoders/aac').catch(() => {});
+    void import('mpg123-decoder').catch(() => {});
+  }
+
   private async runSession(
     seq: number,
     controller: AbortController,
@@ -671,13 +685,16 @@ export class IosWebAudioStreamPlayer {
     callbacks: IosStreamCallbacks
   ): Promise<void> {
     try {
-      await this.attachOutput(ctx, destinationNode);
-      if (this.sessionSeq !== seq || controller.signal.aborted) return;
-      this.clearRing();
-
+      this.warmDecoders();
       if (ctx.state !== 'running') {
-        await ctx.resume().catch(() => {});
+        void ctx.resume().catch(() => {});
       }
+      const outputPromise = this.attachOutput(ctx, destinationNode).then(() => {
+        if (this.sessionSeq === seq && !controller.signal.aborted) {
+          this.clearRing();
+        }
+      });
+      this.outputReadyPromise = outputPromise;
 
       if (isHls) {
         await this.pumpHlsWithRetries(seq, controller, url, callbacks);
@@ -856,6 +873,11 @@ export class IosWebAudioStreamPlayer {
       if (this.sessionSeq !== seq || signal.aborted) return;
 
       if (decoded.samplesDecoded > 0) {
+        if (this.outputReadyPromise) {
+          await this.outputReadyPromise;
+          this.outputReadyPromise = null;
+          if (this.sessionSeq !== seq || signal.aborted) return;
+        }
         totalSamples += decoded.samplesDecoded;
         this.pushPcm(decoded.channelData, decoded.sampleRate);
         await this.waitBackpressure(seq, signal, 20.0);
@@ -887,7 +909,7 @@ export class IosWebAudioStreamPlayer {
           }
 
           const detected = sniffCodecFromBytes(combined, ct);
-          if (!detected && probeLen < 1024) {
+          if (!detected && probeLen < 768) {
             continue;
           }
 
@@ -900,6 +922,11 @@ export class IosWebAudioStreamPlayer {
           probeLen = 0;
 
           if (decoded.samplesDecoded > 0) {
+            if (this.outputReadyPromise) {
+              await this.outputReadyPromise;
+              this.outputReadyPromise = null;
+              if (this.sessionSeq !== seq || signal.aborted) break;
+            }
             totalSamples += decoded.samplesDecoded;
             this.pushPcm(decoded.channelData, decoded.sampleRate);
           }
@@ -909,8 +936,8 @@ export class IosWebAudioStreamPlayer {
         batchChunks.push(value);
         batchLen += value.length;
 
-        // Decode immediately during startup/low buffer, otherwise coalesce small TCP packets to ~4 KB
-        const minBatchBytes = this.hasReportedPlaying && this.bufferedSeconds >= 2.0 ? 4096 : 1024;
+        // Zero-delay per-packet decode until buffered >2.5s, then coalesce small TCP packets to ~4 KB
+        const minBatchBytes = this.hasReportedPlaying && this.bufferedSeconds >= 2.5 ? 4096 : 1;
         if (batchLen >= minBatchBytes) {
           await flushBatch();
         }
@@ -1072,10 +1099,12 @@ export class IosWebAudioStreamPlayer {
         };
 
         let toFetch: string[];
+        let isInitialStartupBatch = false;
         if (firstPoll) {
           firstPoll = false;
           if (seenSegments.size === 0) {
-            const keepCount = Math.min(segments.length, targetDurSec >= 7 ? 2 : 3);
+            isInitialStartupBatch = true;
+            const keepCount = Math.min(segments.length, 2);
             const startIdx = Math.max(0, segments.length - keepCount);
             for (let i = 0; i < startIdx; i++) {
               rememberSeen(segments[i]);
@@ -1088,12 +1117,7 @@ export class IosWebAudioStreamPlayer {
           toFetch = segments.filter((u) => !seenSegments.has(u));
         }
 
-        for (const segUrl of toFetch) {
-          if (this.sessionSeq !== seq || signal.aborted) break;
-
-          await this.waitBackpressure(seq, signal, 20.0);
-          if (this.sessionSeq !== seq || signal.aborted) break;
-
+        const fetchSegmentWithRetry = async (segUrl: string) => {
           let segRes: Response | null = null;
           let permanentGone = false;
           for (let attempt = 0; attempt < 3; attempt++) {
@@ -1114,6 +1138,27 @@ export class IosWebAudioStreamPlayer {
               await new Promise((r) => setTimeout(r, 250 * (attempt + 1)));
             }
           }
+          return { segRes, permanentGone };
+        };
+
+        // Pre-fire initial 2 segments in parallel so seg[0] plays immediately while seg[1] already buffers
+        const preflightPromises =
+          isInitialStartupBatch && toFetch.length > 1
+            ? toFetch.map((segUrl) => fetchSegmentWithRetry(segUrl))
+            : null;
+
+        for (let idx = 0; idx < toFetch.length; idx++) {
+          const segUrl = toFetch[idx];
+          if (this.sessionSeq !== seq || signal.aborted) break;
+
+          if (!preflightPromises) {
+            await this.waitBackpressure(seq, signal, 20.0);
+            if (this.sessionSeq !== seq || signal.aborted) break;
+          }
+
+          const { segRes, permanentGone } = preflightPromises
+            ? await preflightPromises[idx]
+            : await fetchSegmentWithRetry(segUrl);
 
           if (segRes || permanentGone) {
             rememberSeen(segUrl);
@@ -1138,6 +1183,11 @@ export class IosWebAudioStreamPlayer {
 
           const decoded = await decoder.decode(audioBytes);
           if (decoded.samplesDecoded > 0) {
+            if (this.outputReadyPromise) {
+              await this.outputReadyPromise;
+              this.outputReadyPromise = null;
+              if (this.sessionSeq !== seq || signal.aborted) break;
+            }
             totalSamples += decoded.samplesDecoded;
             this.pushPcm(decoded.channelData, decoded.sampleRate);
           }

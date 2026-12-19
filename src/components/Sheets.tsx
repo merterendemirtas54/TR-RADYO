@@ -31,7 +31,7 @@ import type {
   TvReminder,
 } from '../types/radio';
 import { formatFileSize, formatRecordingDuration } from '../utils/radioRecorder';
-import { formatDuration, PROVINCES } from '../utils/turkish';
+import { formatDuration, formatTurkishStationTags, PROVINCES } from '../utils/turkish';
 import { useScrollLock } from '../utils/scrollLock';
 
 interface SheetShellProps {
@@ -348,7 +348,7 @@ export const AlarmSheet: React.FC<AlarmSheetProps> = ({
       return filtered.slice(0, 40).map((s) => ({
         id: s.stationuuid,
         name: s.name,
-        sub: s.state || 'Radyo',
+        sub: 'Türkiye',
         isFav: favSet.has(s.stationuuid),
       }));
     } else {
@@ -1008,8 +1008,8 @@ export const StationInfoSheet: React.FC<StationInfoSheetProps> = ({
   );
 
   const rows = [
-    ['Şehir', station.state],
-    ['Tür', station.tags ? station.tags.split(',').slice(0, 4).join(', ') : ''],
+    ['Ülke', 'Türkiye'],
+    ['Tür', formatTurkishStationTags(station.tags, 4)],
     [
       'Kalite',
       [
