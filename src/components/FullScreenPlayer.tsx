@@ -221,12 +221,20 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = ({
 
         {/* Artwork & Station Identity */}
         <div className="w-full flex flex-col items-center py-4">
-          <div
-            className={`w-[min(50vw,216px)] sm:w-[236px] aspect-square rounded-[28px] overflow-hidden shadow-2xl ring-1 ring-black/10 dark:ring-white/15 transition-transform duration-300 ${
-              isPlaying ? 'scale-100' : 'scale-94 opacity-90'
-            }`}
-          >
-            <StationLogo station={station} eager className="p-3" />
+          <div className="relative flex items-center justify-center">
+            {isPlaying && !isReconnecting && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -inset-3 rounded-[36px] bg-rose-500/20 dark:bg-rose-500/25 blur-2xl animate-float-glow"
+              />
+            )}
+            <div
+              className={`relative z-10 w-[min(50vw,216px)] sm:w-[236px] aspect-square rounded-[28px] overflow-hidden shadow-2xl ring-1 ring-black/10 dark:ring-white/15 transition-transform duration-300 ${
+                isPlaying ? 'scale-100' : 'scale-94 opacity-90'
+              }`}
+            >
+              <StationLogo station={station} eager className="p-3" />
+            </div>
           </div>
 
           <h2 className="mt-5 text-2xl sm:text-3xl font-extrabold text-center tracking-tight line-clamp-1 text-balance">
@@ -343,7 +351,7 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = ({
           )}
 
           {lyricsOpen && nowPlayingSong && (
-            <div className="mt-3 w-full max-h-44 overflow-y-auto overscroll-contain rounded-2xl border border-stone-200/90 dark:border-white/15 bg-white/85 dark:bg-white/[0.06] backdrop-blur-md p-4 text-left space-y-2 shadow-lg">
+            <div className="mt-3 w-full max-h-44 overflow-y-auto overscroll-contain rounded-2xl border border-stone-200/90 dark:border-white/15 bg-white/85 dark:bg-white/[0.06] backdrop-blur-md p-4 text-left space-y-2 shadow-lg animate-slide-up">
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <div className="text-xs font-bold truncate">
@@ -447,7 +455,7 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = ({
           </div>
 
           {moreActionsOpen && (
-            <div className="rounded-2xl border border-stone-200/90 dark:border-white/12 bg-white/90 dark:bg-white/[0.08] backdrop-blur-md p-2 flex items-center justify-around gap-1">
+            <div className="rounded-2xl border border-stone-200/90 dark:border-white/12 bg-white/90 dark:bg-white/[0.08] backdrop-blur-md p-2 flex items-center justify-around gap-1 animate-slide-up">
               {onToggleDataSaver && (
                 <button
                   type="button"

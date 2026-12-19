@@ -1,4 +1,4 @@
-import type { ChartSong, MusicTrack, YouTubeVideo } from '../types/radio';
+import type { ChartSong, MusicTrack, YouTubeVideo, YouTubeVideoDetails } from '../types/radio';
 
 const NOISE_PATTERNS = [
   /\((?:official\s*(?:music\s*)?(?:video|audio|visualizer|lyric\s*video|lyrics|klip|hd|4k)|lyrics?|audio|video\s*klip|yeni\s*şarkı|prod\.?[^)]*|ft\.?[^)]*|feat\.?[^)]*|live|canlı|akustik|acoustic|explicit|hq|hd|4k|remix\s*audio)\)/gi,
@@ -94,17 +94,15 @@ export function getCachedChartTrack(song: ChartSong): MusicTrack | null {
 
 const BAD_TITLE_WORDS = /\b(1\s*saat|1\s*hour|10\s*hour|karaoke|instrumental|enstrümantal|slowed|reverb|sped\s*up|nightcore|8d\s*audio|bass\s*boosted|piano\s*cover|guitar\s*cover|cover|parody|parodi|reaction|tepki|teaser|fragman|shorts?)\b/i;
 
-function scoreCandidate(track: MusicTrack, artist?: string, title?: string): number {
-  if (!track.ytId || badYtIds.has(track.ytId)) return -9999;
-  const raw = `${track.artist} ${track.title}`.toLocaleLowerCase('tr-TR');
+function scoreRawVideo(v: YouTubeVideo, artist?: string, title?: string): number {
+  if (!v.id || badYtIds.has(v.id)) return -9999;
+  const raw = `${v.channel || ''} ${v.title || ''}`.toLocaleLowerCase('tr-TR');
   let score = 0;
 
-  // Strongly penalize unwanted long/cover/remix variants unless user asked for them
   if (BAD_TITLE_WORDS.test(raw)) score -= 80;
   if (/\bremix\b/i.test(raw) && !(title && /\bremix\b/i.test(title))) score -= 35;
   if (/\b(live|canlı\s*performans|konser)\b/i.test(raw) && !(title && /\b(live|canlı)\b/i.test(title))) score -= 20;
 
-  // Match title & artist tokens
   if (title) {
     const tLow = title.toLocaleLowerCase('tr-TR').trim();
     if (tLow && raw.includes(tLow)) score += 45;
@@ -114,12 +112,46 @@ function scoreCandidate(track: MusicTrack, artist?: string, title?: string): num
     if (firstArtist && raw.includes(firstArtist)) score += 25;
   }
 
-  // Prefer official audio / lyrics uploads (usually fastest & fewest embed restrictions)
+  // Raw YouTube upload signals (evaluated BEFORE parseMusicTitle strips suffixes)
+  if (/official\s*audio|\btopic\b/i.test(raw)) score += 18;
+  else if (/lyric|sözleri/i.test(raw)) score += 12;
+  else if (/official\s*music|official\s*video/i.test(raw)) score += 10;
+
+  if (v.duration) {
+    const parts = v.duration.split(':').map(Number);
+    if (parts.length === 2 && Number.isFinite(parts[0]) && Number.isFinite(parts[1])) {
+      const secs = parts[0] * 60 + parts[1];
+      if (secs >= 60 && secs <= 600) score += 15;
+      else if (secs > 900) score -= 50;
+    } else if (parts.length === 3) {
+      score -= 60;
+    }
+  }
+  return score;
+}
+
+function scoreCandidate(track: MusicTrack, artist?: string, title?: string): number {
+  if (!track.ytId || badYtIds.has(track.ytId)) return -9999;
+  const raw = `${track.artist} ${track.title}`.toLocaleLowerCase('tr-TR');
+  let score = 0;
+
+  if (BAD_TITLE_WORDS.test(raw)) score -= 80;
+  if (/\bremix\b/i.test(raw) && !(title && /\bremix\b/i.test(title))) score -= 35;
+  if (/\b(live|canlı\s*performans|konser)\b/i.test(raw) && !(title && /\b(live|canlı)\b/i.test(title))) score -= 20;
+
+  if (title) {
+    const tLow = title.toLocaleLowerCase('tr-TR').trim();
+    if (tLow && raw.includes(tLow)) score += 45;
+  }
+  if (artist) {
+    const firstArtist = artist.split(/[,&xX]/)[0].toLocaleLowerCase('tr-TR').trim();
+    if (firstArtist && raw.includes(firstArtist)) score += 25;
+  }
+
   if (/official\s*audio|topic/i.test(raw)) score += 18;
   else if (/lyric|sözleri/i.test(raw)) score += 12;
   else if (/official\s*music|official\s*video/i.test(raw)) score += 10;
 
-  // Reasonable song duration (1:00 to 9:59)
   if (track.duration) {
     const parts = track.duration.split(':').map(Number);
     if (parts.length === 2 && Number.isFinite(parts[0]) && Number.isFinite(parts[1])) {
@@ -148,7 +180,7 @@ function pickBestCandidate(candidates: MusicTrack[], artist?: string, title?: st
   return best;
 }
 
-export async function searchMusicTracks(query: string): Promise<MusicTrack[]> {
+async function searchMusicRawVideos(query: string): Promise<YouTubeVideo[]> {
   const clean = query.trim();
   if (!clean) return [];
   const res = await fetch(
@@ -157,10 +189,27 @@ export async function searchMusicTracks(query: string): Promise<MusicTrack[]> {
   if (!res.ok) throw new Error('music-search-failed');
   const data = (await res.json()) as { videos?: YouTubeVideo[] };
   const videos = Array.isArray(data.videos) ? data.videos : [];
-  return videos
-    .filter((v) => v && v.id && !v.isLive && !v.isShort)
-    .slice(0, 24)
-    .map(youtubeVideoToMusicTrack);
+  return videos.filter((v) => v && v.id && !v.isLive && !v.isShort).slice(0, 24);
+}
+
+function pickBestRawVideo(videos: YouTubeVideo[], artist?: string, title?: string): MusicTrack | null {
+  const valid = videos.filter((v) => v.id && !badYtIds.has(v.id));
+  if (valid.length === 0) return null;
+  let best = valid[0];
+  let bestScore = scoreRawVideo(best, artist, title);
+  for (let i = 1; i < valid.length; i++) {
+    const s = scoreRawVideo(valid[i], artist, title);
+    if (s > bestScore) {
+      bestScore = s;
+      best = valid[i];
+    }
+  }
+  return youtubeVideoToMusicTrack(best);
+}
+
+export async function searchMusicTracks(query: string): Promise<MusicTrack[]> {
+  const videos = await searchMusicRawVideos(query);
+  return videos.map(youtubeVideoToMusicTrack);
 }
 
 export async function findAlternateEmbeddableTrack(
@@ -196,8 +245,8 @@ export async function resolveFullTrackForChartSong(song: ChartSong): Promise<Mus
 
   const promise = (async () => {
     try {
-      const tracks = await searchMusicTracks(`${song.artist} ${song.title} official audio`);
-      const picked = pickBestCandidate(tracks, song.artist, song.title);
+      const rawVideos = await searchMusicRawVideos(`${song.artist} ${song.title} official audio`);
+      const picked = pickBestRawVideo(rawVideos, song.artist, song.title);
       if (picked && picked.ytId) {
         const merged: MusicTrack = {
           ...picked,
@@ -223,10 +272,18 @@ export async function resolveFullTrackForChartSong(song: ChartSong): Promise<Mus
 }
 
 /**
- * Gently warms up the top N chart songs one at a time in the background
+ * Speculatively resolves a single chart song when hovered/touched so tap-to-play is instantaneous.
+ */
+export function warmChartSong(song: ChartSong): void {
+  if (!song || getCachedChartTrack(song)) return;
+  void resolveFullTrackForChartSong(song).catch(() => {});
+}
+
+/**
+ * Gently warms up the top N chart songs with bounded 2-way concurrency
  * so tapping popular songs feels instant without competing with user actions.
  */
-export function prefetchChartTracks(songs: ChartSong[], limit = 4, shouldStop?: () => boolean): void {
+export function prefetchChartTracks(songs: ChartSong[], limit = 10, shouldStop?: () => boolean): void {
   const targets = songs.slice(0, limit).filter((s) => !getCachedChartTrack(s));
   if (targets.length === 0) return;
 
@@ -243,7 +300,7 @@ export function prefetchChartTracks(songs: ChartSong[], limit = 4, shouldStop?: 
       }
     }
   };
-  void worker();
+  void Promise.all([worker(), worker()]);
 }
 
 export async function resolveFullTrackByQuery(
@@ -255,8 +312,8 @@ export async function resolveFullTrackByQuery(
   if (cached && cached.ytId && !badYtIds.has(cached.ytId)) return cached;
 
   try {
-    const tracks = await searchMusicTracks(`${query} official audio`);
-    const picked = pickBestCandidate(tracks, meta?.artist, meta?.title);
+    const rawVideos = await searchMusicRawVideos(`${query} official audio`);
+    const picked = pickBestRawVideo(rawVideos, meta?.artist, meta?.title);
     if (picked && picked.ytId) {
       const merged: MusicTrack = {
         ...picked,
@@ -273,6 +330,53 @@ export async function resolveFullTrackByQuery(
     // ignore
   }
   return null;
+}
+
+// Fast LRU cache & hover-prewarm for YouTube Watch details + related videos
+export interface YtWatchPayload {
+  video?: YouTubeVideoDetails;
+  related?: YouTubeVideo[];
+}
+
+const ytWatchCache = new Map<string, YtWatchPayload>();
+const ytWatchInFlight = new Map<string, Promise<YtWatchPayload | null>>();
+
+export function getCachedYtWatch(videoId: string): YtWatchPayload | null {
+  return ytWatchCache.get(videoId) || null;
+}
+
+export async function fetchYtWatchCached(videoId: string): Promise<YtWatchPayload | null> {
+  if (!videoId) return null;
+  const cached = ytWatchCache.get(videoId);
+  if (cached) return cached;
+
+  const existing = ytWatchInFlight.get(videoId);
+  if (existing) return existing;
+
+  const req = fetch(`/api/youtube/watch?id=${encodeURIComponent(videoId)}`)
+    .then((res) => (res.ok ? (res.json() as Promise<YtWatchPayload>) : null))
+    .then((data) => {
+      if (data && (data.video || Array.isArray(data.related))) {
+        if (ytWatchCache.size >= 40) {
+          const oldest = ytWatchCache.keys().next().value;
+          if (oldest) ytWatchCache.delete(oldest);
+        }
+        ytWatchCache.set(videoId, data);
+      }
+      return data;
+    })
+    .catch(() => null)
+    .finally(() => {
+      ytWatchInFlight.delete(videoId);
+    });
+
+  ytWatchInFlight.set(videoId, req);
+  return req;
+}
+
+export function warmYtWatch(videoId: string): void {
+  if (!videoId || ytWatchCache.has(videoId) || ytWatchInFlight.has(videoId)) return;
+  void fetchYtWatchCached(videoId);
 }
 
 // Minimal singleton loader for the official YouTube IFrame Player API

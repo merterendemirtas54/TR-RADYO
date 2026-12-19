@@ -15,6 +15,7 @@ import {
   Youtube,
 } from 'lucide-react';
 import type { YouTubeVideo, YouTubeVideoDetails } from '../types/radio';
+import { fetchYtWatchCached, getCachedYtWatch, warmYtWatch } from '../utils/music';
 import { getStationColor, getStationMonogram } from '../utils/turkish';
 import { useScrollLock } from '../utils/scrollLock';
 
@@ -53,33 +54,39 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({
   const [descExpanded, setDescExpanded] = useState(false);
   const [useNoCookie, setUseNoCookie] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [iframeLoaded, setIframeLoaded] = useState(false);
 
   useScrollLock(Boolean(video) && !isMinimized);
 
   useEffect(() => {
+    setIframeLoaded(false);
+  }, [video?.id, useNoCookie, reloadNonce]);
+
+  useEffect(() => {
     if (!video) return;
     let cancelled = false;
-    setDetails(null);
-    setRelated([]);
     setDescExpanded(false);
     setUseNoCookie(false);
     setReloadNonce(0);
+
+    const cached = getCachedYtWatch(video.id);
+    if (cached) {
+      setDetails(cached.video || null);
+      setRelated(Array.isArray(cached.related) ? cached.related : []);
+      setLoadingWatch(false);
+      return;
+    }
+
+    setDetails(null);
+    setRelated([]);
     setLoadingWatch(true);
 
-    fetch(`/api/youtube/watch?id=${encodeURIComponent(video.id)}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then(
-        (
-          data: {
-            video?: YouTubeVideoDetails;
-            related?: YouTubeVideo[];
-          } | null
-        ) => {
-          if (cancelled || !data) return;
-          if (data.video) setDetails(data.video);
-          if (Array.isArray(data.related)) setRelated(data.related);
-        }
-      )
+    fetchYtWatchCached(video.id)
+      .then((data) => {
+        if (cancelled || !data) return;
+        if (data.video) setDetails(data.video);
+        if (Array.isArray(data.related)) setRelated(data.related);
+      })
       .catch(() => {})
       .finally(() => {
         if (!cancelled) setLoadingWatch(false);
@@ -202,6 +209,35 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({
                   : 'relative w-full aspect-video rounded-2xl overflow-hidden bg-black ring-1 ring-white/12 shadow-2xl'
               }
             >
+              {/* Crisp thumbnail shimmer placeholder fades smoothly once iframe finishes loading */}
+              <div
+                aria-hidden={iframeLoaded}
+                className={`pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center bg-[#090c14] transition-opacity duration-300 ${
+                  iframeLoaded ? 'opacity-0' : 'opacity-100'
+                }`}
+              >
+                {video.thumbnail && (
+                  <img
+                    src={video.thumbnail}
+                    alt=""
+                    referrerPolicy="no-referrer"
+                    className="absolute inset-0 w-full h-full object-cover opacity-40 blur-[2px] scale-105"
+                  />
+                )}
+                <div className="relative z-10 flex flex-col items-center gap-2.5">
+                  <div
+                    className={`${
+                      isMinimized ? 'w-7 h-7' : 'w-10 h-10'
+                    } rounded-full border-2 border-white/25 border-t-red-500 animate-spin`}
+                  />
+                  {!isMinimized && (
+                    <span className="text-xs font-semibold text-stone-200 bg-black/55 px-3 py-1 rounded-full backdrop-blur-xs">
+                      Video hazırlanıyor…
+                    </span>
+                  )}
+                </div>
+              </div>
+
               <iframe
                 key={`${video.id}-${useNoCookie ? 'nc' : 'yt'}-${reloadNonce}`}
                 src={embedSrc}
@@ -209,7 +245,10 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({
                 referrerPolicy="strict-origin-when-cross-origin"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                 allowFullScreen
-                className="w-full h-full border-0"
+                onLoad={() => setIframeLoaded(true)}
+                className={`w-full h-full border-0 transition-opacity duration-300 ${
+                  iframeLoaded ? 'opacity-100' : 'opacity-0'
+                }`}
               />
             </div>
 
@@ -442,8 +481,10 @@ export const YouTubePlayer: React.FC<YouTubePlayerProps> = ({
                     <button
                       key={item.id}
                       type="button"
+                      onPointerEnter={() => warmYtWatch(item.id)}
+                      onTouchStart={() => warmYtWatch(item.id)}
                       onClick={() => onSelectVideo(item)}
-                      className="w-full flex items-start gap-2.5 p-1.5 rounded-xl hover:bg-white/[0.07] text-left transition cursor-pointer group"
+                      className="press-card w-full flex items-start gap-2.5 p-1.5 rounded-xl hover:bg-white/[0.07] text-left cursor-pointer group"
                     >
                       <div className="relative w-36 sm:w-40 aspect-video rounded-lg overflow-hidden bg-stone-900 shrink-0">
                         <img

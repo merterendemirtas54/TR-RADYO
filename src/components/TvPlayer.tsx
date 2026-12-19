@@ -52,6 +52,9 @@ interface WebkitVideoElement extends HTMLVideoElement {
   webkitDisplayingFullscreen?: boolean;
 }
 
+// Remember per-channel whether direct HTTPS or /api/hls proxy succeeded so repeat opens connect on try #0
+const preferredTvProxyCache = new Map<string, boolean>();
+
 export const TvPlayer: React.FC<TvPlayerProps> = ({
   channel,
   channels,
@@ -89,14 +92,18 @@ export const TvPlayer: React.FC<TvPlayerProps> = ({
   const hasEverPlayedRef = useRef(false);
   const postPlayCyclesRef = useRef(0);
 
-  // Build ordered playback candidate list: HTTPS direct + proxy fallback, HTTP proxy directly
+  // Build ordered playback candidate list, prioritizing previously working transport (direct vs proxy)
   const candidates = useMemo(() => {
     if (!channel) return [];
+    const preferProxy = preferredTvProxyCache.get(channel.id) === true;
     const rawUrls = [channel.url, ...(channel.alts || [])].filter(Boolean);
     const list: { src: string; viaProxy: boolean }[] = [];
     for (const raw of rawUrls) {
       if (raw.startsWith('http://')) {
         list.push({ src: `/api/hls?url=${encodeURIComponent(raw)}`, viaProxy: true });
+      } else if (preferProxy) {
+        list.push({ src: `/api/hls?url=${encodeURIComponent(raw)}`, viaProxy: true });
+        list.push({ src: raw, viaProxy: false });
       } else {
         list.push({ src: raw, viaProxy: false });
         list.push({ src: `/api/hls?url=${encodeURIComponent(raw)}`, viaProxy: true });
@@ -260,6 +267,7 @@ export const TvPlayer: React.FC<TvPlayerProps> = ({
       stillSeconds = 0;
       stallRecoveries = 0;
       clearConnectTimer();
+      preferredTvProxyCache.set(channel.id, currentCandidate.viaProxy);
       setIsPaused(false);
       setStatus('playing');
       setErrorMsg(null);
@@ -302,7 +310,7 @@ export const TvPlayer: React.FC<TvPlayerProps> = ({
     video.addEventListener('stalled', onStalled);
     video.addEventListener('pause', onPause);
 
-    // Fast connect watchdog so dead/blocked CDN mirrors switch automatically
+    // Fast connect watchdog so dead/CORS-blocked CDN mirrors fail over cleanly
     connectTimer = window.setTimeout(() => {
       if (!destroyed && !hasStarted && !userPaused) {
         if (hlsRef.current) {
@@ -311,7 +319,7 @@ export const TvPlayer: React.FC<TvPlayerProps> = ({
         }
         advanceCandidate();
       }
-    }, 3500);
+    }, 3000);
 
     // Playback anti-freeze watchdog for both hls.js and native iOS HLS
     stallInterval = window.setInterval(() => {
@@ -375,15 +383,15 @@ export const TvPlayer: React.FC<TvPlayerProps> = ({
         backBufferLength: 15,
         liveSyncDurationCount: 2,
         liveMaxLatencyDurationCount: 6,
-        manifestLoadingTimeOut: 3500,
-        manifestLoadingMaxRetry: 2,
-        manifestLoadingRetryDelay: 200,
-        levelLoadingTimeOut: 3500,
-        levelLoadingMaxRetry: 2,
-        levelLoadingRetryDelay: 200,
-        fragLoadingTimeOut: 5000,
-        fragLoadingMaxRetry: 3,
-        fragLoadingRetryDelay: 200,
+        manifestLoadingTimeOut: 2800,
+        manifestLoadingMaxRetry: 1,
+        manifestLoadingRetryDelay: 150,
+        levelLoadingTimeOut: 3000,
+        levelLoadingMaxRetry: 1,
+        levelLoadingRetryDelay: 150,
+        fragLoadingTimeOut: 4500,
+        fragLoadingMaxRetry: 2,
+        fragLoadingRetryDelay: 150,
         nudgeOffset: 0.15,
         nudgeMaxRetry: 6,
       });
@@ -432,15 +440,19 @@ export const TvPlayer: React.FC<TvPlayerProps> = ({
     } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
       const onNativeError = () => advanceCandidate();
       const onLoadedMeta = () => startPlay();
+      const onCanPlayNative = () => startPlay();
       video.addEventListener('error', onNativeError);
       video.addEventListener('loadedmetadata', onLoadedMeta);
+      video.addEventListener('canplay', onCanPlayNative);
       video.src = currentCandidate.src;
+      video.load();
       return () => {
         destroyed = true;
         clearConnectTimer();
         if (stallInterval !== null) window.clearInterval(stallInterval);
         video.removeEventListener('error', onNativeError);
         video.removeEventListener('loadedmetadata', onLoadedMeta);
+        video.removeEventListener('canplay', onCanPlayNative);
         video.removeEventListener('playing', onPlaying);
         video.removeEventListener('timeupdate', onTimeUpdate);
         video.removeEventListener('waiting', onWaiting);
@@ -648,21 +660,31 @@ export const TvPlayer: React.FC<TvPlayerProps> = ({
             className="w-full h-full object-contain cursor-pointer"
           />
 
-          {/* Connecting / Buffering / Error Overlay */}
-          {(status === 'connecting' || status === 'buffering') && !errorMsg && (
-            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center bg-black/45 gap-2">
-              <div
-                className={`${
-                  isMinimized ? 'w-7 h-7' : 'w-11 h-11'
-                } rounded-full border-2 border-white/25 border-t-rose-500 animate-spin`}
-              />
-              {!isMinimized && (
-                <span className="text-sm font-semibold text-stone-200">
-                  {status === 'connecting' ? 'Yayın açılıyor…' : 'Yükleniyor…'}
-                </span>
-              )}
-            </div>
-          )}
+          {/* Smooth Channel Emblem & Shimmer Backdrop Overlay while Connecting / Buffering */}
+          <div
+            aria-hidden={!(status === 'connecting' || status === 'buffering') || Boolean(errorMsg)}
+            className={`pointer-events-none absolute inset-0 flex flex-col items-center justify-center bg-[#090c14]/80 backdrop-blur-xs gap-3 transition-opacity duration-300 ${
+              (status === 'connecting' || status === 'buffering') && !errorMsg
+                ? 'opacity-100'
+                : 'opacity-0'
+            }`}
+          >
+            {!isMinimized && status === 'connecting' && (
+              <div className="relative w-16 h-16 rounded-2xl overflow-hidden ring-1 ring-white/20 shadow-lg animate-float-glow animate-shimmer">
+                <TvLogo channel={channel} eager className="p-1" />
+              </div>
+            )}
+            <div
+              className={`${
+                isMinimized ? 'w-7 h-7' : 'w-8 h-8'
+              } rounded-full border-2 border-white/20 border-t-rose-500 animate-spin`}
+            />
+            {!isMinimized && (
+              <span className="text-sm font-semibold text-stone-200 tracking-tight">
+                {status === 'connecting' ? 'Yayın hazırlanıyor…' : 'Yükleniyor…'}
+              </span>
+            )}
+          </div>
 
           {status === 'error' && errorMsg && (
             <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/85 p-3 sm:p-6 text-center gap-2 sm:gap-3">
@@ -751,7 +773,7 @@ export const TvPlayer: React.FC<TvPlayerProps> = ({
           <>
             {/* Optional EPG Schedule Drawer */}
             {epgOpen && (
-              <div className="max-h-56 overflow-y-auto overscroll-contain rounded-2xl bg-white/[0.06] border border-white/[0.1] p-3 space-y-2">
+              <div className="max-h-56 overflow-y-auto overscroll-contain rounded-2xl bg-white/[0.06] border border-white/[0.1] p-3 space-y-2 animate-slide-up">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold uppercase tracking-wider text-stone-300">
                     Günün Yayın Akışı

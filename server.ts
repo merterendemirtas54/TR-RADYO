@@ -798,19 +798,7 @@ async function fetchYouTubeSearch(
     url += `&sp=${sp}`;
   }
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 12000);
-  try {
-    const response = await fetch(url, {
-      signal: controller.signal,
-      headers: YT_HEADERS,
-    });
-    clearTimeout(timeout);
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const html = await response.text();
-    const data = extractYtInitialData(html);
-    if (!data) throw new Error('ytInitialData missing');
-
+  const parseInitialSearchData = (data: Record<string, unknown>) => {
     const contents =
       (
         data.contents as {
@@ -832,6 +820,63 @@ async function fetchYouTubeSearch(
       new Set<string>(),
       new Set<string>()
     );
+    return { videos, channels, shorts, continuation: nextContinuation };
+  };
+
+  const fetchViaInnerTube = async () => {
+    const innerCtrl = new AbortController();
+    const innerTimer = setTimeout(() => innerCtrl.abort(), 8000);
+    try {
+      const innerRes = await fetch('https://www.youtube.com/youtubei/v1/search?prettyPrint=false', {
+        method: 'POST',
+        signal: innerCtrl.signal,
+        headers: { ...YT_HEADERS, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          context: { client: { clientName: 'WEB', clientVersion: '2.20250101.00.00', hl: 'tr', gl: 'TR' } },
+          query: effectiveQuery,
+          ...(sp ? { params: decodeURIComponent(sp) } : {}),
+        }),
+      });
+      clearTimeout(innerTimer);
+      if (!innerRes.ok) throw new Error(`InnerTube HTTP ${innerRes.status}`);
+      const json = (await innerRes.json()) as Record<string, unknown>;
+      return parseInitialSearchData(json);
+    } catch (err) {
+      clearTimeout(innerTimer);
+      throw err;
+    }
+  };
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 9000);
+  try {
+    let parsed: {
+      videos: YouTubeVideoItem[];
+      channels: YouTubeChannelItem[];
+      shorts: YouTubeVideoItem[];
+      continuation?: string;
+    } | null = null;
+
+    try {
+      const response = await fetch(url, {
+        signal: controller.signal,
+        headers: YT_HEADERS,
+      });
+      clearTimeout(timeout);
+      if (response.ok) {
+        const html = await response.text();
+        const data = extractYtInitialData(html);
+        if (data) {
+          parsed = parseInitialSearchData(data);
+        }
+      }
+    } catch {
+      clearTimeout(timeout);
+    }
+
+    if (!parsed || (parsed.videos.length === 0 && parsed.channels.length === 0 && parsed.shorts.length === 0)) {
+      parsed = await fetchViaInnerTube();
+    }
 
     if (ytSearchCache.size > 100) {
       const oldestKey = ytSearchCache.keys().next().value;
@@ -839,16 +884,16 @@ async function fetchYouTubeSearch(
     }
     ytSearchCache.set(cacheKey, {
       timestamp: Date.now(),
-      videos,
-      channels,
-      shorts,
-      continuation: nextContinuation,
+      videos: parsed.videos,
+      channels: parsed.channels,
+      shorts: parsed.shorts,
+      continuation: parsed.continuation,
     });
     return {
-      videos: type === 'shorts' ? shorts : videos,
-      channels: type === 'shorts' ? [] : channels,
-      shorts,
-      continuation: nextContinuation,
+      videos: type === 'shorts' ? parsed.shorts : parsed.videos,
+      channels: type === 'shorts' ? [] : parsed.channels,
+      shorts: parsed.shorts,
+      continuation: parsed.continuation,
     };
   } catch (err) {
     clearTimeout(timeout);
@@ -1380,7 +1425,9 @@ async function startServer() {
     }
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 6500);
+    const timeout = setTimeout(() => controller.abort(), 7500);
+    req.socket?.setKeepAlive?.(true, 10000);
+    res.socket?.setKeepAlive?.(true, 10000);
     res.on('close', () => {
       clearTimeout(timeout);
       if (!res.writableEnded) controller.abort();
@@ -1465,11 +1512,11 @@ async function startServer() {
 
       const reader = upstream.body.getReader();
       try {
-        while (!controller.signal.aborted) {
+        while (!controller.signal.aborted && !res.writableEnded && !res.destroyed) {
           let chunkTimer: ReturnType<typeof setTimeout> | undefined;
           const readPromise = reader.read();
           const stallPromise = new Promise<{ value?: Uint8Array; done: boolean }>((_, reject) => {
-            chunkTimer = setTimeout(() => reject(new Error('hls-chunk-stall')), 8000);
+            chunkTimer = setTimeout(() => reject(new Error('hls-chunk-stall')), 12000);
           });
 
           let result: { value?: Uint8Array; done: boolean };
@@ -1480,10 +1527,18 @@ async function startServer() {
           }
 
           if (result.done) break;
-          if (result.value) {
+          if (result.value && !res.writableEnded && !res.destroyed) {
             const ok = res.write(result.value);
             if (!ok) {
-              await new Promise<void>((resolve) => res.once('drain', resolve));
+              await new Promise<void>((resolve) => {
+                const onDone = () => {
+                  res.off('drain', onDone);
+                  res.off('close', onDone);
+                  resolve();
+                };
+                res.once('drain', onDone);
+                res.once('close', onDone);
+              });
             }
           }
         }
@@ -1841,6 +1896,8 @@ async function startServer() {
     }
 
     const controller = new AbortController();
+    req.socket?.setKeepAlive?.(true, 10000);
+    res.socket?.setKeepAlive?.(true, 10000);
     res.on('close', () => {
       if (!res.writableEnded) controller.abort();
     });
@@ -1849,7 +1906,7 @@ async function startServer() {
       const connectController = new AbortController();
       const onParentAbort = () => connectController.abort();
       controller.signal.addEventListener('abort', onParentAbort, { once: true });
-      const connectTimer = setTimeout(() => connectController.abort(), 5500);
+      const connectTimer = setTimeout(() => connectController.abort(), 7000);
 
       let upstream: Response;
       try {
@@ -1859,6 +1916,7 @@ async function startServer() {
           headers: {
             'User-Agent': 'Lavf/60.16.100',
             Accept: '*/*',
+            Connection: 'keep-alive',
             'Icy-MetaData': '0',
           },
         });
@@ -1876,9 +1934,23 @@ async function startServer() {
         (ct.includes('scpls') || ct.includes('mpegurl') || /\.(pls|m3u)(\?|$)/i.test(finalSafe.pathname))
       ) {
         const text = await upstream.text();
-        const match = text.match(/https?:\/\/[^\s"'<>]+/i);
-        if (match) {
-          const nextSafe = isSafePublicUrl(match[0]);
+        const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        let pickedUrl: string | null = null;
+        for (const line of lines) {
+          if (line.startsWith('#')) continue;
+          const plsMatch = /^File\d+=(https?:\/\/[^\s"'<>]+)/i.exec(line);
+          if (plsMatch) {
+            pickedUrl = plsMatch[1];
+            break;
+          }
+          const directMatch = /^(https?:\/\/[^\s"'<>]+)/i.exec(line);
+          if (directMatch) {
+            pickedUrl = directMatch[1];
+            break;
+          }
+        }
+        if (pickedUrl) {
+          const nextSafe = isSafePublicUrl(pickedUrl);
           if (nextSafe) return openUpstream(nextSafe, depth + 1);
         }
         return null;
@@ -1907,11 +1979,11 @@ async function startServer() {
       const reader = upstream.body.getReader();
       const pump = async () => {
         try {
-          while (!controller.signal.aborted) {
+          while (!controller.signal.aborted && !res.writableEnded && !res.destroyed) {
             let chunkTimer: ReturnType<typeof setTimeout> | undefined;
             const readPromise = reader.read();
             const timeoutPromise = new Promise<{ value?: Uint8Array; done: boolean }>((_, reject) => {
-              chunkTimer = setTimeout(() => reject(new Error('upstream-stall')), 12000);
+              chunkTimer = setTimeout(() => reject(new Error('upstream-stall')), 20000);
             });
 
             let result: { value?: Uint8Array; done: boolean };
@@ -1922,10 +1994,18 @@ async function startServer() {
             }
 
             if (result.done) break;
-            if (result.value) {
+            if (result.value && !res.writableEnded && !res.destroyed) {
               const ok = res.write(result.value);
               if (!ok) {
-                await new Promise<void>((resolve) => res.once('drain', resolve));
+                await new Promise<void>((resolve) => {
+                  const onDone = () => {
+                    res.off('drain', onDone);
+                    res.off('close', onDone);
+                    resolve();
+                  };
+                  res.once('drain', onDone);
+                  res.once('close', onDone);
+                });
               }
             }
           }

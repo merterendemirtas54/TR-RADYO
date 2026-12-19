@@ -65,7 +65,7 @@ import { TvLogo } from './components/TvLogo';
 import { TvPlayer } from './components/TvPlayer';
 import { YouTubePlayer } from './components/YouTubePlayer';
 import { useCloudSync, type SyncablePreferences } from './hooks/useCloudSync';
-import { resolveFullTrackByQuery } from './utils/music';
+import { resolveFullTrackByQuery, warmYtWatch } from './utils/music';
 import type {
   AccentColor,
   AlarmConfig,
@@ -528,12 +528,17 @@ export default function App() {
     stopKeepaliveAudio();
   }, [stopKeepaliveAudio]);
 
+  const knownBypassProxyRef = useRef<Set<string>>(new Set());
+
   const shouldUseEqProxy = useCallback((stationUuid?: string) => {
-    if (stationUuid && bypassProxyStationRef.current === stationUuid) return false;
+    if (stationUuid && (bypassProxyStationRef.current === stationUuid || knownBypassProxyRef.current.has(stationUuid))) {
+      return false;
+    }
     return true;
   }, []);
 
   const proxyErrorCountRef = useRef(0);
+  const initialConnectPendingRef = useRef(false);
 
   const applyFilterGains = useCallback((gains: number[]) => {
     const ctx = audioCtxRef.current;
@@ -1846,24 +1851,29 @@ export default function App() {
         audio.preload = 'auto';
         const hls = new Hls({
           enableWorker: true,
-          lowLatencyMode: true,
+          lowLatencyMode: false,
           startFragPrefetch: true,
-          maxBufferLength: dataSaverMode ? 10 : 24,
-          maxMaxBufferLength: dataSaverMode ? 20 : 50,
+          maxBufferLength: dataSaverMode ? 16 : 32,
+          maxMaxBufferLength: dataSaverMode ? 32 : 64,
           backBufferLength: dataSaverMode ? 10 : 20,
-          liveSyncDurationCount: 2,
-          manifestLoadingTimeOut: 4000,
-          manifestLoadingMaxRetry: 3,
-          manifestLoadingRetryDelay: 200,
-          levelLoadingTimeOut: 4000,
-          levelLoadingMaxRetry: 3,
-          levelLoadingRetryDelay: 200,
-          fragLoadingTimeOut: 6000,
-          fragLoadingMaxRetry: 3,
-          fragLoadingRetryDelay: 200,
-          nudgeOffset: 0.15,
-          nudgeMaxRetry: 8,
+          liveSyncDurationCount: 3,
+          liveMaxLatencyDurationCount: 8,
+          maxBufferHole: 0.5,
+          highBufferWatchdogPeriod: 2,
+          manifestLoadingTimeOut: 6000,
+          manifestLoadingMaxRetry: 4,
+          manifestLoadingRetryDelay: 300,
+          levelLoadingTimeOut: 6000,
+          levelLoadingMaxRetry: 4,
+          levelLoadingRetryDelay: 300,
+          fragLoadingTimeOut: 9000,
+          fragLoadingMaxRetry: 5,
+          fragLoadingRetryDelay: 300,
+          nudgeOffset: 0.2,
+          nudgeMaxRetry: 10,
         });
+        let hlsNetworkRecoverCount = 0;
+        let lastHlsRecoverAt = 0;
         radioHlsRef.current = hls;
         hls.attachMedia(audio);
         hls.on(Hls.Events.MEDIA_ATTACHED, () => {
@@ -1895,7 +1905,54 @@ export default function App() {
         });
         hls.on(Hls.Events.ERROR, (_evt, data) => {
           if (radioHlsRef.current !== hls) return;
-          if (!data.fatal) return;
+          if (!data.fatal) {
+            if (
+              data.details === Hls.ErrorDetails.BUFFER_STALLED_ERROR ||
+              data.details === Hls.ErrorDetails.BUFFER_NUDGE_ON_STALL ||
+              data.details === Hls.ErrorDetails.BUFFER_SEEK_OVER_HOLE
+            ) {
+              const now = Date.now();
+              if (now - lastHlsRecoverAt > 1200) {
+                lastHlsRecoverAt = now;
+                try {
+                  const buf = audio.buffered;
+                  const t = audio.currentTime;
+                  for (let i = 0; i < buf.length; i++) {
+                    const start = buf.start(i);
+                    const end = buf.end(i);
+                    if (t < start && start - t <= 2.5) {
+                      audio.currentTime = start + 0.05;
+                      break;
+                    }
+                    if (t >= start && t <= end && end - t < 0.2 && i + 1 < buf.length) {
+                      audio.currentTime = buf.start(i + 1) + 0.05;
+                      break;
+                    }
+                  }
+                } catch {
+                  // ignore
+                }
+                try {
+                  hls.startLoad();
+                } catch {
+                  // ignore
+                }
+                if (wantPlayingRef.current && audio.paused) {
+                  audio.play().catch(() => {});
+                }
+              }
+            }
+            return;
+          }
+          if (data.type === Hls.ErrorTypes.NETWORK_ERROR && hlsNetworkRecoverCount < 1) {
+            hlsNetworkRecoverCount += 1;
+            try {
+              hls.startLoad();
+              return;
+            } catch {
+              // fall through
+            }
+          }
           if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
             try {
               hls.recoverMediaError();
@@ -1915,6 +1972,7 @@ export default function App() {
       destroyRadioHls();
       audio.preload = 'auto';
       audio.src = playableUrl;
+      audio.load();
       if (autoPlay) {
         audio.play().catch((err: unknown) => {
           const errName =
@@ -2154,6 +2212,7 @@ export default function App() {
       proxyErrorCountRef.current = 0;
       const nextUseEqProxy = shouldUseEqProxy(station.stationuuid);
       wantPlayingRef.current = true;
+      initialConnectPendingRef.current = true;
       retriesRef.current = 0;
       reconnectingRef.current = false;
       uiReconnectingRef.current = false;
@@ -2697,6 +2756,7 @@ export default function App() {
         reconnectingRef.current = false;
         uiReconnectingRef.current = false;
         bypassProxyStationRef.current = st.stationuuid;
+        knownBypassProxyRef.current.add(st.stationuuid);
         destroyRadioHls();
         stopWebAudioEqStream();
         try {
@@ -2773,7 +2833,49 @@ export default function App() {
       }, delayMs);
     };
 
+    let waitingUiTimer: number | null = null;
+
+    const getBufferedAheadSeconds = () => {
+      try {
+        const buf = audio.buffered;
+        const t = audio.currentTime;
+        for (let i = 0; i < buf.length; i++) {
+          const start = buf.start(i);
+          const end = buf.end(i);
+          if (t >= start - 0.35 && t <= end) {
+            return Math.max(0, end - Math.max(t, start));
+          }
+        }
+      } catch {
+        // ignore
+      }
+      return 0;
+    };
+
+    const nudgeAudioIntoBuffer = () => {
+      try {
+        const buf = audio.buffered;
+        const t = audio.currentTime;
+        for (let i = 0; i < buf.length; i++) {
+          const start = buf.start(i);
+          const end = buf.end(i);
+          if (t < start && start - t <= 2.5 && end - start > 0.15) {
+            audio.currentTime = start + 0.05;
+            return true;
+          }
+        }
+      } catch {
+        // ignore
+      }
+      return false;
+    };
+
     const markPlayingFlow = () => {
+      if (waitingUiTimer !== null) {
+        window.clearTimeout(waitingUiTimer);
+        waitingUiTimer = null;
+      }
+      initialConnectPendingRef.current = false;
       reconnectingRef.current = false;
       uiReconnectingRef.current = false;
       stillSeconds = 0;
@@ -2817,19 +2919,27 @@ export default function App() {
       }
     };
     const onPause = () => {
+      if (waitingUiTimer !== null) {
+        window.clearTimeout(waitingUiTimer);
+        waitingUiTimer = null;
+      }
       setIsPlaying(false);
       bufferingRef.current = false;
       setIsBuffering(false);
       if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
     };
     const onWaiting = () => {
-      if (!bufferingRef.current) {
-        bufferingRef.current = true;
-        setIsBuffering(true);
-      }
-      if (!reconnectingRef.current && !uiReconnectingRef.current) {
-        setPlayerStatusLabel('Yükleniyor…');
-      }
+      if (waitingUiTimer !== null) return;
+      waitingUiTimer = window.setTimeout(() => {
+        waitingUiTimer = null;
+        if (!audio.paused && audio.readyState < 3 && !bufferingRef.current) {
+          bufferingRef.current = true;
+          setIsBuffering(true);
+          if (!reconnectingRef.current && !uiReconnectingRef.current) {
+            setPlayerStatusLabel('Yükleniyor…');
+          }
+        }
+      }, 350);
     };
     const onStalled = () => {
       if (!audio.paused) {
@@ -2873,7 +2983,11 @@ export default function App() {
         lastTimeUpdateVal = -1;
         if (wantPlayingRef.current && !reconnectTimerRef.current) {
           pausedStuckSeconds += 1;
-          if (pausedStuckSeconds >= 6) {
+          if (pausedStuckSeconds === 2 && getBufferedAheadSeconds() >= 0.8) {
+            audio.play().catch(() => {});
+          }
+          const threshold = initialConnectPendingRef.current ? 4 : 6;
+          if (pausedStuckSeconds >= threshold) {
             pausedStuckSeconds = 0;
             reconnect();
           }
@@ -2887,6 +3001,20 @@ export default function App() {
       const isAdvancing = lastTime >= 0 ? t > lastTime + 0.05 : t > 0 && audio.readyState >= 2;
       if (!isAdvancing) {
         stillSeconds += 1;
+        const bufferedAhead = getBufferedAheadSeconds();
+        if (stillSeconds === 2) {
+          nudgeAudioIntoBuffer();
+        }
+        if (stillSeconds === 3 && wantPlayingRef.current) {
+          try {
+            radioHlsRef.current?.startLoad();
+          } catch {
+            // ignore
+          }
+          if (bufferedAhead >= 0.6) {
+            audio.play().catch(() => {});
+          }
+        }
         if (stillSeconds >= 2 && !bufferingRef.current) {
           bufferingRef.current = true;
           setIsBuffering(true);
@@ -2894,7 +3022,12 @@ export default function App() {
             setPlayerStatusLabel('Tamponlanıyor…');
           }
         }
-        if (stillSeconds >= 8) {
+        const stallLimit = initialConnectPendingRef.current
+          ? 4
+          : bufferedAhead >= 2.0
+            ? 12
+            : 8;
+        if (stillSeconds >= stallLimit) {
           reconnect();
         }
       } else {
@@ -2939,6 +3072,10 @@ export default function App() {
     window.addEventListener('online', onOnline);
 
     return () => {
+      if (waitingUiTimer !== null) {
+        window.clearTimeout(waitingUiTimer);
+        waitingUiTimer = null;
+      }
       stopWebAudioEqStream();
       iosPlayerRef.current?.detachOutput();
       destroyRadioHls();
@@ -4486,6 +4623,7 @@ export default function App() {
             </div>
           )}
 
+          <div key={activeTab} className="animate-tab-enter">
           {activeTab === 'more' ? (
             <div className="max-w-2xl mx-auto space-y-4">
               <div>
@@ -5027,7 +5165,9 @@ export default function App() {
                           return (
                             <div
                               key={video.id}
-                              className={`group rounded-2xl overflow-hidden border transition-colors flex flex-col ${
+                              onPointerEnter={() => warmYtWatch(video.id)}
+                              onTouchStart={() => warmYtWatch(video.id)}
+                              className={`press-card group rounded-2xl overflow-hidden border transition-colors flex flex-col ${
                                 isActive
                                   ? 'bg-rose-50/90 dark:bg-rose-500/[0.11] border-red-500/50 shadow-xs'
                                   : 'bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08] hover:border-stone-300 dark:hover:border-white/20 shadow-xs'
@@ -5353,7 +5493,9 @@ export default function App() {
                             return (
                               <div
                                 key={video.id}
-                                className={`group rounded-2xl overflow-hidden border transition-colors flex flex-col ${
+                                onPointerEnter={() => warmYtWatch(video.id)}
+                                onTouchStart={() => warmYtWatch(video.id)}
+                                className={`press-card group rounded-2xl overflow-hidden border transition-colors flex flex-col ${
                                   isActive
                                     ? 'bg-rose-50/90 dark:bg-rose-500/[0.11] border-red-500/50 shadow-xs'
                                     : 'bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08] hover:border-stone-300 dark:hover:border-white/20 shadow-xs'
@@ -6321,6 +6463,7 @@ export default function App() {
               )}
             </div>
           )}
+          </div>
         </main>
       </div>
 
@@ -6346,13 +6489,21 @@ export default function App() {
             </div>
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-1.5 text-[11px] font-semibold text-stone-500 dark:text-stone-400 truncate tabular-nums">
-                {(isPlaying || isBuffering || isReconnecting) && (
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full animate-pulse shrink-0 ${
-                      isBuffering || isReconnecting ? 'bg-amber-500' : 'bg-rose-600'
-                    }`}
-                  />
-                )}
+                {isBuffering || isReconnecting ? (
+                  <span className="w-1.5 h-1.5 rounded-full animate-pulse shrink-0 bg-amber-500" />
+                ) : isPlaying ? (
+                  <span className="flex items-end gap-0.5 h-2.5 shrink-0" aria-hidden="true">
+                    <span className="eq-bar w-0.5 h-1.5 rounded-full bg-rose-600 dark:bg-rose-400" />
+                    <span
+                      className="eq-bar w-0.5 h-2.5 rounded-full bg-rose-600 dark:bg-rose-400"
+                      style={{ animationDelay: '-0.3s' }}
+                    />
+                    <span
+                      className="eq-bar w-0.5 h-1.5 rounded-full bg-rose-600 dark:bg-rose-400"
+                      style={{ animationDelay: '-0.6s' }}
+                    />
+                  </span>
+                ) : null}
                 <span
                   className={`truncate ${
                     isBuffering || isReconnecting
@@ -6604,11 +6755,23 @@ export default function App() {
               }`}
             >
               <div className="relative flex items-center justify-center">
-                <Icon className="w-[19px] h-[19px] transition-transform" />
+                <Icon
+                  className={`w-[19px] h-[19px] transition-transform duration-200 ${
+                    active ? 'scale-110 -translate-y-[1px]' : ''
+                  }`}
+                />
               </div>
               <span className="text-[10.5px] leading-none tracking-tight truncate max-w-full">
                 {tab.label}
               </span>
+              {active && (
+                <span
+                  aria-hidden="true"
+                  className={`absolute top-0.5 w-4 h-0.5 rounded-full transition-opacity ${
+                    tab.id === 'youtube' ? 'bg-red-500' : 'bg-rose-500'
+                  }`}
+                />
+              )}
             </button>
           );
         })}
@@ -6906,7 +7069,7 @@ export default function App() {
             hasMiniPlayer
               ? 'bottom-[calc(8.2rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-24'
               : 'bottom-[calc(4.6rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-8'
-          } z-[60] max-w-[90vw] truncate rounded-full bg-slate-900 dark:bg-white text-white dark:text-slate-900 px-5 py-2.5 text-sm font-semibold shadow-xl`}
+          } z-[60] max-w-[90vw] truncate rounded-full bg-slate-900 dark:bg-white text-white dark:text-slate-900 px-5 py-2.5 text-sm font-semibold shadow-xl animate-slide-up`}
         >
           {toastMessage}
         </div>

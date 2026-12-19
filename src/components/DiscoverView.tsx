@@ -28,6 +28,7 @@ import {
   prefetchChartTracks,
   resolveFullTrackForChartSong,
   searchMusicTracks,
+  warmChartSong,
 } from '../utils/music';
 
 
@@ -133,8 +134,8 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
           setChartsLoading(false);
           if (list.length > 0) {
             prefetchTimer = window.setTimeout(() => {
-              if (!cancelled) prefetchChartTracks(list, 4, () => cancelled);
-            }, 900);
+              if (!cancelled) prefetchChartTracks(list, 10, () => cancelled);
+            }, 650);
           }
         }
       })
@@ -344,9 +345,9 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
         </div>
       </div>
 
-      {/* Sub-view 1: Spotify-like Müzik Hub */}
+      {/* Sub-view 1: Müzik Hub */}
       {subTab === 'music' && (
-        <div className="space-y-4">
+        <div key="music-hub" className="space-y-4 animate-tab-enter">
           {/* Music Search Bar */}
           <div className="relative">
             <form
@@ -521,6 +522,8 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                     return (
                       <div
                         key={song.id}
+                        onPointerEnter={() => warmChartSong(song)}
+                        onTouchStart={() => warmChartSong(song)}
                         className={`press-card rounded-2xl p-2.5 border flex items-center gap-2.5 ${
                           active
                             ? 'bg-rose-50/90 dark:bg-rose-500/[0.11] border-rose-500/50 shadow-xs'
@@ -706,7 +709,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
       {/* Sub-view 2: Arşivim (Listelerim, Beğenilen Şarkılar, Şarkı Geçmişi) */}
       {subTab === 'archive' && (
         activePlaylist ? (
-          <div className="space-y-3">
+          <div key="archive-playlist" className="space-y-3 animate-tab-enter">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl p-4 border bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08]">
               <div className="flex items-center gap-3 min-w-0">
                 <button
@@ -790,7 +793,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
             )}
           </div>
         ) : (
-          <div className="space-y-5">
+          <div key="archive-root" className="space-y-5 animate-tab-enter">
             {/* Beğenilen Şarkılar */}
             <div className="max-w-md">
               <button

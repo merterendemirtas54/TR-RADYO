@@ -1182,10 +1182,25 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
             </button>
 
             <div className="text-center min-w-0 px-2">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400">
-                {track.source === 'youtube' && !previewFallbackActive
-                  ? 'Müzik Çalıyor'
-                  : '30 sn Önizleme'}
+              <div className="text-[11px] font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400 inline-flex items-center justify-center gap-1.5">
+                {isPlaying && !isBuffering && (
+                  <span className="flex items-end gap-0.5 h-2.5 shrink-0" aria-hidden="true">
+                    <span className="eq-bar w-0.5 h-1.5 rounded-full bg-rose-600 dark:bg-rose-400" />
+                    <span
+                      className="eq-bar w-0.5 h-2.5 rounded-full bg-rose-600 dark:bg-rose-400"
+                      style={{ animationDelay: '-0.3s' }}
+                    />
+                    <span
+                      className="eq-bar w-0.5 h-1.5 rounded-full bg-rose-600 dark:bg-rose-400"
+                      style={{ animationDelay: '-0.6s' }}
+                    />
+                  </span>
+                )}
+                <span>
+                  {track.source === 'youtube' && !previewFallbackActive
+                    ? 'Müzik Çalıyor'
+                    : '30 sn Önizleme'}
+                </span>
               </div>
               <div className="text-xs text-stone-500 dark:text-stone-400 truncate">
                 Sıra {currentIndex + 1} / {queue.length}
@@ -1251,29 +1266,39 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         >
           {/* Artwork Frame (shown in mini-bar and expanded Kapak/Preview mode) */}
           {!shouldShowYtOverlay && (
-            <div
-              onClick={() => {
-                if (!isExpanded) onToggleExpand(true);
-              }}
-              className={
-                isExpanded
-                  ? 'relative mx-auto mt-1 shrink-0 overflow-hidden rounded-3xl shadow-2xl ring-1 ring-black/10 dark:ring-white/15 bg-black w-[min(64vw,268px)] aspect-square'
-                  : 'relative w-12 h-12 rounded-xl overflow-hidden shrink-0 ring-1 ring-black/10 dark:ring-white/15 bg-black cursor-pointer'
-              }
-            >
-              <div className="relative z-10 w-full h-full">
-                {track.artwork ? (
-                  <img
-                    src={track.artwork}
-                    alt={track.title}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <div className="w-full h-full bg-rose-600/20 text-rose-600 flex items-center justify-center">
-                    <Music2 className={isExpanded ? 'w-14 h-14' : 'w-5 h-5'} />
-                  </div>
-                )}
+            <div className={isExpanded ? 'relative mx-auto mt-1 shrink-0 flex items-center justify-center' : 'relative shrink-0'}>
+              {isExpanded && isPlaying && !isBuffering && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -inset-3 rounded-[34px] bg-rose-500/20 dark:bg-rose-500/25 blur-2xl animate-float-glow"
+                />
+              )}
+              <div
+                onClick={() => {
+                  if (!isExpanded) onToggleExpand(true);
+                }}
+                className={
+                  isExpanded
+                    ? `relative z-10 overflow-hidden rounded-3xl shadow-2xl ring-1 ring-black/10 dark:ring-white/15 bg-black w-[min(64vw,268px)] aspect-square transition-transform duration-300 ${
+                        isPlaying ? 'scale-100' : 'scale-[0.95] opacity-90'
+                      }`
+                    : 'relative w-12 h-12 rounded-xl overflow-hidden shrink-0 ring-1 ring-black/10 dark:ring-white/15 bg-black cursor-pointer'
+                }
+              >
+                <div className="relative z-10 w-full h-full">
+                  {track.artwork ? (
+                    <img
+                      src={track.artwork}
+                      alt={track.title}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <div className="w-full h-full bg-rose-600/20 text-rose-600 flex items-center justify-center">
+                      <Music2 className={isExpanded ? 'w-14 h-14' : 'w-5 h-5'} />
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           )}
@@ -1536,7 +1561,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
               {/* Lyrics Drawer */}
               {drawer === 'lyrics' && (
-                <div className="rounded-2xl border border-stone-200/90 dark:border-white/[0.09] bg-white/85 dark:bg-[#10141e] p-4 space-y-3 max-h-60 overflow-y-auto">
+                <div className="rounded-2xl border border-stone-200/90 dark:border-white/[0.09] bg-white/85 dark:bg-[#10141e] p-4 space-y-3 max-h-60 overflow-y-auto animate-slide-up">
                   {lyricsLoading ? (
                     <p className="text-xs text-stone-500 dark:text-stone-400">
                       Şarkı sözleri yükleniyor…
@@ -1575,7 +1600,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
               {/* Queue Drawer */}
               {drawer === 'queue' && (
-                <div className="rounded-2xl border border-stone-200/90 dark:border-white/[0.09] bg-white/85 dark:bg-[#10141e] p-3 space-y-2 max-h-60 overflow-y-auto">
+                <div className="rounded-2xl border border-stone-200/90 dark:border-white/[0.09] bg-white/85 dark:bg-[#10141e] p-3 space-y-2 max-h-60 overflow-y-auto animate-slide-up">
                   <div className="flex items-center justify-between px-1">
                     <span className="text-xs font-bold text-stone-500 dark:text-stone-400">
                       Çalma Sırası
@@ -1691,14 +1716,14 @@ export const PlaylistPickerSheet: React.FC<PlaylistPickerSheetProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[85] bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-[85] bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in"
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Çalma listesine ekle"
-        className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#10141e] border border-stone-200 dark:border-white/10 shadow-2xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4"
+        className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#10141e] border border-stone-200 dark:border-white/10 shadow-2xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4 animate-slide-up"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between gap-3">

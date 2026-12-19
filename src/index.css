@@ -166,6 +166,43 @@
   }
 }
 
+@keyframes tabEnter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes floatGlow {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 0.78;
+    transform: scale(1.04);
+  }
+}
+
+@keyframes shimmerSweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes heartPop {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.26); }
+  100% { transform: scale(1); }
+}
+
 .animate-fade-in {
   animation: fadeIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
@@ -178,8 +215,32 @@
   animation: scaleIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+.animate-tab-enter {
+  animation: tabEnter 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
 .animate-pulse-glow {
   animation: pulseGlow 2.2s ease-in-out infinite;
+}
+
+.animate-float-glow {
+  animation: floatGlow 3.6s ease-in-out infinite;
+}
+
+.animate-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+.animate-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.12), transparent);
+  animation: shimmerSweep 1.5s ease-in-out infinite;
+}
+
+.animate-heart-pop {
+  animation: heartPop 0.28s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .press-card {
