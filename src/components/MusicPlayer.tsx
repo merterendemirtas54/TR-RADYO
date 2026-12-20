@@ -49,6 +49,40 @@ import {
 import { iosMusicEqPlayer } from '../utils/iosMusicEqPlayer';
 import { useScrollLock } from '../utils/scrollLock';
 
+interface SyncedLyricLine {
+  time: number;
+  text: string;
+}
+
+function parseLrcLines(lrc: string): SyncedLyricLine[] {
+  if (!lrc) return [];
+  const out: SyncedLyricLine[] = [];
+  const timeTagRe = /\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]/g;
+  for (const rawLine of lrc.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const matches: number[] = [];
+    let m: RegExpExecArray | null;
+    timeTagRe.lastIndex = 0;
+    while ((m = timeTagRe.exec(line)) !== null) {
+      const min = Number(m[1]);
+      const sec = Number(m[2]);
+      const fracRaw = m[3] || '';
+      const frac = fracRaw ? Number(fracRaw) / Math.pow(10, fracRaw.length) : 0;
+      const t = min * 60 + sec + frac;
+      if (Number.isFinite(t)) matches.push(t);
+    }
+    if (matches.length === 0) continue;
+    const text = line.replace(/\[\d{1,2}:\d{2}(?:\.\d{1,3})?\]/g, '').trim();
+    if (!text) continue;
+    for (const time of matches) {
+      out.push({ time, text });
+    }
+  }
+  out.sort((a, b) => a.time - b.time);
+  return out;
+}
+
 export type MusicRepeatMode = 'off' | 'all' | 'one';
 
 interface MusicPlayerProps {
@@ -127,6 +161,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const [muted, setMuted] = useState(false);
   const [drawer, setDrawer] = useState<'none' | 'queue' | 'lyrics'>('none');
   const [lyricsText, setLyricsText] = useState('');
+  const [syncedLines, setSyncedLines] = useState<SyncedLyricLine[]>([]);
   const [lyricsLoading, setLyricsLoading] = useState(false);
   const [lyricsForKey, setLyricsForKey] = useState('');
   const [seekingValue, setSeekingValue] = useState<number | null>(null);
@@ -175,6 +210,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
   const activeDirectUrlRef = useRef<string>('');
   const streamGenRef = useRef(0);
   const lastNativeTrackIdRef = useRef<string>('');
+  const ytAutoplayRetriesRef = useRef(0);
+  const lyricsBoxRef = useRef<HTMLDivElement | null>(null);
+  const activeLyricLineRef = useRef<HTMLButtonElement | null>(null);
+  const lyricsUserScrollUntilRef = useRef(0);
   const shouldYtYieldToNative = useCallback(() => {
     if (!trackRef.current || trackRef.current.source === 'preview') return true;
     return (
@@ -279,6 +318,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     pendingResumeTimeRef.current = null;
     wasPlayingWhenHiddenRef.current = false;
     videoStartedOnceRef.current = false;
+    ytAutoplayRetriesRef.current = 0;
     activeDirectUrlRef.current = '';
     if (!track) {
       hasUnlockedYtGestureRef.current = false;
@@ -315,7 +355,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         directStreamStatusRef.current = 'loading';
       }
     }
-  }, [track?.id, track?.ytId, isAppleMobile]);
+  }, [track?.id, isAppleMobile]);
 
   // Prefetch next track's direct background audio stream so lock-screen song changes never stall
   useEffect(() => {
@@ -568,7 +608,6 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
       iosEqActiveRef.current = false;
       setIosEqActive(false);
-      stopSharedKeepaliveAudio();
 
       switchingNativeSrcRef.current = true;
       activeDirectUrlRef.current = url;
@@ -608,11 +647,31 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                 switchingNativeSrcRef.current = false;
               }
             })
-            .catch(() => {
-              if (!isStale()) {
-                switchingNativeSrcRef.current = false;
-                setIsBuffering(false);
+            .catch((err: unknown) => {
+              if (isStale()) return;
+              const name = err instanceof Error ? err.name : '';
+              if (name === 'AbortError') {
+                window.setTimeout(() => {
+                  if (isStale() || !shouldPlayRef.current || !el.paused) return;
+                  el.play()
+                    .then(() => {
+                      if (!isStale()) switchingNativeSrcRef.current = false;
+                    })
+                    .catch(() => {
+                      if (!isStale()) {
+                        switchingNativeSrcRef.current = false;
+                        setIsBuffering(false);
+                        userWantsPlayingRef.current = false;
+                        onSetPlayingRef.current(false);
+                      }
+                    });
+                }, 120);
+                return;
               }
+              switchingNativeSrcRef.current = false;
+              setIsBuffering(false);
+              userWantsPlayingRef.current = false;
+              onSetPlayingRef.current(false);
             });
         } else {
           switchingNativeSrcRef.current = false;
@@ -640,13 +699,6 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         hls.loadSource(url);
         hls.attachMedia(el);
       } else {
-        if (!el.paused) {
-          try {
-            el.pause();
-          } catch {
-            // ignore
-          }
-        }
         el.src = url;
         el.load();
         playNow();
@@ -657,6 +709,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       cancelled = true;
       if (myGen === streamGenRef.current) {
         switchingNativeSrcRef.current = true;
+        // Bridge iOS background audio session across async track-to-track transitions
+        if (shouldPlayRef.current || userWantsPlayingRef.current) {
+          startSharedKeepaliveAudio();
+        }
         destroyHls();
         iosMusicEqPlayer.stop();
         if (!el.paused) {
@@ -683,6 +739,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       return cleanupEffect;
     }
 
+    if (shouldPlayRef.current || userWantsPlayingRef.current) {
+      startSharedKeepaliveAudio();
+    }
     setDirectStreamStatus('loading');
     directStreamStatusRef.current = 'loading';
     setIsBuffering(true);
@@ -722,20 +781,38 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       userWantsPlayingRef.current = true;
       wasPlayingWhenHiddenRef.current = false;
       onSetPlayingRef.current(true);
+      // Native <audio> is actively playing now; safe to release keepalive
+      if (!iosEqActiveRef.current) {
+        stopSharedKeepaliveAudio();
+      }
       if ('mediaSession' in navigator) {
         navigator.mediaSession.playbackState = 'playing';
       }
     };
     const onPause = () => {
       if (!isCurrentGen() || !directStreamActiveRef.current || switchingNativeSrcRef.current) return;
+      // Ignore the browser's synthetic pause event fired right before ended
+      if (el.ended) return;
       userWantsPlayingRef.current = false;
       onSetPlayingRef.current(false);
       if ('mediaSession' in navigator) {
         navigator.mediaSession.playbackState = 'paused';
       }
     };
+    const onPlaying = () => {
+      if (!isCurrentGen() || !directStreamActiveRef.current) return;
+      switchingNativeSrcRef.current = false;
+      setIsBuffering(false);
+      setYtError(null);
+      userWantsPlayingRef.current = true;
+      wasPlayingWhenHiddenRef.current = false;
+      onSetPlayingRef.current(true);
+      if (!iosEqActiveRef.current) {
+        stopSharedKeepaliveAudio();
+      }
+    };
     const onWaiting = () => {
-      if (isCurrentGen() && directStreamActiveRef.current) setIsBuffering(true);
+      if (isCurrentGen() && directStreamActiveRef.current && !el.paused) setIsBuffering(true);
     };
     const onCanPlay = () => {
       if (isCurrentGen() && directStreamActiveRef.current) setIsBuffering(false);
@@ -745,6 +822,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       const t = el.currentTime;
       const d = el.duration;
       if (Number.isFinite(t) && t >= 0) {
+        if (t > 0.05 && !el.paused) {
+          setIsBuffering(false);
+        }
         lastKnownTimeRef.current = t;
         setCurrentTime(t);
       }
@@ -784,6 +864,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         el.currentTime = 0;
         el.play().catch(() => {});
       } else {
+        // Keep the iOS background audio session alive during automatic track change
+        startSharedKeepaliveAudio();
+        userWantsPlayingRef.current = true;
         onNextRef.current(true);
       }
     };
@@ -816,6 +899,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     };
 
     el.addEventListener('play', onPlay);
+    el.addEventListener('playing', onPlaying);
     el.addEventListener('pause', onPause);
     el.addEventListener('waiting', onWaiting);
     el.addEventListener('canplay', onCanPlay);
@@ -825,6 +909,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     el.addEventListener('error', onError);
     return () => {
       el.removeEventListener('play', onPlay);
+      el.removeEventListener('playing', onPlaying);
       el.removeEventListener('pause', onPause);
       el.removeEventListener('waiting', onWaiting);
       el.removeEventListener('canplay', onCanPlay);
@@ -882,22 +967,29 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     }
   }, [isPlaying, track?.source, track?.previewUrl, muted]);
 
-  // Run silent keepalive when playing via YouTube iframe fallback OR iOS Music EQ Web Audio engine
+  // Keep silent keepalive running whenever iOS EQ, YouTube fallback, or async track loading owns playback
   useEffect(() => {
-    if (track && isPlaying && iosEqActive) {
-      startSharedKeepaliveAudio();
-      return;
-    }
-    if (!track || !isPlaying || directStreamActive || track.source === 'preview' || previewFallbackActive) {
+    if (!track || !isPlaying) {
       stopSharedKeepaliveAudio();
       return;
     }
-    if (showVideoFrame || directStreamStatus === 'unavailable') {
+    if (
+      iosEqActive ||
+      directStreamStatus === 'loading' ||
+      (!directStreamActive &&
+        track.source !== 'preview' &&
+        !previewFallbackActive &&
+        (showVideoFrame || directStreamStatus === 'unavailable'))
+    ) {
       startSharedKeepaliveAudio();
+      return;
     }
-    return () => {
-      stopSharedKeepaliveAudio();
-    };
+    if (directStreamActive && directStreamStatus === 'ready') {
+      const el = getSharedMusicAudioEl();
+      if (el && !el.paused) {
+        stopSharedKeepaliveAudio();
+      }
+    }
   }, [Boolean(track), isPlaying, directStreamActive, iosEqActive, track?.source, previewFallbackActive, showVideoFrame, directStreamStatus]);
 
 
@@ -1154,6 +1246,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                   return;
                 }
                 if (ev.data === st.PLAYING) {
+                  ytAutoplayRetriesRef.current = 0;
                   hasUnlockedYtGestureRef.current = true;
                   videoStartedOnceRef.current = true;
                   setIsBuffering(false);
@@ -1190,14 +1283,22 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                   setIsBuffering(true);
                 } else if (ev.data === st.CUED || ev.data === st.UNSTARTED) {
                   if (shouldPlayRef.current || wasPlayingWhenHiddenRef.current) {
-                    try {
-                      const resumeAt = pendingResumeTimeRef.current ?? lastKnownTimeRef.current;
-                      if (resumeAt > 1.5) {
-                        ev.target.seekTo(resumeAt, true);
+                    if (ytAutoplayRetriesRef.current < 2) {
+                      ytAutoplayRetriesRef.current += 1;
+                      try {
+                        const resumeAt = pendingResumeTimeRef.current ?? lastKnownTimeRef.current;
+                        if (resumeAt > 1.5) {
+                          ev.target.seekTo(resumeAt, true);
+                        }
+                        ev.target.playVideo();
+                      } catch {
+                        // ignore
                       }
-                      ev.target.playVideo();
-                    } catch {
-                      // ignore
+                    } else {
+                      setIsBuffering(false);
+                      userWantsPlayingRef.current = false;
+                      wasPlayingWhenHiddenRef.current = false;
+                      onSetPlayingRef.current(false);
                     }
                   } else {
                     setIsBuffering(false);
@@ -1214,8 +1315,9 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                     }
                     return;
                   }
-                  // If browser fired PAUSED before playback ever started, retry play unmuted without dropping intent
-                  if (!videoStartedOnceRef.current && shouldPlayRef.current) {
+                  // If browser fired PAUSED before playback ever started, retry up to 2 times then expose Play cleanly
+                  if (!videoStartedOnceRef.current && shouldPlayRef.current && ytAutoplayRetriesRef.current < 2) {
+                    ytAutoplayRetriesRef.current += 1;
                     try {
                       if (!mutedRef.current) ev.target.unMute();
                       ev.target.playVideo();
@@ -1282,7 +1384,16 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       el.muted = mutedRef.current;
       if (isPlaying) {
         setPlaybackAudioSession();
-        if (el.paused && !switchingNativeSrcRef.current) el.play().catch(() => {});
+        if (el.paused && !switchingNativeSrcRef.current) {
+          el.play().catch((err: unknown) => {
+            const name = err instanceof Error ? err.name : '';
+            if (name !== 'AbortError') {
+              setIsBuffering(false);
+              userWantsPlayingRef.current = false;
+              onSetPlayingRef.current(false);
+            }
+          });
+        }
       } else {
         switchingNativeSrcRef.current = false;
         if (!el.paused) el.pause();
@@ -1384,25 +1495,30 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       }
     }, 450);
 
-    const secondRetryTimer = window.setTimeout(() => {
+    const settleTimer = window.setTimeout(() => {
       if (document.hidden || previewFallbackActiveRef.current || videoStartedOnceRef.current) return;
       const p = ytPlayerRef.current;
-      if (!p || !ytReadyRef.current) return;
+      if (!p || !ytReadyRef.current) {
+        setIsBuffering(false);
+        return;
+      }
       try {
         const st = window.YT?.PlayerState;
         const state = p.getPlayerState();
-        if (!st || (state !== st.PLAYING && state !== st.BUFFERING)) {
-          if (!mutedRef.current) p.unMute();
-          p.playVideo();
+        if (!st || state !== st.PLAYING) {
+          // Stop spinning indefinitely when iOS blocks delayed iframe autoplay so 1 tap starts immediately
+          setIsBuffering(false);
+          userWantsPlayingRef.current = false;
+          onSetPlayingRef.current(false);
         }
       } catch {
-        // ignore
+        setIsBuffering(false);
       }
-    }, 1050);
+    }, 2400);
 
     return () => {
       window.clearTimeout(retryTimer);
-      window.clearTimeout(secondRetryTimer);
+      window.clearTimeout(settleTimer);
     };
   }, [track?.id, ytVideoId, isYtTrack, isPlaying, directStreamActive, directStreamStatus, showVideoFrame]);
 
@@ -1764,7 +1880,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         album: 'TR+ Müzik',
         artwork: track.artwork ? [{ src: track.artwork, sizes: '512x512', type: 'image/jpeg' }] : [],
       });
-      navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
+      navigator.mediaSession.playbackState = shouldPlayRef.current ? 'playing' : 'paused';
       navigator.mediaSession.setActionHandler('play', () => {
         userWantsPlayingRef.current = true;
         setPlaybackAudioSession();
@@ -1844,7 +1960,16 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     } catch {
       // ignore unsupported MediaSession actions
     }
-  }, [track, isPlaying, isYtTrack]);
+  }, [track, isYtTrack]);
+
+  useEffect(() => {
+    if (!track || !('mediaSession' in navigator)) return;
+    try {
+      navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
+    } catch {
+      // ignore
+    }
+  }, [track, isPlaying]);
 
   const handleSeekCommit = useCallback(
     (sec: number) => {
@@ -1884,10 +2009,14 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
     let cancelled = false;
     setLyricsLoading(true);
     setLyricsText('');
+    setSyncedLines([]);
     fetch(`/api/lyrics?q=${encodeURIComponent(`${track.artist} - ${track.title}`)}`)
       .then((res) => res.json())
-      .then((json: { result?: { plainLyrics?: string } | null }) => {
+      .then((json: { result?: { plainLyrics?: string; syncedLyrics?: string } | null }) => {
         if (!cancelled) {
+          const synced = json.result?.syncedLyrics || '';
+          const parsed = synced ? parseLrcLines(synced) : [];
+          setSyncedLines(parsed);
           setLyricsText(json.result?.plainLyrics || '');
           setLyricsForKey(key);
         }
@@ -1895,6 +2024,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       .catch(() => {
         if (!cancelled) {
           setLyricsText('');
+          setSyncedLines([]);
           setLyricsForKey(key);
         }
       })
@@ -1905,6 +2035,35 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
       cancelled = true;
     };
   }, [drawer, track, lyricsForKey]);
+
+  const activeLyricIndex = useMemo(() => {
+    if (syncedLines.length === 0) return -1;
+    const t = seekingValue !== null ? seekingValue : currentTime;
+    let idx = -1;
+    for (let i = 0; i < syncedLines.length; i++) {
+      if (syncedLines[i].time <= t + 0.35) {
+        idx = i;
+      } else {
+        break;
+      }
+    }
+    return idx;
+  }, [syncedLines, currentTime, seekingValue]);
+
+  useEffect(() => {
+    if (drawer !== 'lyrics' || activeLyricIndex < 0) return;
+    if (Date.now() < lyricsUserScrollUntilRef.current) return;
+    const container = lyricsBoxRef.current;
+    const activeEl = activeLyricLineRef.current;
+    if (!container || !activeEl) return;
+    const targetTop =
+      activeEl.offsetTop - container.clientHeight / 2 + activeEl.clientHeight / 2;
+    try {
+      container.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
+    } catch {
+      container.scrollTop = Math.max(0, targetTop);
+    }
+  }, [drawer, activeLyricIndex]);
 
   const shouldShowYtOverlay = Boolean(track && isExpanded && isYtTrack && showVideoFrame);
 
@@ -2057,8 +2216,8 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         aria-label={`${track.title} müzik oynatıcı`}
         className={
           isExpanded
-            ? 'fixed inset-0 z-[75] flex flex-col bg-[#f4f3ef] dark:bg-[#080a0f] text-stone-900 dark:text-stone-100 animate-fade-in'
-            : 'fixed left-2.5 right-2.5 bottom-[calc(4.1rem+max(0.3rem,env(safe-area-inset-bottom)))] lg:left-[calc(16rem+1.5rem)] lg:right-6 lg:bottom-4 z-40 rounded-2xl border border-stone-200/90 dark:border-white/[0.1] bg-white/95 dark:bg-[#10141e]/95 backdrop-blur-xl shadow-xl overflow-hidden animate-slide-up'
+            ? 'fixed inset-0 z-[75] flex flex-col bg-[#f4f3ef] dark:bg-[#080a0f] text-stone-900 dark:text-stone-100'
+            : 'fixed left-2.5 right-2.5 bottom-[calc(4.1rem+max(0.3rem,env(safe-area-inset-bottom)))] lg:left-[calc(16rem+1.5rem)] lg:right-6 lg:bottom-4 z-40 rounded-2xl border border-stone-200/90 dark:border-white/[0.1] bg-white/95 dark:bg-[#10141e]/95 backdrop-blur-lg shadow-xl overflow-hidden'
         }
       >
         {/* Full-screen ambient tint */}
@@ -2187,7 +2346,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
               {isExpanded && isPlaying && !isBuffering && (
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute -inset-3 rounded-[34px] bg-rose-500/20 dark:bg-rose-500/25 blur-2xl animate-float-glow"
+                  className="pointer-events-none absolute -inset-2.5 rounded-[34px] bg-rose-500/15 dark:bg-rose-500/20 blur-xl"
                 />
               )}
               <div
@@ -2240,11 +2399,28 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  if (!isPlaying && (iosEqActiveRef.current || useIosEqEngine)) {
-                    iosMusicEqPlayer.unlockFromGesture();
-                    startSharedKeepaliveAudio();
-                  } else if (!isPlaying && !directStreamActiveRef.current && showVideoFrameRef.current) {
-                    startSharedKeepaliveAudio();
+                  if (!isPlaying) {
+                    if (iosEqActiveRef.current || useIosEqEngine) {
+                      iosMusicEqPlayer.unlockFromGesture();
+                      startSharedKeepaliveAudio();
+                    } else if (directStreamActiveRef.current) {
+                      const el = getSharedMusicAudioEl();
+                      if (el && el.paused) {
+                        switchingNativeSrcRef.current = false;
+                        setPlaybackAudioSession();
+                        el.play().catch(() => {});
+                      }
+                    } else {
+                      startSharedKeepaliveAudio();
+                      if (ytPlayerRef.current && ytReadyRef.current) {
+                        try {
+                          if (!mutedRef.current) ytPlayerRef.current.unMute();
+                          ytPlayerRef.current.playVideo();
+                        } catch {
+                          // ignore
+                        }
+                      }
+                    }
                   }
                   onTogglePlay();
                 }}
@@ -2406,11 +2582,28 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    if (!isPlaying && (iosEqActiveRef.current || useIosEqEngine)) {
-                      iosMusicEqPlayer.unlockFromGesture();
-                      startSharedKeepaliveAudio();
-                    } else if (!isPlaying && !directStreamActiveRef.current && showVideoFrameRef.current) {
-                      startSharedKeepaliveAudio();
+                    if (!isPlaying) {
+                      if (iosEqActiveRef.current || useIosEqEngine) {
+                        iosMusicEqPlayer.unlockFromGesture();
+                        startSharedKeepaliveAudio();
+                      } else if (directStreamActiveRef.current) {
+                        const el = getSharedMusicAudioEl();
+                        if (el && el.paused) {
+                          switchingNativeSrcRef.current = false;
+                          setPlaybackAudioSession();
+                          el.play().catch(() => {});
+                        }
+                      } else {
+                        startSharedKeepaliveAudio();
+                        if (ytPlayerRef.current && ytReadyRef.current) {
+                          try {
+                            if (!mutedRef.current) ytPlayerRef.current.unMute();
+                            ytPlayerRef.current.playVideo();
+                          } catch {
+                            // ignore
+                          }
+                        }
+                      }
                     }
                     onTogglePlay();
                   }}
@@ -2511,18 +2704,60 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
               {/* Lyrics Drawer */}
               {drawer === 'lyrics' && (
-                <div className="rounded-2xl border border-stone-200/90 dark:border-white/[0.09] bg-white/85 dark:bg-[#10141e] p-4 space-y-3 max-h-60 overflow-y-auto animate-slide-up">
+                <div
+                  ref={lyricsBoxRef}
+                  onTouchStart={() => {
+                    lyricsUserScrollUntilRef.current = Date.now() + 4000;
+                  }}
+                  onWheel={() => {
+                    lyricsUserScrollUntilRef.current = Date.now() + 4000;
+                  }}
+                  className="relative rounded-2xl border border-stone-200/90 dark:border-white/[0.09] bg-white/85 dark:bg-[#10141e] p-4 space-y-3 max-h-64 overflow-y-auto animate-slide-up"
+                >
                   {lyricsLoading ? (
                     <p className="text-xs text-stone-500 dark:text-stone-400">
                       Şarkı sözleri yükleniyor…
                     </p>
+                  ) : syncedLines.length > 0 ? (
+                    <div className="space-y-1">
+                      <p className="text-[11px] font-semibold text-stone-400 dark:text-stone-500 pb-1">
+                        Satıra dokunarak o ana atlayabilirsin
+                      </p>
+                      {syncedLines.map((line, i) => {
+                        const isActive = i === activeLyricIndex;
+                        const isPast = activeLyricIndex >= 0 && i < activeLyricIndex;
+                        return (
+                          <button
+                            key={`${line.time}-${i}`}
+                            ref={isActive ? activeLyricLineRef : null}
+                            type="button"
+                            onClick={() => {
+                              lyricsUserScrollUntilRef.current = 0;
+                              handleSeekCommit(line.time);
+                            }}
+                            className={`w-full text-left px-2.5 py-1.5 rounded-xl flex items-baseline justify-between gap-3 cursor-pointer transition-colors ${
+                              isActive
+                                ? 'bg-rose-600/12 text-rose-600 dark:text-rose-400 font-extrabold text-[15px]'
+                                : isPast
+                                ? 'text-stone-400 dark:text-stone-500 text-[13px] font-medium hover:bg-stone-100 dark:hover:bg-white/[0.04]'
+                                : 'text-stone-700 dark:text-stone-300 text-[13px] font-semibold hover:bg-stone-100 dark:hover:bg-white/[0.04]'
+                            }`}
+                          >
+                            <span className="leading-snug">{line.text}</span>
+                            <span className="text-[10px] font-mono-num tabular-nums opacity-60 shrink-0">
+                              {formatTrackTime(line.time)}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   ) : lyricsText ? (
                     <pre className="text-[13px] leading-relaxed whitespace-pre-wrap font-sans text-stone-800 dark:text-stone-200">
                       {lyricsText}
                     </pre>
                   ) : (
                     <p className="text-xs text-stone-500 dark:text-stone-400">
-                      Bu şarkı için senkronize söz bulunamadı.
+                      Bu şarkı için söz bulunamadı.
                     </p>
                   )}
                   <div className="flex items-center gap-2 pt-2 border-t border-stone-200/70 dark:border-white/10">

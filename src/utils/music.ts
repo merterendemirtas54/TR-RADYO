@@ -368,32 +368,42 @@ export async function resolveFullTrackForChartSong(song: ChartSong): Promise<Mus
  * Speculatively resolves a single chart song when hovered/touched so tap-to-play is instantaneous.
  */
 export function warmChartSong(song: ChartSong): void {
-  if (!song || getCachedChartTrack(song)) return;
-  void resolveFullTrackForChartSong(song).catch(() => {});
+  if (!song) return;
+  const cached = getCachedChartTrack(song);
+  if (cached) {
+    prefetchDirectAudioStream(cached);
+    return;
+  }
+  void resolveFullTrackForChartSong(song)
+    .then((resolved) => {
+      if (resolved) prefetchDirectAudioStream(resolved);
+    })
+    .catch(() => {});
 }
 
 /**
  * Gently warms up the top N chart songs with bounded 2-way concurrency
  * so tapping popular songs feels instant without competing with user actions.
  */
-export function prefetchChartTracks(songs: ChartSong[], limit = 10, shouldStop?: () => boolean): void {
-  const targets = songs.slice(0, limit).filter((s) => !getCachedChartTrack(s));
+export function prefetchChartTracks(songs: ChartSong[], limit = 5, shouldStop?: () => boolean): void {
+  const targets = songs.slice(0, limit);
   if (targets.length === 0) return;
 
-  let cursor = 0;
-  const worker = async () => {
-    while (cursor < targets.length) {
+  void (async () => {
+    for (const song of targets) {
       if (shouldStop?.()) return;
-      const song = targets[cursor++];
-      if (!song) break;
       try {
-        await resolveFullTrackForChartSong(song);
+        const cached = getCachedChartTrack(song);
+        const resolved = cached || (await resolveFullTrackForChartSong(song));
+        if (resolved && !shouldStop?.()) {
+          prefetchDirectAudioStream(resolved);
+        }
       } catch {
         // ignore prefetch errors
       }
+      await new Promise((r) => setTimeout(r, 180));
     }
-  };
-  void Promise.all([worker(), worker()]);
+  })();
 }
 
 export async function resolveFullTrackByQuery(
@@ -631,14 +641,22 @@ export function getCachedDirectAudioStream(track: MusicTrack): ResolvedAudioStre
   return directAudioCache.get(key) || null;
 }
 
-export async function resolveDirectAudioStream(track: MusicTrack): Promise<ResolvedAudioStream> {
+export async function resolveDirectAudioStream(
+  track: MusicTrack,
+  options?: { bypassCache?: boolean }
+): Promise<ResolvedAudioStream> {
   const durSec = parseDurationSeconds(track.duration);
   const key = getDirectAudioCacheKey(track.artist, track.title, durSec);
-  const cached = directAudioCache.get(key);
-  if (cached) return cached;
+  const bypass = Boolean(options?.bypassCache);
+  if (!bypass) {
+    const cached = directAudioCache.get(key);
+    if (cached) return cached;
 
-  const existing = directAudioInFlight.get(key);
-  if (existing) return existing;
+    const existing = directAudioInFlight.get(key);
+    if (existing) return existing;
+  } else {
+    directAudioCache.delete(key);
+  }
 
   const q = `${track.artist} ${track.title}`.trim();
   const params = new URLSearchParams({
@@ -649,23 +667,36 @@ export async function resolveDirectAudioStream(track: MusicTrack): Promise<Resol
   if (durSec && durSec >= 45 && durSec <= 600) {
     params.set('dur', String(durSec));
   }
+  if (bypass) {
+    params.set('_t', String(Date.now()));
+  }
 
-  const req = fetch(`/api/music/stream-resolve?${params.toString()}`)
+  const req = fetch(`/api/music/stream-resolve?${params.toString()}`, {
+    cache: bypass ? 'no-store' : 'default',
+  })
     .then((res) => (res.ok ? (res.json() as Promise<ResolvedAudioStream>) : { found: false }))
     .then((data) => {
-      if (directAudioCache.size >= 150) {
-        const first = directAudioCache.keys().next().value;
-        if (first) directAudioCache.delete(first);
+      if (data.found) {
+        if (directAudioCache.size >= 150) {
+          const first = directAudioCache.keys().next().value;
+          if (first) directAudioCache.delete(first);
+        }
+        directAudioCache.set(key, data);
+      } else if (!bypass) {
+        directAudioCache.set(key, data);
       }
-      directAudioCache.set(key, data);
       return data;
     })
     .catch(() => ({ found: false }))
     .finally(() => {
-      directAudioInFlight.delete(key);
+      if (directAudioInFlight.get(key) === req) {
+        directAudioInFlight.delete(key);
+      }
     });
 
-  directAudioInFlight.set(key, req);
+  if (!bypass) {
+    directAudioInFlight.set(key, req);
+  }
   return req;
 }
 

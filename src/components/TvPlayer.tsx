@@ -546,7 +546,7 @@ export const TvPlayer: React.FC<TvPlayerProps> = ({
       className={
         isMinimized
           ? 'fixed z-40 right-3 sm:right-5 bottom-[calc(4.5rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-5 w-[250px] sm:w-[320px] rounded-2xl overflow-hidden bg-[#080a0f] text-white shadow-[0_20px_50px_rgba(0,0,0,0.65)] border border-white/15 flex flex-col animate-scale-in'
-          : 'fixed inset-0 z-50 bg-[#06080d]/95 backdrop-blur-xl text-white flex flex-col overflow-hidden overscroll-none animate-fade-in'
+          : 'fixed inset-0 z-50 bg-[#06080d] text-white flex flex-col overflow-hidden overscroll-none'
       }
     >
       {/* Top Broadcast Header (Hidden in PiP mini mode) */}

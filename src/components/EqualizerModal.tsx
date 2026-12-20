@@ -65,11 +65,11 @@ export const EqualizerModal: React.FC<EqualizerModalProps> = ({
       aria-modal="true"
       aria-label="Ses Ekolayzırı"
       onClick={onClose}
-      className="fixed inset-0 z-[90] bg-black/75 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200 overscroll-none"
+      className="fixed inset-0 z-[90] bg-black/75 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in overscroll-none"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md rounded-3xl bg-white dark:bg-[#121622] text-stone-900 dark:text-stone-100 shadow-2xl border border-stone-200/90 dark:border-white/[0.12] overflow-hidden flex flex-col max-h-[90vh]"
+        className="w-full max-w-md rounded-3xl bg-white dark:bg-[#121622] text-stone-900 dark:text-stone-100 shadow-2xl border border-stone-200/90 dark:border-white/[0.12] overflow-hidden flex flex-col max-h-[90vh] animate-scale-in"
       >
         {/* Header */}
         <div className="flex items-center justify-between px-5 sm:px-6 py-3.5 sm:py-4 border-b border-stone-100 dark:border-white/[0.06]">

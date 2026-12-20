@@ -73,7 +73,9 @@ import { YouTubePlayer } from './components/YouTubePlayer';
 import { useCloudSync, type SyncablePreferences } from './hooks/useCloudSync';
 import { resolveFullTrackByQuery, warmYtWatch, youtubeVideoToMusicTrack } from './utils/music';
 import {
+  getSharedMusicAudioEl,
   setPlaybackAudioSession,
+  setSharedMusicFadeGain,
   startSharedKeepaliveAudio,
   stopSharedKeepaliveAudio,
   stopSharedMusicAudio,
@@ -451,6 +453,11 @@ export default function App() {
     musicIndex >= 0 && musicIndex < musicQueue.length ? musicQueue[musicIndex] : null;
   const activeMusicTrackRef = useRef<MusicTrack | null>(null);
   activeMusicTrackRef.current = activeMusicTrack;
+  const musicPlayingRef = useRef(false);
+  musicPlayingRef.current = musicPlaying;
+  const [recentMusicTracks, setRecentMusicTracks] = useState<MusicTrack[]>(() =>
+    readJsonStorage<MusicTrack[]>('radyo_recent_music', [])
+  );
 
   // Equalizer state & Web Audio API
   const [eqOpen, setEqOpen] = useState(false);
@@ -3590,12 +3597,28 @@ export default function App() {
     currentYtVideo,
   ]);
 
-  // Sleep timer logic (supports radio, TV, YouTube + gentle fade-out)
+  // Sleep timer logic (supports radio, music, TV, YouTube + gentle 30s fade-out)
   useEffect(() => {
     if (!sleepEnd) {
       setSleepText('');
       return;
     }
+    const FADE_WINDOW_MS = 30000;
+    const restoreVolumes = () => {
+      if (audioRef.current && sleepOriginalVolRef.current !== null) {
+        audioRef.current.volume = sleepOriginalVolRef.current;
+      }
+      if (masterGainRef.current && sleepOriginalVolRef.current !== null) {
+        masterGainRef.current.gain.value = isIos
+          ? isMutedRef.current
+            ? 0
+            : sleepOriginalVolRef.current
+          : 1;
+      }
+      setSharedMusicFadeGain(1);
+      iosMusicEqPlayer.setFadeGain(1);
+      sleepOriginalVolRef.current = null;
+    };
     const tick = () => {
       const remaining = sleepEnd - Date.now();
       if (remaining <= 0) {
@@ -3603,40 +3626,53 @@ export default function App() {
         stopWebAudioEqStream();
         setIsPlaying(false);
         audioRef.current?.pause();
+        if (activeMusicTrackRef.current || musicPlayingRef.current) {
+          setMusicPlaying(false);
+          const musicEl = getSharedMusicAudioEl();
+          if (musicEl && !musicEl.paused) {
+            try {
+              musicEl.pause();
+            } catch {
+              // ignore
+            }
+          }
+          iosMusicEqPlayer.pause();
+        }
         if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
         setCurrentTvChannel(null);
         setCurrentYtVideo(null);
-        if (audioRef.current && sleepOriginalVolRef.current !== null) {
-          audioRef.current.volume = sleepOriginalVolRef.current;
-        }
-        if (masterGainRef.current && sleepOriginalVolRef.current !== null) {
-          masterGainRef.current.gain.value = isIos
-            ? isMutedRef.current
-              ? 0
-              : sleepOriginalVolRef.current
-            : 1;
-        }
-        sleepOriginalVolRef.current = null;
+        restoreVolumes();
         setSleepEnd(0);
         setSleepText('');
         showToast('Uyku zamanlayıcısı yayını durdurdu');
         return;
       }
-      const isActiveAudio = iosStreamActiveRef.current
+      const isRadioActive = iosStreamActiveRef.current
         ? wantPlayingRef.current
         : Boolean(audioRef.current && !audioRef.current.paused);
-      if (sleepFadeOut && remaining <= 15000 && isActiveAudio) {
+      const musicEl = getSharedMusicAudioEl();
+      const isMusicActive = Boolean(
+        musicPlayingRef.current ||
+          (activeMusicTrackRef.current && musicEl && !musicEl.paused)
+      );
+      if (sleepFadeOut && remaining <= FADE_WINDOW_MS && (isRadioActive || isMusicActive)) {
         if (sleepOriginalVolRef.current === null) {
           sleepOriginalVolRef.current = volume;
         }
-        const ratio = Math.max(0.02, remaining / 15000);
+        const ratio = Math.max(0.02, remaining / FADE_WINDOW_MS);
         const faded = Math.max(0, Math.min(1, sleepOriginalVolRef.current * ratio));
-        if (iosStreamActiveRef.current) {
-          if (masterGainRef.current) {
-            masterGainRef.current.gain.value = isMutedRef.current ? 0 : faded;
+        if (isRadioActive) {
+          if (iosStreamActiveRef.current) {
+            if (masterGainRef.current) {
+              masterGainRef.current.gain.value = isMutedRef.current ? 0 : faded;
+            }
+          } else if (audioRef.current) {
+            audioRef.current.volume = faded;
           }
-        } else if (audioRef.current) {
-          audioRef.current.volume = faded;
+        }
+        if (isMusicActive) {
+          setSharedMusicFadeGain(ratio);
+          iosMusicEqPlayer.setFadeGain(ratio);
         }
       }
       const mins = Math.floor(remaining / 60000);
@@ -3661,11 +3697,15 @@ export default function App() {
               : sleepOriginalVolRef.current
             : 1;
         }
+        setSharedMusicFadeGain(1);
+        iosMusicEqPlayer.setFadeGain(1);
         sleepOriginalVolRef.current = null;
         setSleepEnd(0);
         showToast('Uyku zamanlayıcısı iptal edildi');
         return;
       }
+      setSharedMusicFadeGain(1);
+      iosMusicEqPlayer.setFadeGain(1);
       sleepOriginalVolRef.current = null;
       setSleepEnd(Date.now() + minutes * 60000);
       showToast(`${minutes} dakika sonra duracak`);
@@ -4202,6 +4242,16 @@ export default function App() {
       stopSharedKeepaliveAudio();
       unlockSharedMusicAudio();
       const clampedIdx = Math.max(0, Math.min(startIndex, tracks.length - 1));
+      const started = tracks[clampedIdx];
+      if (started) {
+        setRecentMusicTracks((prev) => {
+          const next = [started, ...prev.filter((t) => t.id !== started.id)].slice(0, 6);
+          writeJsonStorage('radyo_recent_music', next);
+          return next;
+        });
+      }
+      setSharedMusicFadeGain(1);
+      iosMusicEqPlayer.setFadeGain(1);
       setMusicQueue(tracks);
       setMusicIndex(clampedIdx);
       setMusicShuffle(shuffle);
@@ -4297,6 +4347,10 @@ export default function App() {
       cancelled = true;
     };
   }, [activeMusicTrack?.id, musicIndex, musicQueue.length]);
+
+  const handleToggleMusicPlay = useCallback(() => {
+    setMusicPlaying((p) => !p);
+  }, []);
 
   const handleCloseMusic = useCallback(() => {
     stopSharedMusicAudio();
@@ -4707,6 +4761,29 @@ export default function App() {
     !loading &&
     carPresetStations.length > 0;
 
+  const recentRadioStations = useMemo(() => {
+    const map = new Map<string, RadioStation>();
+    for (const st of stations) {
+      map.set(st.stationuuid, st);
+    }
+    const out: RadioStation[] = [];
+    for (const id of recents) {
+      if (id.startsWith('tv:') || id.startsWith('yt:')) continue;
+      const found = map.get(id);
+      if (found) out.push(found);
+      if (out.length >= 2) break;
+    }
+    return out;
+  }, [stations, recents]);
+
+  const showResumeShelf =
+    activeTab === 'all' &&
+    !searchQuery.trim() &&
+    !selectedCity &&
+    (recentRadioStations.length > 0 ||
+      recentMusicTracks.length > 0 ||
+      ytWatchHistory.length > 0);
+
   const hasFloatingPip = Boolean(
     (currentTvChannel && tvMinimized) || (currentYtVideo && ytMinimized)
   );
@@ -4739,7 +4816,7 @@ export default function App() {
     activeMiniPlayerMode !== null || Boolean(activeMusicTrack && !musicExpanded);
 
   return (
-    <div className="min-h-screen bg-[#f4f3ef] dark:bg-[#080a0f] text-stone-900 dark:text-stone-100 transition-colors relative">
+    <div className="min-h-screen bg-[#f4f3ef] dark:bg-[#080a0f] text-stone-900 dark:text-stone-100 relative">
       <SplashScreen visible={splashPhase !== 'gone'} fading={splashPhase === 'fading'} />
 
       {/* Subtle top studio ambient tint */}
@@ -4946,7 +5023,7 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   setActiveTab('more');
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                  window.scrollTo(0, 0);
                 }}
                 className="min-h-[40px] px-3 rounded-xl border border-stone-200/90 dark:border-white/[0.09] bg-white dark:bg-[#10131b] text-xs font-bold text-stone-700 dark:text-stone-200 flex items-center gap-1.5 shadow-xs active:scale-95 transition cursor-pointer"
               >
@@ -4964,7 +5041,7 @@ export default function App() {
             </div>
           )}
 
-          <div key={activeTab} className="animate-tab-enter">
+          <div>
           {activeTab === 'more' ? (
             <div className="max-w-2xl mx-auto space-y-4">
               <div>
@@ -4979,7 +5056,7 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     setActiveTab('favorites');
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                    window.scrollTo(0, 0);
                   }}
                   className="w-full p-4 rounded-2xl border border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#10131b] hover:border-rose-500/40 flex items-center gap-3.5 text-left shadow-xs active:scale-[0.99] transition cursor-pointer"
                 >
@@ -5006,7 +5083,7 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     setActiveTab('recent');
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                    window.scrollTo(0, 0);
                   }}
                   className="w-full p-4 rounded-2xl border border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#10131b] hover:border-rose-500/40 flex items-center gap-3.5 text-left shadow-xs active:scale-[0.99] transition cursor-pointer"
                 >
@@ -5033,7 +5110,7 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     setActiveTab('settings');
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                    window.scrollTo(0, 0);
                   }}
                   className="w-full p-4 rounded-2xl border border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#10131b] hover:border-rose-500/40 flex items-center gap-3.5 text-left shadow-xs active:scale-[0.99] transition cursor-pointer"
                 >
@@ -6778,6 +6855,136 @@ export default function App() {
                 </div>
               )}
 
+              {/* Kaldığın Yerden Devam Et Shelf */}
+              {showResumeShelf && (
+                <section aria-label="Kaldığın Yerden Devam Et" className="pt-0.5">
+                  <div className="flex items-center justify-between px-0.5 mb-2">
+                    <h2 className="text-xs font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+                      Kaldığın Yerden Devam Et
+                    </h2>
+                  </div>
+                  <div className="flex items-stretch gap-2.5 overflow-x-auto no-scrollbar snap-x pb-1">
+                    {recentRadioStations.map((st) => {
+                      const active = currentStation?.stationuuid === st.stationuuid;
+                      const playingHere = active && isPlaying && !isBuffering && !isReconnecting;
+                      return (
+                        <button
+                          key={`resume-radio-${st.stationuuid}`}
+                          type="button"
+                          onClick={() => playStation(st)}
+                          className={`w-[210px] shrink-0 snap-start flex items-center gap-2.5 p-2.5 rounded-2xl border text-left cursor-pointer transition active:scale-[0.98] ${
+                            playingHere
+                              ? 'bg-rose-600/12 border-rose-500/40'
+                              : 'bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08] hover:border-rose-500/35'
+                          }`}
+                        >
+                          <div className="w-11 h-11 rounded-xl overflow-hidden shrink-0 ring-1 ring-black/5 dark:ring-white/10 flex items-center justify-center">
+                            <StationLogo station={st} eager className="p-0.5" />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400">
+                              Radyo
+                            </div>
+                            <div className="text-xs font-extrabold truncate text-stone-900 dark:text-stone-100">
+                              {st.name}
+                            </div>
+                          </div>
+                          <span className="w-7 h-7 rounded-full bg-rose-600 text-white flex items-center justify-center shrink-0">
+                            {playingHere ? (
+                              <Pause className="w-3.5 h-3.5 fill-current" />
+                            ) : (
+                              <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                            )}
+                          </span>
+                        </button>
+                      );
+                    })}
+                    {recentMusicTracks.slice(0, 3).map((tr) => {
+                      const active = activeMusicTrack?.id === tr.id;
+                      const playingHere = active && musicPlaying;
+                      return (
+                        <button
+                          key={`resume-music-${tr.id}`}
+                          type="button"
+                          onClick={() =>
+                            playingHere
+                              ? setMusicPlaying(false)
+                              : handlePlayMusicQueue(recentMusicTracks, recentMusicTracks.indexOf(tr), false)
+                          }
+                          className={`w-[210px] shrink-0 snap-start flex items-center gap-2.5 p-2.5 rounded-2xl border text-left cursor-pointer transition active:scale-[0.98] ${
+                            playingHere
+                              ? 'bg-emerald-500/12 border-emerald-500/40'
+                              : 'bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08] hover:border-emerald-500/35'
+                          }`}
+                        >
+                          <div className="w-11 h-11 rounded-xl overflow-hidden shrink-0 bg-stone-200 dark:bg-white/10 flex items-center justify-center">
+                            {tr.artwork ? (
+                              <img
+                                src={tr.artwork}
+                                alt={tr.title}
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <Music2 className="w-5 h-5 text-stone-400" />
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                              Müzik
+                            </div>
+                            <div className="text-xs font-extrabold truncate text-stone-900 dark:text-stone-100">
+                              {tr.title}
+                            </div>
+                            <div className="text-[11px] text-stone-500 dark:text-stone-400 truncate">
+                              {tr.artist}
+                            </div>
+                          </div>
+                          <span className="w-7 h-7 rounded-full bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                            {playingHere ? (
+                              <Pause className="w-3.5 h-3.5 fill-current" />
+                            ) : (
+                              <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                            )}
+                          </span>
+                        </button>
+                      );
+                    })}
+                    {ytWatchHistory.slice(0, 2).map((vid) => (
+                      <button
+                        key={`resume-yt-${vid.id}`}
+                        type="button"
+                        onClick={() => openYtVideo(vid)}
+                        className="w-[210px] shrink-0 snap-start flex items-center gap-2.5 p-2.5 rounded-2xl border bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08] hover:border-red-500/35 text-left cursor-pointer transition active:scale-[0.98]"
+                      >
+                        <div className="w-14 h-10 rounded-lg overflow-hidden shrink-0 bg-stone-200 dark:bg-white/10">
+                          {vid.thumbnail ? (
+                            <img
+                              src={vid.thumbnail}
+                              alt={vid.title}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center">
+                              <Youtube className="w-4 h-4 text-red-500" />
+                            </div>
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-red-600 dark:text-red-400">
+                            YouTube
+                          </div>
+                          <div className="text-xs font-extrabold truncate text-stone-900 dark:text-stone-100">
+                            {vid.title}
+                          </div>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              )}
+
               {/* Quick-Dial Horizontal Broadcast Strip */}
               {showQuickDial && (
                 <section aria-label="Hızlı erişim" className="pt-0.5">
@@ -7527,9 +7734,9 @@ export default function App() {
       {/* Floating / Docked Context-Aware Liquid Glass Mini-Player Deck */}
       {activeMiniPlayerMode === 'radio' && currentStation && (
         <div
-          className="fixed z-30 left-3 right-3 lg:left-68 lg:right-6 bottom-[calc(4rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-4 rounded-2xl bg-white/75 dark:bg-[#10141e]/80 backdrop-blur-2xl text-stone-900 dark:text-white px-3 py-2 shadow-[0_16px_40px_rgba(0,0,0,0.22)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.8)] border border-white/40 dark:border-white/15 flex items-center gap-2.5 transition-all animate-slide-up"
+          className="fixed z-30 left-3 right-3 lg:left-68 lg:right-6 bottom-[calc(4rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-4 rounded-2xl bg-white/85 dark:bg-[#10141e]/90 backdrop-blur-lg text-stone-900 dark:text-white px-3 py-2 shadow-[0_16px_40px_rgba(0,0,0,0.22)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.8)] border border-white/40 dark:border-white/15 flex items-center gap-2.5"
           style={{
-            WebkitBackdropFilter: 'blur(24px)',
+            WebkitBackdropFilter: 'blur(16px)',
           }}
         >
           <button
@@ -7656,9 +7863,9 @@ export default function App() {
 
       {activeMiniPlayerMode === 'tv' && lastTvChannel && (
         <div
-          className="fixed z-30 left-3 right-3 lg:left-68 lg:right-6 bottom-[calc(4rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-4 rounded-2xl bg-white/75 dark:bg-[#10141e]/80 backdrop-blur-2xl text-stone-900 dark:text-white px-3 py-2 shadow-[0_16px_40px_rgba(0,0,0,0.22)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.8)] border border-white/40 dark:border-white/15 flex items-center gap-2.5 transition-all animate-slide-up"
+          className="fixed z-30 left-3 right-3 lg:left-68 lg:right-6 bottom-[calc(4rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-4 rounded-2xl bg-white/85 dark:bg-[#10141e]/90 backdrop-blur-lg text-stone-900 dark:text-white px-3 py-2 shadow-[0_16px_40px_rgba(0,0,0,0.22)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.8)] border border-white/40 dark:border-white/15 flex items-center gap-2.5"
           style={{
-            WebkitBackdropFilter: 'blur(24px)',
+            WebkitBackdropFilter: 'blur(16px)',
           }}
         >
           <button
@@ -7712,9 +7919,9 @@ export default function App() {
 
       {activeMiniPlayerMode === 'youtube' && lastYtVideo && (
         <div
-          className="fixed z-30 left-3 right-3 lg:left-68 lg:right-6 bottom-[calc(4rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-4 rounded-2xl bg-white/75 dark:bg-[#10141e]/80 backdrop-blur-2xl text-stone-900 dark:text-white px-3 py-2 shadow-[0_16px_40px_rgba(0,0,0,0.22)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.8)] border border-white/40 dark:border-white/15 flex items-center gap-2.5 transition-all animate-slide-up"
+          className="fixed z-30 left-3 right-3 lg:left-68 lg:right-6 bottom-[calc(4rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-4 rounded-2xl bg-white/85 dark:bg-[#10141e]/90 backdrop-blur-lg text-stone-900 dark:text-white px-3 py-2 shadow-[0_16px_40px_rgba(0,0,0,0.22)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.8)] border border-white/40 dark:border-white/15 flex items-center gap-2.5"
           style={{
-            WebkitBackdropFilter: 'blur(24px)',
+            WebkitBackdropFilter: 'blur(16px)',
           }}
         >
           <button
@@ -7774,9 +7981,9 @@ export default function App() {
       {/* Mobile Liquid Glass Bottom Navigation */}
       <nav
         aria-label="Alt menü"
-        className="lg:hidden fixed bottom-[max(0.5rem,env(safe-area-inset-bottom))] left-2.5 right-2.5 max-w-lg mx-auto z-20 h-14 rounded-2xl flex items-center justify-between p-1 bg-white/80 dark:bg-[#0c0f16]/85 backdrop-blur-2xl shadow-[0_10px_30px_rgba(0,0,0,0.18)] dark:shadow-[0_12px_40px_rgba(0,0,0,0.75)] border border-white/40 dark:border-white/12"
+        className="lg:hidden fixed bottom-[max(0.5rem,env(safe-area-inset-bottom))] left-2.5 right-2.5 max-w-lg mx-auto z-20 h-14 rounded-2xl flex items-center justify-between p-1 bg-white/85 dark:bg-[#0c0f16]/90 backdrop-blur-lg shadow-[0_10px_30px_rgba(0,0,0,0.18)] dark:shadow-[0_12px_40px_rgba(0,0,0,0.75)] border border-white/40 dark:border-white/12"
         style={{
-          WebkitBackdropFilter: 'blur(24px)',
+          WebkitBackdropFilter: 'blur(16px)',
         }}
       >
         {(
@@ -7801,9 +8008,9 @@ export default function App() {
               type="button"
               onClick={() => {
                 setActiveTab(tab.id);
-                window.scrollTo({ top: 0, behavior: 'smooth' });
+                window.scrollTo(0, 0);
               }}
-              className={`relative flex-1 min-w-0 h-full rounded-xl flex flex-col items-center justify-center gap-0.5 px-1 transition-all cursor-pointer active:scale-95 ${
+              className={`relative flex-1 min-w-0 h-full rounded-xl flex flex-col items-center justify-center gap-0.5 px-1 transition-colors duration-100 cursor-pointer active:scale-95 ${
                 active
                   ? tab.id === 'youtube'
                     ? 'text-red-600 dark:text-red-400 bg-red-500/[0.10] dark:bg-red-500/[0.18] font-bold'
@@ -8139,14 +8346,18 @@ export default function App() {
       {/* Toast Notification */}
       {toastMessage && (
         <div
-          role="status"
-          className={`fixed left-1/2 -translate-x-1/2 ${
+          className={`fixed inset-x-0 ${
             hasMiniPlayer
               ? 'bottom-[calc(8.2rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-24'
               : 'bottom-[calc(4.6rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-8'
-          } z-[60] max-w-[90vw] truncate rounded-full bg-slate-900 dark:bg-white text-white dark:text-slate-900 px-5 py-2.5 text-sm font-semibold shadow-xl animate-slide-up`}
+          } z-[120] flex justify-center px-4 pointer-events-none`}
         >
-          {toastMessage}
+          <div
+            role="status"
+            className="max-w-[90vw] truncate rounded-full bg-slate-900 dark:bg-white text-white dark:text-slate-900 px-5 py-2.5 text-sm font-semibold shadow-xl animate-slide-up"
+          >
+            {toastMessage}
+          </div>
         </div>
       )}
 
@@ -8163,8 +8374,8 @@ export default function App() {
         eqPreset={eqPreset}
         eqGains={eqGains}
         onOpenEqualizer={handleOpenEqualizer}
-        onTogglePlay={() => setMusicPlaying((p) => !p)}
-        onSetPlaying={(p) => setMusicPlaying(p)}
+        onTogglePlay={handleToggleMusicPlay}
+        onSetPlaying={setMusicPlaying}
         onNext={handleMusicNext}
         onPrev={handleMusicPrev}
         onJumpToIndex={(idx) => {

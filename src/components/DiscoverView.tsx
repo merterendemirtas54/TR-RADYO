@@ -56,6 +56,13 @@ const MOOD_TABS: { id: MusicMoodId; label: string; query?: string }[] = [
   { id: 'playlists', label: 'Listelerim' },
 ];
 
+const CHARTS_CACHE_TTL_MS = 5 * 60 * 1000;
+let cachedCharts: ChartSong[] | null = null;
+let cachedChartsAt = 0;
+const cachedGenreTracks: Record<string, MusicTrack[]> = {};
+let lastDiscoverSubTab: DiscoverSubTab = 'music';
+let lastDiscoverMood: MusicMoodId = 'top25';
+
 interface DiscoverViewProps {
   activeMusicTrack: MusicTrack | null;
   isMusicPlaying: boolean;
@@ -95,18 +102,22 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
   likedSongsCount,
   onOpenLikedSongs,
 }) => {
-  const [subTab, setSubTab] = useState<DiscoverSubTab>('music');
-  const [mood, setMood] = useState<MusicMoodId>('top25');
+  const [subTab, setSubTab] = useState<DiscoverSubTab>(() => lastDiscoverSubTab);
+  const [mood, setMood] = useState<MusicMoodId>(() => lastDiscoverMood);
   const [searchInput, setSearchInput] = useState('');
   const [activeSearchQuery, setActiveSearchQuery] = useState('');
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [suggestOpen, setSuggestOpen] = useState(false);
 
-  const [charts, setCharts] = useState<ChartSong[]>([]);
-  const [chartsLoading, setChartsLoading] = useState(true);
+  const [charts, setCharts] = useState<ChartSong[]>(() => cachedCharts ?? []);
+  const [chartsLoading, setChartsLoading] = useState<boolean>(() => !cachedCharts);
   const [chartsError, setChartsError] = useState<string | null>(null);
 
-  const [trackResults, setTrackResults] = useState<MusicTrack[]>([]);
+  const [trackResults, setTrackResults] = useState<MusicTrack[]>(() => {
+    const q = MOOD_TABS.find((m) => m.id === lastDiscoverMood)?.query;
+    if (!q) return [];
+    return cachedGenreTracks[q.toLocaleLowerCase('tr-TR')] ?? [];
+  });
   const [tracksLoading, setTracksLoading] = useState(false);
   const [tracksError, setTracksError] = useState<string | null>(null);
   const [resolvingId, setResolvingId] = useState<string | null>(null);
@@ -114,14 +125,27 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
   const [newPlaylistName, setNewPlaylistName] = useState('');
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
 
-  const genreCacheRef = useRef<Record<string, MusicTrack[]>>({});
+  const genreCacheRef = useRef<Record<string, MusicTrack[]>>(cachedGenreTracks);
 
-  // Load Türkiye Top 25
   useEffect(() => {
+    lastDiscoverSubTab = subTab;
+  }, [subTab]);
+
+  useEffect(() => {
+    lastDiscoverMood = mood;
+  }, [mood]);
+
+  // Load Türkiye Top 25 (with module-level cache to avoid skeleton flashes on tab switch)
+  useEffect(() => {
+    const isFresh = cachedCharts !== null && Date.now() - cachedChartsAt < CHARTS_CACHE_TTL_MS;
+    if (isFresh) return;
+
     let cancelled = false;
     let prefetchTimer: number | null = null;
-    setChartsLoading(true);
-    setChartsError(null);
+    if (!cachedCharts) {
+      setChartsLoading(true);
+      setChartsError(null);
+    }
     fetch('/api/charts/tr')
       .then((res) => {
         if (!res.ok) throw new Error('charts-failed');
@@ -130,19 +154,24 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
       .then((data: { songs?: ChartSong[] }) => {
         if (!cancelled) {
           const list = Array.isArray(data.songs) ? data.songs : [];
+          cachedCharts = list;
+          cachedChartsAt = Date.now();
           setCharts(list);
+          setChartsError(null);
           setChartsLoading(false);
           if (list.length > 0) {
             prefetchTimer = window.setTimeout(() => {
-              if (!cancelled) prefetchChartTracks(list, 10, () => cancelled);
-            }, 650);
+              if (!cancelled) prefetchChartTracks(list, 5, () => cancelled);
+            }, 900);
           }
         }
       })
       .catch(() => {
         if (!cancelled) {
-          setCharts([]);
-          setChartsError('Türkiye Top 25 listesi yüklenemedi.');
+          if (!cachedCharts) {
+            setCharts([]);
+            setChartsError('Türkiye Top 25 listesi yüklenemedi.');
+          }
           setChartsLoading(false);
         }
       });
@@ -347,7 +376,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
 
       {/* Sub-view 1: Müzik Hub */}
       {subTab === 'music' && (
-        <div key="music-hub" className="space-y-4 animate-tab-enter">
+        <div className="space-y-4">
           {/* Music Search Bar */}
           <div className="relative">
             <form
@@ -528,7 +557,6 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                       <div
                         key={song.id}
                         onPointerEnter={() => warmChartSong(song)}
-                        onTouchStart={() => warmChartSong(song)}
                         className={`press-card rounded-2xl p-2.5 border flex items-center gap-2.5 ${
                           active
                             ? 'bg-rose-50/90 dark:bg-rose-500/[0.11] border-rose-500/50 shadow-xs'
@@ -711,10 +739,10 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
         </div>
       )}
 
-      {/* Sub-view 2: Arşivim (Listelerim, Beğenilen Şarkılar, Şarkı Geçmişi) */}
+      {/* Sub-view 2: Arşivim (Listelerim, Beğenilen Şarkılar) */}
       {subTab === 'archive' && (
         activePlaylist ? (
-          <div key="archive-playlist" className="space-y-3 animate-tab-enter">
+          <div className="space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl p-4 border bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08]">
               <div className="flex items-center gap-3 min-w-0">
                 <button
@@ -798,7 +826,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
             )}
           </div>
         ) : (
-          <div key="archive-root" className="space-y-5 animate-tab-enter">
+          <div className="space-y-5">
             {/* Beğenilen Şarkılar */}
             <div className="max-w-md">
               <button

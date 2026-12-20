@@ -148,6 +148,7 @@ export function stopSharedMusicAudio(): void {
 interface MusicEqGraph {
   ctx: AudioContext;
   filters: BiquadFilterNode[];
+  analyser: AnalyserNode;
 }
 
 let musicEqGraph: MusicEqGraph | null = null;
@@ -186,6 +187,9 @@ function ensureMusicEqGraph(el: HTMLAudioElement): MusicEqGraph | null {
       lastNode.connect(f);
       lastNode = f;
     }
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 256;
+    analyser.smoothingTimeConstant = 0.72;
     try {
       const limiter = ctx.createDynamicsCompressor();
       limiter.threshold.value = -2;
@@ -194,15 +198,32 @@ function ensureMusicEqGraph(el: HTMLAudioElement): MusicEqGraph | null {
       limiter.attack.value = 0.002;
       limiter.release.value = 0.08;
       lastNode.connect(limiter);
+      limiter.connect(analyser);
       limiter.connect(ctx.destination);
     } catch {
+      lastNode.connect(analyser);
       lastNode.connect(ctx.destination);
     }
 
-    musicEqGraph = { ctx, filters };
+    musicEqGraph = { ctx, filters, analyser };
     return musicEqGraph;
   } catch {
     return null;
+  }
+}
+
+export function getMusicAnalyser(): AnalyserNode | null {
+  return musicEqGraph ? musicEqGraph.analyser : null;
+}
+
+export function setSharedMusicFadeGain(ratio: number): void {
+  const clamped = Math.max(0, Math.min(1, ratio));
+  if (sharedMusicAudioEl) {
+    try {
+      sharedMusicAudioEl.volume = clamped;
+    } catch {
+      // ignore
+    }
   }
 }
 

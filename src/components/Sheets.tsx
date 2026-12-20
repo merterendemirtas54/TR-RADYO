@@ -132,7 +132,7 @@ export const SleepTimerSheet: React.FC<SleepTimerSheetProps> = ({
       open={open}
       onClose={onClose}
       title="Uyku zamanlayıcısı"
-      subtitle="Süre dolunca radyo, TV veya YouTube yayını otomatik durur."
+      subtitle="Süre dolunca radyo, müzik, TV veya YouTube otomatik durur."
     >
       <div className="space-y-3">
         <button
@@ -145,7 +145,7 @@ export const SleepTimerSheet: React.FC<SleepTimerSheetProps> = ({
             <div className="min-w-0">
               <div className="text-sm font-semibold">Yumuşak kapanış</div>
               <div className="text-xs text-slate-500 dark:text-slate-400">
-                Son 15 saniyede sesi kademeli kısar
+                Son 30 saniyede sesi kademeli kısar
               </div>
             </div>
           </div>

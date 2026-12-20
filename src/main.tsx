@@ -22,9 +22,40 @@ window.requestAnimationFrame(() => {
 window.setTimeout(() => {
   try {
     if (import.meta.env.PROD) {
+      let hadController =
+        typeof navigator !== 'undefined' &&
+        'serviceWorker' in navigator &&
+        Boolean(navigator.serviceWorker.controller);
+      let refreshing = false;
+
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+          if (!hadController) {
+            hadController = true;
+            return;
+          }
+          if (refreshing) return;
+          refreshing = true;
+          window.location.reload();
+        });
+      }
+
       void import('virtual:pwa-register')
         .then(({ registerSW }) => {
-          registerSW({ immediate: true });
+          const updateSW = registerSW({
+            immediate: true,
+            onRegisteredSW(_swUrl, registration) {
+              if (!registration) return;
+              document.addEventListener('visibilitychange', () => {
+                if (document.visibilityState === 'visible') {
+                  void registration.update().catch(() => {});
+                }
+              });
+            },
+            onNeedRefresh() {
+              void updateSW(true);
+            },
+          });
         })
         .catch(() => {});
     } else if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {

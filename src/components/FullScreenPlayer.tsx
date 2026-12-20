@@ -58,11 +58,6 @@ interface FullScreenPlayerProps {
   onOpenEqualizer?: () => void;
 }
 
-const VIZ_BARS = Array.from({ length: 20 }, (_, i) => ({
-  duration: `${0.72 + ((i * 7) % 5) * 0.13}s`,
-  delay: `${-((i * 19) % 9) * 0.1}s`,
-}));
-
 export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = ({
   open,
   station,
@@ -225,7 +220,7 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = ({
             {isPlaying && !isReconnecting && (
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute -inset-3 rounded-[36px] bg-rose-500/20 dark:bg-rose-500/25 blur-2xl animate-float-glow"
+                className="pointer-events-none absolute -inset-2.5 rounded-[34px] bg-rose-500/15 dark:bg-rose-500/20 blur-xl"
               />
             )}
             <div
@@ -387,22 +382,6 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = ({
               )}
             </div>
           )}
-
-          {/* Slim Visualizer */}
-          <div
-            aria-hidden="true"
-            className={`mt-4 h-6 flex items-end justify-center gap-1 ${
-              isPlaying && !isReconnecting ? '' : 'viz-paused'
-            }`}
-          >
-            {VIZ_BARS.map((bar, idx) => (
-              <span
-                key={idx}
-                className="viz-bar w-1 h-full rounded-full bg-gradient-to-t from-rose-600 to-orange-400"
-                style={{ animationDuration: bar.duration, animationDelay: bar.delay }}
-              />
-            ))}
-          </div>
 
           {(sleepText || isRecording || dataSaverMode) && (
             <div className="mt-2 text-xs font-medium text-stone-500 dark:text-stone-400 tabular-nums text-center">

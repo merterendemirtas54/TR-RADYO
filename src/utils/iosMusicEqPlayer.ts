@@ -1,5 +1,30 @@
 import { setPlaybackAudioSession, startSharedKeepaliveAudio } from './backgroundAudio';
 
+async function fetchMediaWithRetry(
+  url: string,
+  signal: AbortSignal,
+  retries = 2
+): Promise<Response> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const res = await fetch(url, { signal, cache: 'no-store' });
+      if (res.ok) return res;
+      if (res.status === 404 || res.status === 400) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      lastErr = new Error(`HTTP ${res.status}`);
+    } catch (err) {
+      if (signal.aborted) throw err;
+      lastErr = err;
+    }
+    if (attempt < retries) {
+      await new Promise((r) => setTimeout(r, 300 * (attempt + 1)));
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error('fetch-failed');
+}
+
 interface HlsSegment {
   url: string;
   startSec: number;
@@ -10,6 +35,26 @@ interface ParsedVodPlaylist {
   initUrl: string | null;
   segments: HlsSegment[];
   totalDuration: number;
+}
+
+interface AacInitConfig {
+  profile: number;
+  sfIndex: number;
+  chanCfg: number;
+  defaultSampleSize: number;
+}
+
+interface WasmDecodedAudio {
+  sampleRate: number;
+  channelData: Float32Array[];
+  samplesDecoded: number;
+}
+
+interface WasmAacDecoder {
+  ready: Promise<void>;
+  decode: (bytes: Uint8Array) => Promise<WasmDecodedAudio>;
+  reset: () => Promise<void>;
+  free: () => void;
 }
 
 export interface IosMusicEqCallbacks {
@@ -28,50 +73,205 @@ const EQ_SPECS: Array<{ type: BiquadFilterType; freq: number; q?: number }> = [
   { type: 'highshelf', freq: 7000 },
 ];
 
+const DEFAULT_AAC_CONFIG: AacInitConfig = {
+  profile: 1, // AAC-LC
+  sfIndex: 4, // 44100 Hz
+  chanCfg: 2, // Stereo
+  defaultSampleSize: 0,
+};
+
+function readBoxName(bytes: Uint8Array, off: number): string {
+  return String.fromCharCode(bytes[off + 4], bytes[off + 5], bytes[off + 6], bytes[off + 7]);
+}
+
+function parseInitMp4Config(initBytes: Uint8Array): AacInitConfig {
+  const cfg: AacInitConfig = { ...DEFAULT_AAC_CONFIG };
+  const dv = new DataView(initBytes.buffer, initBytes.byteOffset, initBytes.byteLength);
+
+  for (let i = 0; i + 8 < initBytes.length; i++) {
+    // esds -> DecoderSpecificInfo (tag 0x05) -> AudioSpecificConfig
+    if (
+      initBytes[i] === 0x65 &&
+      initBytes[i + 1] === 0x73 &&
+      initBytes[i + 2] === 0x64 &&
+      initBytes[i + 3] === 0x73 &&
+      i >= 4
+    ) {
+      const boxSz = dv.getUint32(i - 4);
+      const end = Math.min(initBytes.length, boxSz >= 12 ? i - 4 + boxSz : initBytes.length);
+      let p = i + 8; // skip 'esds' + version/flags
+      while (p < end - 2) {
+        const tag = initBytes[p++];
+        let len = 0;
+        for (let k = 0; k < 4 && p < end; k++) {
+          const b = initBytes[p++];
+          len = (len << 7) | (b & 0x7f);
+          if ((b & 0x80) === 0) break;
+        }
+        if (tag === 0x03) {
+          p += 3;
+          continue;
+        }
+        if (tag === 0x04) {
+          p += 13;
+          continue;
+        }
+        if (tag === 0x05 && len >= 2 && p + 1 < end) {
+          const b0 = initBytes[p];
+          const b1 = initBytes[p + 1];
+          const aot = (b0 >> 3) & 0x1f;
+          cfg.sfIndex = ((b0 & 0x07) << 1) | ((b1 >> 7) & 0x01);
+          cfg.chanCfg = (b1 >> 3) & 0x0f;
+          cfg.profile = Math.max(0, Math.min(3, aot - 1));
+          break;
+        }
+        p += len;
+      }
+    }
+    // trex -> default_sample_size (offset 16 after 'trex' tag)
+    if (
+      initBytes[i] === 0x74 &&
+      initBytes[i + 1] === 0x72 &&
+      initBytes[i + 2] === 0x65 &&
+      initBytes[i + 3] === 0x78 &&
+      i + 20 <= initBytes.length
+    ) {
+      cfg.defaultSampleSize = dv.getUint32(i + 16);
+    }
+  }
+  return cfg;
+}
+
 /**
- * Clears tfdt.baseMediaDecodeTime inside moof->traf boxes (in place on a copied buffer)
- * so WebKit/CoreMedia decodeAudioData treats any standalone init+m4s segment as starting at 0s
- * instead of rejecting it or inserting minutes of leading silence.
+ * Extracts raw AAC frames from an fMP4 (CMAF) segment and wraps each frame with a 7-byte ADTS
+ * header so @wasm-audio-decoders/aac decodes it reliably on all iOS Safari versions (where
+ * native decodeAudioData rejects fragmented MP4 segments).
  */
-function resetFmp4Tfdt(bytes: Uint8Array): void {
-  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const walk = (start: number, end: number) => {
-    let off = start;
-    while (off + 8 <= end) {
-      let sz = dv.getUint32(off);
-      const t0 = bytes[off + 4];
-      const t1 = bytes[off + 5];
-      const t2 = bytes[off + 6];
-      const t3 = bytes[off + 7];
+function fmp4SegmentToAdts(segBytes: Uint8Array, cfg: AacInitConfig): Uint8Array | null {
+  const dv = new DataView(segBytes.buffer, segBytes.byteOffset, segBytes.byteLength);
+  let moofOff = -1;
+  let moofEnd = -1;
+  let mdatDataOff = -1;
+  let mdatEnd = -1;
+  let off = 0;
+
+  while (off + 8 <= segBytes.length) {
+    let sz = dv.getUint32(off);
+    let header = 8;
+    if (sz === 1 && off + 16 <= segBytes.length) {
+      sz = dv.getUint32(off + 8) * 4294967296 + dv.getUint32(off + 12);
+      header = 16;
+    } else if (sz === 0) {
+      sz = segBytes.length - off;
+    }
+    if (sz < header || off + sz > segBytes.length) break;
+    const name = readBoxName(segBytes, off);
+    if (name === 'moof') {
+      moofOff = off;
+      moofEnd = off + sz;
+    } else if (name === 'mdat') {
+      mdatDataOff = off + header;
+      mdatEnd = off + sz;
+    }
+    off += sz;
+  }
+
+  if (moofOff < 0 || mdatDataOff < 0) return null;
+
+  const sampleSizes: number[] = [];
+  let defaultSz = cfg.defaultSampleSize || 0;
+  let trunDataOffset = -1;
+  let hasDataOffset = false;
+
+  const walkMoof = (start: number, end: number) => {
+    let p = start;
+    while (p + 8 <= end) {
+      let sz = dv.getUint32(p);
       let header = 8;
-      if (sz === 1 && off + 16 <= end) {
-        const hi = dv.getUint32(off + 8);
-        const lo = dv.getUint32(off + 12);
-        sz = hi * 4294967296 + lo;
+      if (sz === 1 && p + 16 <= end) {
+        sz = dv.getUint32(p + 8) * 4294967296 + dv.getUint32(p + 12);
         header = 16;
       } else if (sz === 0) {
-        sz = end - off;
+        sz = end - p;
       }
-      if (sz < header || off + sz > end) break;
-      const boxEnd = off + sz;
-      const isMoof = t0 === 0x6d && t1 === 0x6f && t2 === 0x6f && t3 === 0x66;
-      const isTraf = t0 === 0x74 && t1 === 0x72 && t2 === 0x61 && t3 === 0x66;
-      const isTfdt = t0 === 0x74 && t1 === 0x66 && t2 === 0x64 && t3 === 0x74;
-      if (isMoof || isTraf) {
-        walk(off + header, boxEnd);
-      } else if (isTfdt) {
-        const ver = bytes[off + header];
-        if (ver === 1 && off + header + 12 <= boxEnd) {
-          dv.setUint32(off + header + 4, 0);
-          dv.setUint32(off + header + 8, 0);
-        } else if (ver === 0 && off + header + 8 <= boxEnd) {
-          dv.setUint32(off + header + 4, 0);
+      if (sz < header || p + sz > end) break;
+      const name = readBoxName(segBytes, p);
+      if (name === 'traf') {
+        walkMoof(p + header, p + sz);
+      } else if (name === 'tfhd' && p + header + 8 <= p + sz) {
+        const flags =
+          (segBytes[p + header + 1] << 16) |
+          (segBytes[p + header + 2] << 8) |
+          segBytes[p + header + 3];
+        let q = p + header + 8;
+        if (flags & 0x01) q += 8; // base_data_offset
+        if (flags & 0x02) q += 4; // sample_description_index
+        if (flags & 0x08) q += 4; // default_sample_duration
+        if ((flags & 0x10) && q + 4 <= p + sz) {
+          defaultSz = dv.getUint32(q);
+        }
+      } else if (name === 'trun' && p + header + 8 <= p + sz) {
+        const flags =
+          (segBytes[p + header + 1] << 16) |
+          (segBytes[p + header + 2] << 8) |
+          segBytes[p + header + 3];
+        const count = dv.getUint32(p + header + 4);
+        let q = p + header + 8;
+        if ((flags & 0x01) && q + 4 <= p + sz) {
+          hasDataOffset = true;
+          trunDataOffset = dv.getInt32(q);
+          q += 4;
+        }
+        if (flags & 0x04) q += 4; // first_sample_flags
+        for (let i = 0; i < count && q <= p + sz; i++) {
+          if (flags & 0x100) q += 4; // sample_duration
+          let ssz = defaultSz;
+          if ((flags & 0x200) && q + 4 <= p + sz) {
+            ssz = dv.getUint32(q);
+            q += 4;
+          }
+          if (flags & 0x400) q += 4; // sample_flags
+          if (flags & 0x800) q += 4; // sample_composition_time_offset
+          sampleSizes.push(ssz);
         }
       }
-      off = boxEnd;
+      p += sz;
     }
   };
-  walk(0, bytes.byteLength);
+
+  walkMoof(moofOff + 8, moofEnd);
+  if (sampleSizes.length === 0) return null;
+
+  let cursor = hasDataOffset ? moofOff + trunDataOffset : mdatDataOff;
+  if (cursor < mdatDataOff || cursor >= mdatEnd) {
+    cursor = mdatDataOff;
+  }
+
+  let totalBytes = 0;
+  for (let i = 0; i < sampleSizes.length; i++) {
+    totalBytes += 7 + sampleSizes[i];
+  }
+  const adts = new Uint8Array(totalBytes);
+  let w = 0;
+  const { profile, sfIndex, chanCfg } = cfg;
+
+  for (let i = 0; i < sampleSizes.length; i++) {
+    const s = sampleSizes[i];
+    if (s <= 0 || cursor + s > mdatEnd) break;
+    const fl = 7 + s;
+    adts[w++] = 0xff;
+    adts[w++] = 0xf1; // MPEG-4, layer 0, no CRC
+    adts[w++] = (((profile & 3) << 6) | ((sfIndex & 0x0f) << 2) | ((chanCfg >> 2) & 1)) & 0xff;
+    adts[w++] = (((chanCfg & 3) << 6) | ((fl >> 11) & 3)) & 0xff;
+    adts[w++] = (fl >> 3) & 0xff;
+    adts[w++] = (((fl & 7) << 5) | 0x1f) & 0xff;
+    adts[w++] = 0xfc;
+    adts.set(segBytes.subarray(cursor, cursor + s), w);
+    w += s;
+    cursor += s;
+  }
+
+  return w > 0 ? adts.subarray(0, w) : null;
 }
 
 function resolveUri(raw: string, baseUrl: string): string {
@@ -134,12 +334,18 @@ class IosMusicEqEngine {
   private ctx: AudioContext | null = null;
   private preGain: GainNode | null = null;
   private masterGain: GainNode | null = null;
+  private analyser: AnalyserNode | null = null;
   private filters: BiquadFilterNode[] = [];
   private activeNodes = new Set<AudioBufferSourceNode>();
+  private fadeGain = 1;
+
+  private aacDecoderPromise: Promise<WasmAacDecoder | null> | null = null;
+  private aacDecodeLock: Promise<unknown> = Promise.resolve();
 
   private sessionSeq = 0;
   private abortController: AbortController | null = null;
   private playlist: ParsedVodPlaylist | null = null;
+  private initConfig: AacInitConfig = { ...DEFAULT_AAC_CONFIG };
   private initBytes: Uint8Array | null = null;
   private decodedCache = new Map<number, AudioBuffer>();
   private progressiveBuffer: AudioBuffer | null = null;
@@ -190,6 +396,9 @@ class IosMusicEqEngine {
           last.connect(f);
           last = f;
         }
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+        analyser.smoothingTimeConstant = 0.72;
         try {
           const limiter = ctx.createDynamicsCompressor();
           limiter.threshold.value = -2;
@@ -198,8 +407,10 @@ class IosMusicEqEngine {
           limiter.attack.value = 0.002;
           limiter.release.value = 0.08;
           last.connect(limiter);
+          limiter.connect(analyser);
           limiter.connect(masterGain);
         } catch {
+          last.connect(analyser);
           last.connect(masterGain);
         }
         masterGain.connect(ctx.destination);
@@ -207,7 +418,15 @@ class IosMusicEqEngine {
         this.ctx = ctx;
         this.preGain = preGain;
         this.filters = filters;
+        ctx.addEventListener('statechange', () => {
+          if (this.isPlayingState && ctx.state !== 'running') {
+            startSharedKeepaliveAudio();
+            setPlaybackAudioSession();
+            ctx.resume().catch(() => {});
+          }
+        });
         this.masterGain = masterGain;
+        this.analyser = analyser;
         this.applyGainsToNodes();
       } catch {
         return null;
@@ -216,9 +435,53 @@ class IosMusicEqEngine {
     return this.ctx;
   }
 
+  private getAacDecoder(): Promise<WasmAacDecoder | null> {
+    if (!this.aacDecoderPromise) {
+      this.aacDecoderPromise = (async () => {
+        try {
+          const mod = await import('@wasm-audio-decoders/aac');
+          const dec = new mod.AACDecoder() as unknown as WasmAacDecoder;
+          await dec.ready;
+          return dec;
+        } catch {
+          this.aacDecoderPromise = null;
+          return null;
+        }
+      })();
+    }
+    return this.aacDecoderPromise;
+  }
+
+  private decodeAdtsSerialized(adts: Uint8Array): Promise<WasmDecodedAudio | null> {
+    const run = async (): Promise<WasmDecodedAudio | null> => {
+      const dec = await this.getAacDecoder();
+      if (!dec) return null;
+      try {
+        await dec.reset();
+        const result = await dec.decode(adts);
+        if (!result || result.samplesDecoded <= 0 || !result.channelData.length) {
+          return null;
+        }
+        // Copy channel data out of WASM heap so subsequent decodes never overwrite cached buffers
+        const copies = result.channelData.map((ch) => new Float32Array(ch));
+        return {
+          sampleRate: result.sampleRate,
+          channelData: copies,
+          samplesDecoded: result.samplesDecoded,
+        };
+      } catch {
+        return null;
+      }
+    };
+    const next = this.aacDecodeLock.then(run, run);
+    this.aacDecodeLock = next.catch(() => {});
+    return next;
+  }
+
   public unlockFromGesture(): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
+    setPlaybackAudioSession();
     if (ctx.state !== 'running') {
       ctx.resume().catch(() => {});
     }
@@ -231,6 +494,8 @@ class IosMusicEqEngine {
     } catch {
       // ignore
     }
+    // Pre-warm WASM AAC decoder right on tap so EQ switch feels instant
+    void this.getAacDecoder();
   }
 
   public get isActive(): boolean {
@@ -280,13 +545,30 @@ class IosMusicEqEngine {
     }
   }
 
+  public getAnalyser(): AnalyserNode | null {
+    return this.analyser;
+  }
+
+  public setFadeGain(ratio: number): void {
+    this.fadeGain = Math.max(0, Math.min(1, ratio));
+    if (this.masterGain && this.ctx) {
+      const target = this.isMutedState ? 0 : this.fadeGain;
+      try {
+        this.masterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.04);
+      } catch {
+        this.masterGain.gain.value = target;
+      }
+    }
+  }
+
   public setMuted(muted: boolean): void {
     this.isMutedState = muted;
     if (this.masterGain && this.ctx) {
+      const target = muted ? 0 : this.fadeGain;
       try {
-        this.masterGain.gain.setTargetAtTime(muted ? 0 : 1, this.ctx.currentTime, 0.01);
+        this.masterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.01);
       } catch {
-        this.masterGain.gain.value = muted ? 0 : 1;
+        this.masterGain.gain.value = target;
       }
     }
   }
@@ -334,7 +616,7 @@ class IosMusicEqEngine {
         if (
           this.nextSegmentIndex < segCount &&
           ctx &&
-          this.nextScheduleCtxTime - ctx.currentTime < 18
+          this.nextScheduleCtxTime - ctx.currentTime < 60
         ) {
           void this.pumpSchedule(this.sessionSeq, this.scheduleGeneration);
         }
@@ -385,6 +667,7 @@ class IosMusicEqEngine {
     }
     this.playlist = null;
     this.initBytes = null;
+    this.initConfig = { ...DEFAULT_AAC_CONFIG };
     this.decodedCache.clear();
     this.progressiveBuffer = null;
     this.isProgressive = false;
@@ -453,7 +736,8 @@ class IosMusicEqEngine {
     const controller = new AbortController();
     this.abortController = controller;
     this.activeUrl = options.url;
-    this.knownDuration = options.knownDuration && options.knownDuration > 0 ? options.knownDuration : 0;
+    this.knownDuration =
+      options.knownDuration && options.knownDuration > 0 ? options.knownDuration : 0;
     this.isMutedState = options.muted;
     this.gains = Array.isArray(options.gains) ? options.gains.slice(0, 5) : [0, 0, 0, 0, 0];
     this.callbacks = options.callbacks;
@@ -477,7 +761,7 @@ class IosMusicEqEngine {
       }
       options.callbacks.onBuffering?.();
     }
-
+    void this.getAacDecoder();
     void this.loadAndBegin(seq, controller.signal, options.url, options.isHls, this.pausedSongSec);
   }
 
@@ -493,11 +777,10 @@ class IosMusicEqEngine {
       if (!ctx) throw new Error('no-ctx');
 
       if (!isHls) {
-        const res = await fetch(url, { signal, cache: 'no-store' });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const res = await fetchMediaWithRetry(url, signal, 2);
         const buf = await res.arrayBuffer();
         if (seq !== this.sessionSeq || signal.aborted) return;
-        const decoded = await this.decodeBuffer(ctx, buf);
+        const decoded = await this.decodeNativeBuffer(ctx, buf);
         if (seq !== this.sessionSeq || signal.aborted) return;
         this.progressiveBuffer = decoded;
         this.knownDuration = decoded.duration;
@@ -510,12 +793,10 @@ class IosMusicEqEngine {
       }
 
       let playlistUrl = url;
-      const res = await fetch(playlistUrl, { signal, cache: 'no-store' });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const res = await fetchMediaWithRetry(playlistUrl, signal, 2);
       let text = await res.text();
       if (seq !== this.sessionSeq || signal.aborted) return;
 
-      // Resolve master playlist if present
       if (text.includes('#EXT-X-STREAM-INF')) {
         const lines = text.split(/\r?\n/);
         let picked: string | null = null;
@@ -533,8 +814,7 @@ class IosMusicEqEngine {
         }
         if (!picked) throw new Error('no-hls-variant');
         playlistUrl = picked;
-        const vRes = await fetch(playlistUrl, { signal, cache: 'no-store' });
-        if (!vRes.ok) throw new Error(`HTTP ${vRes.status}`);
+        const vRes = await fetchMediaWithRetry(playlistUrl, signal, 2);
         text = await vRes.text();
         if (seq !== this.sessionSeq || signal.aborted) return;
       }
@@ -545,9 +825,9 @@ class IosMusicEqEngine {
       this.knownDuration = parsed.totalDuration;
 
       if (parsed.initUrl) {
-        const initRes = await fetch(parsed.initUrl, { signal, cache: 'no-store' });
-        if (!initRes.ok) throw new Error(`init HTTP ${initRes.status}`);
+        const initRes = await fetchMediaWithRetry(parsed.initUrl, signal, 2);
         this.initBytes = new Uint8Array(await initRes.arrayBuffer());
+        this.initConfig = parseInitMp4Config(this.initBytes);
         if (seq !== this.sessionSeq || signal.aborted) return;
       }
 
@@ -562,7 +842,7 @@ class IosMusicEqEngine {
     }
   }
 
-  private decodeBuffer(ctx: AudioContext, raw: ArrayBuffer): Promise<AudioBuffer> {
+  private decodeNativeBuffer(ctx: AudioContext, raw: ArrayBuffer): Promise<AudioBuffer> {
     return new Promise((resolve, reject) => {
       try {
         const p = ctx.decodeAudioData(
@@ -579,6 +859,15 @@ class IosMusicEqEngine {
     });
   }
 
+  private buildAudioBuffer(ctx: AudioContext, pcm: WasmDecodedAudio): AudioBuffer {
+    const chCount = Math.max(1, Math.min(2, pcm.channelData.length));
+    const buf = ctx.createBuffer(chCount, pcm.samplesDecoded, pcm.sampleRate);
+    for (let ch = 0; ch < chCount; ch++) {
+      buf.getChannelData(ch).set(pcm.channelData[ch]);
+    }
+    return buf;
+  }
+
   private async getSegmentBuffer(
     seq: number,
     index: number,
@@ -590,29 +879,36 @@ class IosMusicEqEngine {
     const seg = this.playlist.segments[index];
     if (!seg) return null;
 
-    const res = await fetch(seg.url, { signal, cache: 'no-store' });
-    if (!res.ok) throw new Error(`seg HTTP ${res.status}`);
+    const res = await fetchMediaWithRetry(seg.url, signal, 2);
     const segBytes = new Uint8Array(await res.arrayBuffer());
     if (seq !== this.sessionSeq || signal.aborted) return null;
 
-    let payload: ArrayBuffer;
-    if (this.initBytes && this.initBytes.byteLength > 0) {
-      const merged = new Uint8Array(this.initBytes.byteLength + segBytes.byteLength);
-      merged.set(this.initBytes, 0);
-      merged.set(segBytes, this.initBytes.byteLength);
-      resetFmp4Tfdt(merged);
-      payload = merged.buffer;
-    } else {
-      const copy = new Uint8Array(segBytes.byteLength);
-      copy.set(segBytes, 0);
-      resetFmp4Tfdt(copy);
-      payload = copy.buffer;
+    let decoded: AudioBuffer | null = null;
+
+    // Primary path on iOS: extract raw AAC frames from fMP4 -> ADTS -> WASM AACDecoder
+    // (Completely bypasses Apple Safari's fragmented MP4 decodeAudioData limitations!)
+    const adts = fmp4SegmentToAdts(segBytes, this.initConfig);
+    if (adts) {
+      const pcm = await this.decodeAdtsSerialized(adts);
+      if (seq !== this.sessionSeq || signal.aborted) return null;
+      if (pcm && this.ctx) {
+        decoded = this.buildAudioBuffer(this.ctx, pcm);
+      }
     }
 
-    const decoded = await this.decodeBuffer(this.ctx, payload);
-    if (seq !== this.sessionSeq || signal.aborted) return null;
+    // Fallback for non-fMP4 segments (e.g. MP3/ADTS chunks)
+    if (!decoded && this.ctx) {
+      const copy = new Uint8Array(segBytes.byteLength);
+      copy.set(segBytes, 0);
+      decoded = await this.decodeNativeBuffer(this.ctx, copy.buffer);
+      if (seq !== this.sessionSeq || signal.aborted) return null;
+    }
 
-    if (this.decodedCache.size >= 4) {
+    if (!decoded) {
+      throw new Error('segment-decode-empty');
+    }
+
+    if (this.decodedCache.size >= 8) {
       const firstKey = this.decodedCache.keys().next().value;
       if (firstKey !== undefined) this.decodedCache.delete(firstKey);
     }
@@ -709,7 +1005,7 @@ class IosMusicEqEngine {
         !controller.signal.aborted &&
         this.nextSegmentIndex < playlist.segments.length
       ) {
-        if (this.nextScheduleCtxTime > 0 && this.nextScheduleCtxTime - ctx.currentTime > 20) {
+        if (this.nextScheduleCtxTime > 0 && this.nextScheduleCtxTime - ctx.currentTime > 75) {
           break;
         }
         const idx = this.nextSegmentIndex;
@@ -745,16 +1041,20 @@ class IosMusicEqEngine {
             // ignore
           }
           if (
-            isLastSeg &&
             seq === this.sessionSeq &&
             schedGen === this.scheduleGeneration &&
             this.isPlayingState &&
             !this.endedFired
           ) {
-            this.endedFired = true;
-            this.isPlayingState = false;
-            this.stopTickTimer();
-            this.callbacks.onEnded?.();
+            if (isLastSeg) {
+              this.endedFired = true;
+              this.isPlayingState = false;
+              this.stopTickTimer();
+              this.callbacks.onEnded?.();
+            } else if (this.nextSegmentIndex < playlist.segments.length) {
+              // Drive scheduling from the audio thread so background timer throttling never starves playback
+              void this.pumpSchedule(seq, schedGen);
+            }
           }
         };
 
