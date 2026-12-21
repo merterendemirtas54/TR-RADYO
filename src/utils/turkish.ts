@@ -576,7 +576,7 @@ export function normalizeTvChannels(rawChannels: Partial<RawTvChannel>[]): TvCha
     const id = String(c.id || '').trim();
     const name = String(c.name || '').trim();
     const url = String(c.url || '').trim();
-    if (!id || !name || !/^https?:\/\//i.test(url)) continue;
+    if (!id || !name || !/^(?:https?:\/\/|\/api\/)/i.test(url)) continue;
     if (seen.has(id)) continue;
     seen.add(id);
     const { category, categoryLabel } = mapTvGroupToCategory(String(c.group || ''));

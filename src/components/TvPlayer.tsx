@@ -110,7 +110,9 @@ export const TvPlayer: React.FC<TvPlayerProps> = ({
     const rawUrls = [channel.url, ...(channel.alts || [])].filter(Boolean);
     const list: { src: string; viaProxy: boolean }[] = [];
     for (const raw of rawUrls) {
-      if (raw.startsWith('http://')) {
+      if (raw.startsWith('/')) {
+        list.push({ src: raw, viaProxy: true });
+      } else if (raw.startsWith('http://')) {
         list.push({ src: `/api/hls?url=${encodeURIComponent(raw)}`, viaProxy: true });
       } else {
         const preferProxy =

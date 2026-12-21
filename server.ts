@@ -206,19 +206,65 @@ function parseTurkishM3u(m3uText: string): RawTvChannel[] {
     }
   }
 
-  // Attach adaptive master .m3u8 fallback for resolution-locked turknet.ercdn.net streams (e.g. atv_1080p.m3u8 -> atv.m3u8)
+  // Enrich flaky/resolution-locked Turkish TV channels with official signed live stream resolvers & reliable fallbacks
+  const officialSlugByChannelKey: Record<string, string> = {
+    atv: 'atvhd',
+    now: 'nowtv',
+    ahaber: 'ahaberhd',
+    aspor: 'asporhd',
+    apara: 'aparahd',
+    a2tv: 'a2tv',
+    minikago: 'minikago',
+    minikacocuk: 'minikagococuk',
+  };
+
   const enriched = Array.from(byName.values()).map((ch) => {
+    const normKey = ch.name
+      .toLowerCase()
+      .replace(/\s+(hd|sd|fhd|uhd|4k)$/i, '')
+      .replace(/[^a-z0-9çğıöşü]/gi, '')
+      .replace(/ç/g, 'c')
+      .replace(/ğ/g, 'g')
+      .replace(/ı/g, 'i')
+      .replace(/ö/g, 'o')
+      .replace(/ş/g, 's')
+      .replace(/ü/g, 'u');
+
+    const officialSlug = officialSlugByChannelKey[normKey];
+    if (officialSlug) {
+      const officialUrl = `/api/tv/official/${officialSlug}.m3u8`;
+      const extraAlts: string[] = [];
+      if (officialSlug === 'atvhd') {
+        extraAlts.push(
+          'https://rnttwmjcin.turknet.ercdn.net/lcpmvefbyo/atv/atv_720p.m3u8',
+          'https://rnttwmjcin.turknet.ercdn.net/lcpmvefbyo/atv/atv.m3u8'
+        );
+      } else if (officialSlug === 'nowtv') {
+        extraAlts.push(
+          'https://uycyyuuzyh.turknet.ercdn.net/nphindgytw/nowtv/nowtv_480p.m3u8',
+          'https://uycyyuuzyh.turknet.ercdn.net/nphindgytw/nowtv/nowtv_360p.m3u8'
+        );
+      }
+      const alts = Array.from(new Set([...extraAlts, ch.url, ...(ch.alts || [])]))
+        .filter((u) => u && u !== officialUrl)
+        .slice(0, 3);
+      return { ...ch, url: officialUrl, alts };
+    }
+
+    if (normKey === 'tgrthaber') {
+      const tgrtUrl = 'https://tgrthaber-live.daioncdn.net/tgrthaber/tgrthaber.m3u8';
+      const alts = Array.from(new Set([ch.url, ...(ch.alts || [])]))
+        .filter((u) => u && u !== tgrtUrl)
+        .slice(0, 3);
+      return { ...ch, url: tgrtUrl, alts };
+    }
+
     const ercdnMatch = /^(https?:\/\/[^/]*ercdn\.net\/.+?\/[a-z0-9_-]+)_(?:1080p|720p|480p|360p)\.m3u8(\?.*)?$/i.exec(
       ch.url
     );
     if (!ercdnMatch) return ch;
     const masterUrl = `${ercdnMatch[1]}.m3u8${ercdnMatch[2] || ''}`.replace(/^http:\/\//i, 'https://');
     if (masterUrl === ch.url) return ch;
-    const preferMaster = /\/(?:atv\/atv_1080p|nowtv\/nowtv_720p)\.m3u8/i.test(ch.url);
-    if (preferMaster) {
-      const alts = Array.from(new Set([ch.url, ...(ch.alts || [])])).filter((u) => u !== masterUrl).slice(0, 3);
-      return { ...ch, url: masterUrl, alts };
-    }
     const alts = Array.from(new Set([...(ch.alts || []), masterUrl])).filter((u) => u !== ch.url).slice(0, 3);
     return { ...ch, alts };
   });
@@ -1835,14 +1881,151 @@ async function startServer() {
     }
   });
 
-  app.get('/api/hls', async (req, res) => {
-    const rawUrl = typeof req.query.url === 'string' ? req.query.url : '';
-    const safeUrl = isSafePublicUrl(rawUrl);
-    if (!safeUrl) {
-      res.status(400).send('Invalid HLS URL');
-      return;
+  const officialTvCache = new Map<string, { url: string; referer?: string; expiresAt: number }>();
+  const TURKUVAZ_SLUGS = new Set([
+    'atvhd',
+    'ahaberhd',
+    'asporhd',
+    'aparahd',
+    'a2tv',
+    'minikago',
+    'minikagococuk',
+  ]);
+
+  async function resolveOfficialTvStream(
+    slug: string,
+    forceRefresh = false
+  ): Promise<{ url: string; referer?: string } | null> {
+    const cleanSlug = slug.replace(/\.m3u8$/i, '').toLowerCase();
+    const cached = officialTvCache.get(cleanSlug);
+    if (!forceRefresh && cached && Date.now() < cached.expiresAt) {
+      return { url: cached.url, referer: cached.referer };
     }
 
+    if (cleanSlug === 'tgrthaber') {
+      return { url: 'https://tgrthaber-live.daioncdn.net/tgrthaber/tgrthaber.m3u8' };
+    }
+
+    if (TURKUVAZ_SLUGS.has(cleanSlug)) {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 5000);
+      try {
+        const target = `https://trkvz-live.ercdn.net/${cleanSlug}/${cleanSlug}.m3u8`;
+        const resp = await fetch(
+          `https://securevideotoken.tmgrup.com.tr/webtv/secure?url=${encodeURIComponent(target)}`,
+          {
+            signal: ctrl.signal,
+            headers: {
+              'User-Agent':
+                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+              Referer: 'https://www.atv.com.tr/',
+            },
+          }
+        );
+        clearTimeout(t);
+        if (!resp.ok) return null;
+        const json = (await resp.json()) as { Success?: boolean; Url?: string };
+        if (json?.Success && typeof json.Url === 'string' && isSafePublicUrl(json.Url)) {
+          const entry = {
+            url: json.Url,
+            referer: 'https://www.atv.com.tr/',
+            expiresAt: Date.now() + 20 * 60 * 1000,
+          };
+          officialTvCache.set(cleanSlug, entry);
+          return { url: entry.url, referer: entry.referer };
+        }
+      } catch {
+        clearTimeout(t);
+      }
+      return null;
+    }
+
+    if (cleanSlug === 'nowtv') {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 5000);
+      try {
+        const resp = await fetch('https://www.nowtv.com.tr/canli-yayin', {
+          signal: ctrl.signal,
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          },
+        });
+        clearTimeout(t);
+        if (!resp.ok) return null;
+        const html = await resp.text();
+        const m = /https:\/\/nowtv\.daioncdn\.net\/nowtv\/nowtv\.m3u8[^"'\s<>]*/i.exec(html);
+        const rawMatch = m ? m[0].replace(/&amp;/g, '&') : '';
+        if (rawMatch && isSafePublicUrl(rawMatch)) {
+          const entry = {
+            url: rawMatch,
+            referer: 'https://www.nowtv.com.tr/',
+            expiresAt: Date.now() + 20 * 60 * 1000,
+          };
+          officialTvCache.set(cleanSlug, entry);
+          return { url: entry.url, referer: entry.referer };
+        }
+      } catch {
+        clearTimeout(t);
+      }
+      return null;
+    }
+
+    return null;
+  }
+
+  function mapUpstreamUrlToOfficialSlug(rawUrl: string): string | null {
+    if (/^https?:\/\/rnttwmjcin\.turknet\.ercdn\.net\/lcpmvefbyo\/atv\/atv(?:_\d+p)?\.m3u8$/i.test(rawUrl)) {
+      return 'atvhd';
+    }
+    if (/^https?:\/\/uycyyuuzyh\.turknet\.ercdn\.net\/nphindgytw\/nowtv\/nowtv(?:_\d+p)?\.m3u8$/i.test(rawUrl)) {
+      return 'nowtv';
+    }
+    if (/^https?:\/\/canli\.tgrthaber\.com\/tgrt\.m3u8$/i.test(rawUrl)) {
+      return 'tgrthaber';
+    }
+    if (/^https?:\/\/rnttwmjcin\.turknet\.ercdn\.net\/lcpmvefbyo\/ahaber\/ahaber(?:_\d+p)?\.m3u8$/i.test(rawUrl)) {
+      return 'ahaberhd';
+    }
+    if (/^https?:\/\/rnttwmjcin\.turknet\.ercdn\.net\/lcpmvefbyo\/aspor\/aspor(?:_\d+p)?\.m3u8$/i.test(rawUrl)) {
+      return 'asporhd';
+    }
+    if (/^https?:\/\/rnttwmjcin\.turknet\.ercdn\.net\/lcpmvefbyo\/apara\/apara(?:_\d+p)?\.m3u8$/i.test(rawUrl)) {
+      return 'aparahd';
+    }
+    if (/^https?:\/\/rnttwmjcin\.turknet\.ercdn\.net\/lcpmvefbyo\/a2tv\/a2tv(?:_\d+p)?\.m3u8$/i.test(rawUrl)) {
+      return 'a2tv';
+    }
+    if (/^https?:\/\/rnttwmjcin\.turknet\.ercdn\.net\/lcpmvefbyo\/minikago\/minikago(?:_\d+p)?\.m3u8$/i.test(rawUrl)) {
+      return 'minikago';
+    }
+    if (
+      /^https?:\/\/rnttwmjcin\.turknet\.ercdn\.net\/lcpmvefbyo\/minikago_cocuk\/minikago_cocuk(?:_\d+p)?\.m3u8$/i.test(
+        rawUrl
+      )
+    ) {
+      return 'minikagococuk';
+    }
+    return null;
+  }
+
+  function inferHlsReferer(parsedUrl: URL): string | undefined {
+    const h = parsedUrl.hostname.toLowerCase();
+    if (h === 'trkvz-live.ercdn.net' || h.endsWith('.tmgrup.com.tr')) {
+      return 'https://www.atv.com.tr/';
+    }
+    if (h === 'nowtv.daioncdn.net' || h === 'nowtv-live.daioncdn.net') {
+      return 'https://www.nowtv.com.tr/';
+    }
+    return undefined;
+  }
+
+  async function proxyHlsTarget(
+    safeUrl: URL,
+    req: express.Request,
+    res: express.Response,
+    explicitReferer?: string
+  ) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 10000);
     req.socket?.setKeepAlive?.(true, 10000);
@@ -1852,15 +2035,19 @@ async function startServer() {
       if (!res.writableEnded) controller.abort();
     });
 
+    const referer = explicitReferer || inferHlsReferer(safeUrl);
+    const reqHeaders: Record<string, string> = {
+      'User-Agent':
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      Accept: '*/*',
+    };
+    if (referer) reqHeaders.Referer = referer;
+
     try {
       const upstream = await fetch(safeUrl.toString(), {
         signal: controller.signal,
         redirect: 'follow',
-        headers: {
-          'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-          Accept: '*/*',
-        },
+        headers: reqHeaders,
       });
 
       const finalUrl = isSafePublicUrl(upstream.url || safeUrl.toString());
@@ -2005,6 +2192,57 @@ async function startServer() {
         res.end();
       }
     }
+  }
+
+  app.get('/api/tv/official/:slug', async (req, res) => {
+    const rawSlug = typeof req.params.slug === 'string' ? req.params.slug : '';
+    const cleanSlug = rawSlug.replace(/\.m3u8$/i, '').toLowerCase();
+    const resolved = await resolveOfficialTvStream(cleanSlug);
+    if (!resolved) {
+      res.status(404).send('Official channel stream unavailable');
+      return;
+    }
+    const targetUrl = isSafePublicUrl(resolved.url);
+    if (!targetUrl) {
+      res.status(502).send('Invalid official stream URL');
+      return;
+    }
+    await proxyHlsTarget(targetUrl, req, res, resolved.referer);
+  });
+
+  app.get('/api/hls', async (req, res) => {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url : '';
+    if (rawUrl.startsWith('/api/tv/official/')) {
+      const slugPart = rawUrl.slice('/api/tv/official/'.length).split('?')[0];
+      const resolved = await resolveOfficialTvStream(slugPart);
+      if (resolved) {
+        const target = isSafePublicUrl(resolved.url);
+        if (target) {
+          await proxyHlsTarget(target, req, res, resolved.referer);
+          return;
+        }
+      }
+    }
+
+    const safeUrl = isSafePublicUrl(rawUrl);
+    if (!safeUrl) {
+      res.status(400).send('Invalid HLS URL');
+      return;
+    }
+
+    const mappedSlug = mapUpstreamUrlToOfficialSlug(safeUrl.toString());
+    if (mappedSlug) {
+      const resolved = await resolveOfficialTvStream(mappedSlug);
+      if (resolved) {
+        const officialTarget = isSafePublicUrl(resolved.url);
+        if (officialTarget) {
+          await proxyHlsTarget(officialTarget, req, res, resolved.referer);
+          return;
+        }
+      }
+    }
+
+    await proxyHlsTarget(safeUrl, req, res);
   });
 
   app.get('/api/youtube/search', async (req, res) => {
