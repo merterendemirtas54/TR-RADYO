@@ -560,7 +560,7 @@ export const TvPlayer: React.FC<TvPlayerProps> = ({
       aria-label={`${channel.name} canlı TV oynatıcı`}
       className={
         isMinimized
-          ? 'fixed z-40 right-3 sm:right-5 bottom-[calc(4.5rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-5 w-[250px] sm:w-[320px] rounded-2xl overflow-hidden bg-[#080a0f] text-white shadow-[0_20px_50px_rgba(0,0,0,0.65)] border border-white/15 flex flex-col animate-scale-in'
+          ? 'fixed z-40 right-3 sm:right-5 bottom-[calc(4.5rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-5 w-[250px] sm:w-[320px] rounded-2xl overflow-hidden bg-[#080a0f] text-white shadow-[0_20px_50px_rgba(0,0,0,0.65)] border border-white/15 flex flex-col'
           : 'fixed inset-0 z-50 bg-[#06080d] text-white flex flex-col overflow-hidden overscroll-none'
       }
     >
@@ -678,14 +678,14 @@ export const TvPlayer: React.FC<TvPlayerProps> = ({
           {/* Smooth Channel Emblem & Shimmer Backdrop Overlay while Connecting / Buffering */}
           <div
             aria-hidden={!(status === 'connecting' || status === 'buffering') || Boolean(errorMsg)}
-            className={`pointer-events-none absolute inset-0 flex flex-col items-center justify-center bg-[#090c14]/80 backdrop-blur-xs gap-3 transition-opacity duration-300 ${
+            className={`pointer-events-none absolute inset-0 flex flex-col items-center justify-center bg-[#090c14]/90 gap-3 transition-opacity duration-200 ${
               (status === 'connecting' || status === 'buffering') && !errorMsg
                 ? 'opacity-100'
                 : 'opacity-0'
             }`}
           >
             {!isMinimized && status === 'connecting' && (
-              <div className="relative w-16 h-16 rounded-2xl overflow-hidden ring-1 ring-white/20 shadow-lg animate-float-glow animate-shimmer">
+              <div className="relative w-16 h-16 rounded-2xl overflow-hidden ring-1 ring-white/20 shadow-lg">
                 <TvLogo channel={channel} eager className="p-1" />
               </div>
             )}

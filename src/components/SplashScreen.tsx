@@ -13,8 +13,8 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ visible, fading }) =
       role="status"
       aria-live="polite"
       aria-label="Uygulama açılıyor, lütfen bekleyiniz"
-      className={`fixed inset-0 w-full h-full min-h-screen min-h-lvh z-[100] flex flex-col items-center justify-center p-6 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] bg-[#f4f3ef] dark:bg-[#080a0f] text-stone-900 dark:text-stone-100 select-none transition-all duration-500 ease-out touch-none overscroll-none ${
-        fading ? 'opacity-0 scale-[1.03] pointer-events-none' : 'opacity-100 scale-100'
+      className={`fixed inset-0 w-full h-full min-h-screen min-h-lvh z-[100] flex flex-col items-center justify-center p-6 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] bg-[#f4f3ef] dark:bg-[#080a0f] text-stone-900 dark:text-stone-100 select-none transition-opacity duration-300 ease-out touch-none overscroll-none ${
+        fading ? 'opacity-0 pointer-events-none' : 'opacity-100'
       }`}
     >
       <div
@@ -26,7 +26,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ visible, fading }) =
         <div className="relative mb-6 md:mb-[26px]">
           <div
             aria-hidden="true"
-            className="absolute -inset-3 rounded-[32px] bg-rose-600/20 dark:bg-rose-500/25 blur-xl animate-pulse"
+            className="absolute -inset-3 rounded-[32px] bg-rose-600/20 dark:bg-rose-500/25 blur-lg"
           />
           <img
             src="/icon.svg"

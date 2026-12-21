@@ -3718,9 +3718,15 @@ export default function App() {
     writeJsonStorage('radyo_sleep_fadeout', val);
   }, []);
 
-  // Listening stats tracker
+  // Listening stats tracker — accumulate in ref to avoid re-rendering the entire App tree every second
   const statsRef = useRef(stats);
-  statsRef.current = stats;
+  const statsSheetOpenRef = useRef(false);
+  statsSheetOpenRef.current = statsSheetOpen;
+  useEffect(() => {
+    if (statsSheetOpen) {
+      setStats({ ...statsRef.current });
+    }
+  }, [statsSheetOpen]);
   useEffect(() => {
     let dirty = 0;
     const id = window.setInterval(() => {
@@ -3731,28 +3737,30 @@ export default function App() {
         : Boolean(audio && !audio.paused && audio.readyState >= 2);
       if (!st || !playingNow) return;
       const day = getDayKey();
-      setStats((prev) => {
-        const next: ListeningStats = {
-          total: prev.total + 1,
-          st: {
-            ...prev.st,
-            [st.stationuuid]: {
-              n: st.name,
-              s: (prev.st[st.stationuuid]?.s || 0) + 1,
-            },
+      const prev = statsRef.current;
+      const next: ListeningStats = {
+        total: prev.total + 1,
+        st: {
+          ...prev.st,
+          [st.stationuuid]: {
+            n: st.name,
+            s: (prev.st[st.stationuuid]?.s || 0) + 1,
           },
-          days: {
-            ...prev.days,
-            [day]: (prev.days[day] || 0) + 1,
-          },
-        };
-        dirty += 1;
-        if (dirty >= 10) {
-          dirty = 0;
-          writeJsonStorage('radyo_stats', next);
-        }
-        return next;
-      });
+        },
+        days: {
+          ...prev.days,
+          [day]: (prev.days[day] || 0) + 1,
+        },
+      };
+      statsRef.current = next;
+      dirty += 1;
+      if (dirty >= 10) {
+        dirty = 0;
+        writeJsonStorage('radyo_stats', next);
+      }
+      if (statsSheetOpenRef.current) {
+        setStats(next);
+      }
     }, 1000);
 
     const flush = () => writeJsonStorage('radyo_stats', statsRef.current);
@@ -4614,7 +4622,7 @@ export default function App() {
       favFolders: favoriteFolders,
       recents,
       alarm,
-      stats,
+      stats: statsRef.current,
       theme: themeMode,
       themeSchedule,
       accent: accentColor,
@@ -4658,6 +4666,7 @@ export default function App() {
         writeJsonStorage('radyo_alarm', decoded.alarm);
       }
       if (decoded.stats) {
+        statsRef.current = decoded.stats;
         setStats(decoded.stats);
         writeJsonStorage('radyo_stats', decoded.stats);
       }
@@ -8205,6 +8214,7 @@ export default function App() {
         stats={stats}
         onResetStats={() => {
           const empty: ListeningStats = { total: 0, st: {}, days: {} };
+          statsRef.current = empty;
           setStats(empty);
           try {
             localStorage.removeItem('radyo_stats');

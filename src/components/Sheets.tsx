@@ -58,7 +58,7 @@ const SheetShell: React.FC<SheetShellProps> = ({ open, onClose, title, subtitle,
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm p-0 sm:p-4 overscroll-none animate-fade-in"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/65 p-0 sm:p-4 overscroll-none animate-fade-in"
       onClick={onClose}
     >
       <div

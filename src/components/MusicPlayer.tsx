@@ -2230,10 +2230,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
 
         {/* Mini-player slim top progress bar */}
         {!isExpanded && (
-          <div className="h-[2.5px] w-full bg-stone-200/80 dark:bg-white/10">
+          <div className="h-[2.5px] w-full bg-stone-200/80 dark:bg-white/10 overflow-hidden">
             <div
-              className="h-full bg-rose-600 transition-[width] duration-300"
-              style={{ width: `${progressPct}%` }}
+              className="h-full w-full bg-rose-600 origin-left transition-transform duration-200 ease-out"
+              style={{ transform: `scaleX(${Math.max(0, Math.min(1, progressPct / 100))})` }}
             />
           </div>
         )}
@@ -2901,7 +2901,7 @@ export const PlaylistPickerSheet: React.FC<PlaylistPickerSheetProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[85] bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in"
+      className="fixed inset-0 z-[85] bg-black/65 flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in"
       onClick={onClose}
     >
       <div

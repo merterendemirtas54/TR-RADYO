@@ -223,15 +223,15 @@
 }
 
 .animate-fade-in {
-  animation: fadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: fadeIn 0.14s ease-out both;
 }
 
 .animate-slide-up {
-  animation: slideUp 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: slideUp 0.16s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .animate-scale-in {
-  animation: scaleIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: scaleIn 0.15s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .animate-tab-enter {
@@ -243,7 +243,6 @@
 }
 
 .animate-float-glow {
-  will-change: transform, opacity;
   animation: floatGlow 4s ease-in-out infinite;
 }
 
