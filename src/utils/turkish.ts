@@ -183,6 +183,9 @@ export function normalizeStations(
     s.url_resolved.toLowerCase().replace(/^https?:\/\//, '').replace(/[?#].*$/, '').replace(/\/+$/, '');
 
   const isBetterStream = (a: RadioStation, b: RadioStation) => {
+    const aHealth = a.healthy === false ? 0 : a.healthy === true ? 2 : 1;
+    const bHealth = b.healthy === false ? 0 : b.healthy === true ? 2 : 1;
+    if (aHealth !== bHealth) return aHealth > bHealth;
     if (a.bitrate !== b.bitrate) return a.bitrate > b.bitrate;
     const aHttps = a.url_resolved.startsWith('https://') ? 1 : 0;
     const bHttps = b.url_resolved.startsWith('https://') ? 1 : 0;
@@ -577,6 +580,9 @@ export function normalizeTvChannels(rawChannels: Partial<RawTvChannel>[]): TvCha
     const name = String(c.name || '').trim();
     const url = String(c.url || '').trim();
     if (!id || !name || !/^(?:https?:\/\/|\/api\/)/i.test(url)) continue;
+    if (/be\s*in\s*sports?\s*[1-4](?:\b|$)/i.test(name) || /^beinsports[1-4](?:[^0-9]|$)/i.test(id)) {
+      continue;
+    }
     if (seen.has(id)) continue;
     seen.add(id);
     const { category, categoryLabel } = mapTvGroupToCategory(String(c.group || ''));

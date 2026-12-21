@@ -5,6 +5,7 @@ import https from 'https';
 import path from 'path';
 import { Readable } from 'stream';
 import { fileURLToPath } from 'url';
+import { createStreamHealer, type HealerRadioStation } from './server/streamHealer.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -210,6 +211,7 @@ function parseTurkishM3u(m3uText: string): RawTvChannel[] {
   const officialSlugByChannelKey: Record<string, string> = {
     atv: 'atvhd',
     now: 'nowtv',
+    tv8: 'tv8',
     ahaber: 'ahaberhd',
     aspor: 'asporhd',
     apara: 'aparahd',
@@ -269,7 +271,13 @@ function parseTurkishM3u(m3uText: string): RawTvChannel[] {
     return { ...ch, alts };
   });
 
-  return enriched.sort((a, b) => a.name.localeCompare(b.name, 'tr'));
+  return enriched
+    .filter((ch) => {
+      const n = ch.name.toLowerCase();
+      const id = ch.id.toLowerCase();
+      return !/be\s*in\s*sports?\s*[1-4](?:\b|$)/i.test(n) && !/^beinsports[1-4](?:[^0-9]|$)/i.test(id);
+    })
+    .sort((a, b) => a.name.localeCompare(b.name, 'tr'));
 }
 
 async function fetchTurkishTvChannels(): Promise<RawTvChannel[]> {
@@ -1861,11 +1869,13 @@ async function startServer() {
   const app = express();
   app.disable('x-powered-by');
 
+  let streamHealer!: ReturnType<typeof createStreamHealer>;
+
   app.get('/api/stations', async (_req, res) => {
     try {
       const stations = await fetchTurkishStations();
       res.setHeader('Cache-Control', 'public, max-age=300');
-      res.json({ stations });
+      res.json({ stations: streamHealer.annotateStationHealth(stations as HealerRadioStation[]) });
     } catch {
       res.status(502).json({ error: 'İstasyon listesi alınamadı' });
     }
@@ -1875,10 +1885,15 @@ async function startServer() {
     try {
       const channels = await fetchTurkishTvChannels();
       res.setHeader('Cache-Control', 'public, max-age=300');
-      res.json({ channels });
+      res.json({ channels: streamHealer.applyTvOverrides(channels) });
     } catch {
       res.status(502).json({ error: 'TV kanalları alınamadı' });
     }
+  });
+
+  app.get('/api/health/streams', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(streamHealer.getHealthSnapshot());
   });
 
   const officialTvCache = new Map<string, { url: string; referer?: string; expiresAt: number }>();
@@ -1971,6 +1986,50 @@ async function startServer() {
       return null;
     }
 
+    if (cleanSlug === 'tv8') {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 5000);
+      try {
+        const resp = await fetch('https://www.canlitv.diy/player/index.php?id=10924&mobile=0', {
+          signal: ctrl.signal,
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+            Referer: 'https://www.canlitv.diy/tv8-izle-4',
+          },
+        });
+        clearTimeout(t);
+        if (!resp.ok) return null;
+        const html = await resp.text();
+        let streamUrl = '';
+        const oyMatch = /window\.OY\s*=\s*(\{[\s\S]*?\})\s*;/.exec(html);
+        if (oyMatch) {
+          try {
+            const parsed = JSON.parse(oyMatch[1]) as { src?: unknown };
+            if (typeof parsed.src === 'string') streamUrl = parsed.src.trim();
+          } catch {
+            // fallback to regex below
+          }
+        }
+        if (!streamUrl) {
+          const srcMatch = /"src"\s*:\s*"(https?:\\?\/\\?\/[^"]+\.m3u8[^"]*)"/i.exec(html);
+          if (srcMatch) streamUrl = srcMatch[1].replace(/\\\//g, '/');
+        }
+        if (streamUrl && isSafePublicUrl(streamUrl)) {
+          const entry = {
+            url: streamUrl,
+            referer: 'https://www.canlitv.diy/',
+            expiresAt: Date.now() + 5 * 60 * 1000,
+          };
+          officialTvCache.set(cleanSlug, entry);
+          return { url: entry.url, referer: entry.referer };
+        }
+      } catch {
+        clearTimeout(t);
+      }
+      return null;
+    }
+
     return null;
   }
 
@@ -2017,15 +2076,27 @@ async function startServer() {
     if (h === 'nowtv.daioncdn.net' || h === 'nowtv-live.daioncdn.net') {
       return 'https://www.nowtv.com.tr/';
     }
+    if (h.endsWith('.canlitv.fun') || h === 'canlitv.fun') {
+      return 'https://www.canlitv.diy/';
+    }
     return undefined;
   }
+
+  streamHealer = createStreamHealer({
+    isSafePublicUrl,
+    inferHlsReferer,
+    resolveOfficialTvStream,
+    getTvChannels: fetchTurkishTvChannels,
+    getStations: async () => (await fetchTurkishStations()) as HealerRadioStation[],
+  });
 
   async function proxyHlsTarget(
     safeUrl: URL,
     req: express.Request,
     res: express.Response,
-    explicitReferer?: string
-  ) {
+    explicitReferer?: string,
+    deferErrorResponse = false
+  ): Promise<boolean> {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 10000);
     req.socket?.setKeepAlive?.(true, 10000);
@@ -2053,8 +2124,10 @@ async function startServer() {
       const finalUrl = isSafePublicUrl(upstream.url || safeUrl.toString());
       if (!finalUrl || !upstream.ok || !upstream.body) {
         clearTimeout(timeout);
-        res.status(502).send('HLS upstream unavailable');
-        return;
+        if (!deferErrorResponse) {
+          res.status(502).send('HLS upstream unavailable');
+        }
+        return false;
       }
 
       const ct = (upstream.headers.get('content-type') || '').toLowerCase();
@@ -2073,7 +2146,7 @@ async function startServer() {
         clearTimeout(timeout);
         if (text.length > 5 * 1024 * 1024) {
           res.status(502).send('Playlist too large');
-          return;
+          return false;
         }
         // Safely trim huge unencrypted live DVR media playlists (e.g. TRT 14,400-segment 24h playlist)
         // to the latest 24 segments while advancing #EXT-X-MEDIA-SEQUENCE so rewriting stays fast.
@@ -2136,7 +2209,7 @@ async function startServer() {
         res.setHeader('Cache-Control', 'no-store');
         res.setHeader('Access-Control-Allow-Origin', '*');
         res.send(rewritten);
-        return;
+        return true;
       }
 
       clearTimeout(timeout);
@@ -2183,22 +2256,53 @@ async function startServer() {
         reader.cancel().catch(() => {});
         if (!res.writableEnded) res.end();
       }
+      return true;
     } catch {
       clearTimeout(timeout);
       controller.abort();
       if (!res.headersSent) {
-        res.status(502).send('HLS connection failed');
+        if (!deferErrorResponse) {
+          res.status(502).send('HLS connection failed');
+        }
       } else if (!res.writableEnded) {
         res.end();
       }
+      return res.headersSent;
     }
   }
+
+  app.get('/api/tv/auto/:key', async (req, res) => {
+    const rawKey = typeof req.params.key === 'string' ? req.params.key : '';
+    const resolved = await streamHealer.resolveAutoTvStream(rawKey);
+    if (!resolved) {
+      res.status(404).send('Auto channel stream unavailable');
+      return;
+    }
+    const targetUrl = isSafePublicUrl(resolved.url);
+    if (!targetUrl) {
+      res.status(502).send('Invalid auto stream URL');
+      return;
+    }
+    const served = await proxyHlsTarget(targetUrl, req, res, resolved.referer, true);
+    if (!served && !res.headersSent) {
+      const refreshed = await streamHealer.resolveAutoTvStream(rawKey, true);
+      const refreshedTarget = refreshed ? isSafePublicUrl(refreshed.url) : null;
+      if (refreshed && refreshedTarget && refreshed.url !== resolved.url) {
+        const retryServed = await proxyHlsTarget(refreshedTarget, req, res, refreshed.referer, false);
+        if (!retryServed) streamHealer.reportFailingTvUrl(`/api/tv/auto/${rawKey}`);
+        return;
+      }
+      streamHealer.reportFailingTvUrl(`/api/tv/auto/${rawKey}`);
+      res.status(502).send('Auto channel stream unavailable');
+    }
+  });
 
   app.get('/api/tv/official/:slug', async (req, res) => {
     const rawSlug = typeof req.params.slug === 'string' ? req.params.slug : '';
     const cleanSlug = rawSlug.replace(/\.m3u8$/i, '').toLowerCase();
     const resolved = await resolveOfficialTvStream(cleanSlug);
     if (!resolved) {
+      streamHealer.reportFailingTvUrl(`/api/tv/official/${cleanSlug}.m3u8`);
       res.status(404).send('Official channel stream unavailable');
       return;
     }
@@ -2207,7 +2311,18 @@ async function startServer() {
       res.status(502).send('Invalid official stream URL');
       return;
     }
-    await proxyHlsTarget(targetUrl, req, res, resolved.referer);
+    const served = await proxyHlsTarget(targetUrl, req, res, resolved.referer, true);
+    if (!served && !res.headersSent) {
+      const refreshed = await resolveOfficialTvStream(cleanSlug, true);
+      const refreshedTarget = refreshed ? isSafePublicUrl(refreshed.url) : null;
+      if (refreshed && refreshedTarget && refreshed.url !== resolved.url) {
+        const retryServed = await proxyHlsTarget(refreshedTarget, req, res, refreshed.referer, false);
+        if (!retryServed) streamHealer.reportFailingTvUrl(`/api/tv/official/${cleanSlug}.m3u8`);
+        return;
+      }
+      streamHealer.reportFailingTvUrl(`/api/tv/official/${cleanSlug}.m3u8`);
+      res.status(502).send('Official channel stream unavailable');
+    }
   });
 
   app.get('/api/hls', async (req, res) => {
@@ -2215,6 +2330,16 @@ async function startServer() {
     if (rawUrl.startsWith('/api/tv/official/')) {
       const slugPart = rawUrl.slice('/api/tv/official/'.length).split('?')[0];
       const resolved = await resolveOfficialTvStream(slugPart);
+      if (resolved) {
+        const target = isSafePublicUrl(resolved.url);
+        if (target) {
+          await proxyHlsTarget(target, req, res, resolved.referer);
+          return;
+        }
+      }
+    } else if (rawUrl.startsWith('/api/tv/auto/')) {
+      const keyPart = rawUrl.slice('/api/tv/auto/'.length).split('?')[0];
+      const resolved = await streamHealer.resolveAutoTvStream(keyPart);
       if (resolved) {
         const target = isSafePublicUrl(resolved.url);
         if (target) {
@@ -2242,7 +2367,10 @@ async function startServer() {
       }
     }
 
-    await proxyHlsTarget(safeUrl, req, res);
+    const served = await proxyHlsTarget(safeUrl, req, res);
+    if (!served) {
+      streamHealer.reportFailingTvUrl(rawUrl);
+    }
   });
 
   app.get('/api/youtube/search', async (req, res) => {
@@ -2752,9 +2880,11 @@ async function startServer() {
     try {
       const upstream = await openUpstream(safeUrl);
       if (!upstream || !upstream.body) {
+        streamHealer.reportRadioHealth(rawUrl, false);
         if (!res.headersSent) res.status(502).send('Stream unavailable');
         return;
       }
+      streamHealer.reportRadioHealth(rawUrl, true);
 
       const rawCt = upstream.headers.get('content-type') || '';
       const contentType =
@@ -3662,6 +3792,7 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Server listening on http://0.0.0.0:${PORT} (${isProd ? 'production' : 'development'})`);
+    streamHealer.startBackgroundSchedulers();
   });
 }
 

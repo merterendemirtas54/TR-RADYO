@@ -265,15 +265,61 @@
 
 .press-card {
   backface-visibility: hidden;
-  transition: transform 0.1s ease-out, border-color 0.12s ease, background-color 0.12s ease;
+  transition: transform 0.12s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.12s ease, background-color 0.12s ease;
 }
 .press-card:active {
   transform: scale(0.985);
 }
 @media (hover: hover) and (pointer: fine) {
   .press-card:hover {
-    transform: translate3d(0, -1.5px, 0);
+    transform: translate3d(0, -1px, 0);
   }
+}
+
+/* Sleek tactile range slider for volume & music seek */
+input[type="range"].accent-rose-600 {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+}
+input[type="range"].accent-rose-600::-webkit-slider-runnable-track {
+  height: 5px;
+  border-radius: 9999px;
+  background: rgba(120, 113, 108, 0.22);
+}
+.dark input[type="range"].accent-rose-600::-webkit-slider-runnable-track {
+  background: rgba(255, 255, 255, 0.16);
+}
+input[type="range"].accent-rose-600::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  margin-top: -5px;
+  border-radius: 9999px;
+  background: var(--accent-ring);
+  border: 2px solid #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+  transition: transform 0.12s ease;
+}
+input[type="range"].accent-rose-600:active::-webkit-slider-thumb {
+  transform: scale(1.18);
+}
+input[type="range"].accent-rose-600::-moz-range-track {
+  height: 5px;
+  border-radius: 9999px;
+  background: rgba(120, 113, 108, 0.22);
+}
+.dark input[type="range"].accent-rose-600::-moz-range-track {
+  background: rgba(255, 255, 255, 0.16);
+}
+input[type="range"].accent-rose-600::-moz-range-thumb {
+  width: 15px;
+  height: 15px;
+  border-radius: 9999px;
+  background: var(--accent-ring);
+  border: 2px solid #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
 }
 
 @media (prefers-reduced-motion: reduce) {

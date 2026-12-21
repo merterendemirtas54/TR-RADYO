@@ -4838,18 +4838,24 @@ export default function App() {
 
       <div className="relative z-10 flex min-h-screen">
         {/* Desktop Sidebar */}
-        <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen border-r border-stone-200/90 dark:border-white/[0.08] bg-[#faf9f6]/90 dark:bg-[#0c0f16]/95 backdrop-blur-md px-4 py-6 justify-between">
-          <div className="space-y-6">
-            <div className="px-2">
+        <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen border-r border-stone-200/80 dark:border-white/[0.08] bg-[#faf9f6]/95 dark:bg-[#0b0e15]/95 backdrop-blur-md px-3.5 py-5 justify-between">
+          <div className="space-y-5">
+            <div className="px-2 pt-0.5">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-rose-500 to-rose-700 text-white flex items-center justify-center shrink-0 shadow-md shadow-rose-600/25">
+                <div className="relative w-10 h-10 rounded-xl bg-gradient-to-br from-rose-500 to-rose-700 text-white flex items-center justify-center shrink-0 shadow-md shadow-rose-600/25 ring-1 ring-inset ring-white/25">
                   <Radio className="w-5 h-5" />
+                  {isPlaying && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-[#faf9f6] dark:ring-[#0b0e15]"
+                    />
+                  )}
                 </div>
                 <div className="min-w-0">
-                  <h1 className="text-[17px] font-extrabold tracking-tight truncate">
+                  <h1 className="text-[17px] font-extrabold tracking-tight truncate leading-tight">
                     TR+
                   </h1>
-                  <p className="text-xs text-stone-500 dark:text-stone-400 font-mono-num">
+                  <p className="text-[11.5px] text-stone-500 dark:text-stone-400 font-mono-num truncate mt-0.5">
                     {stations.length > 0
                       ? `${stations.length} radyo${tvChannels.length > 0 ? ` · ${tvChannels.length} TV` : ''}`
                       : 'Yükleniyor…'}
@@ -4872,24 +4878,27 @@ export default function App() {
               ).map((item) => {
                 const Icon = item.icon;
                 const active = activeTab === item.id;
+                const isYtItem = item.id === 'youtube';
                 return (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => setActiveTab(item.id)}
-                    className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer min-h-[44px] ${
+                    className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-[13.5px] font-semibold transition-colors cursor-pointer min-h-[44px] ${
                       active
-                        ? 'bg-rose-600 text-white shadow-sm shadow-rose-600/25'
-                        : 'text-stone-600 dark:text-stone-300 hover:bg-stone-200/60 dark:hover:bg-white/[0.06]'
+                        ? isYtItem
+                          ? 'bg-red-600 text-white shadow-sm shadow-red-600/25'
+                          : 'bg-rose-600 text-white shadow-sm shadow-rose-600/25'
+                        : 'text-stone-600 dark:text-stone-300 hover:bg-stone-200/65 dark:hover:bg-white/[0.06] hover:text-stone-900 dark:hover:text-white'
                     }`}
                   >
                     <span className="flex items-center gap-3">
-                      <Icon className="w-4 h-4 shrink-0" />
+                      <Icon className="w-[17px] h-[17px] shrink-0" />
                       <span>{item.label}</span>
                     </span>
                     {item.badge !== undefined && item.badge > 0 && (
                       <span
-                        className={`text-xs font-bold font-mono-num ${
+                        className={`text-[11px] font-bold font-mono-num ${
                           active ? 'text-white/90' : 'text-rose-600 dark:text-rose-400'
                         }`}
                       >
@@ -4901,34 +4910,37 @@ export default function App() {
               })}
             </nav>
 
-            <div className="pt-4 border-t border-stone-200/80 dark:border-white/[0.08] space-y-1">
+            <div className="pt-3.5 border-t border-stone-200/80 dark:border-white/[0.07] space-y-0.5">
+              <div className="px-3 pb-1 text-[10.5px] font-bold uppercase tracking-wider text-stone-400 dark:text-stone-500">
+                Araçlar
+              </div>
               <button
                 type="button"
                 onClick={playRandom}
-                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-stone-600 dark:text-stone-300 hover:bg-stone-200/60 dark:hover:bg-white/[0.06] transition cursor-pointer min-h-[44px]"
+                className="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-[13px] font-medium text-stone-600 dark:text-stone-300 hover:bg-stone-200/65 dark:hover:bg-white/[0.06] transition-colors cursor-pointer min-h-[42px]"
               >
-                <Shuffle className="w-4 h-4 text-rose-500" />
+                <Shuffle className="w-4 h-4 text-rose-500 shrink-0" />
                 <span>Rastgele radyo</span>
               </button>
               <button
                 type="button"
                 onClick={() => setCarModeOpen(true)}
-                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-stone-600 dark:text-stone-300 hover:bg-stone-200/60 dark:hover:bg-white/[0.06] transition cursor-pointer min-h-[44px]"
+                className="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-[13px] font-medium text-stone-600 dark:text-stone-300 hover:bg-stone-200/65 dark:hover:bg-white/[0.06] transition-colors cursor-pointer min-h-[42px]"
               >
-                <Car className="w-4 h-4 text-rose-500" />
+                <Car className="w-4 h-4 text-rose-500 shrink-0" />
                 <span>Sürüş modu</span>
               </button>
               <button
                 type="button"
                 onClick={() => setSongHistoryOpen(true)}
-                className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium text-stone-600 dark:text-stone-300 hover:bg-stone-200/60 dark:hover:bg-white/[0.06] transition cursor-pointer min-h-[44px]"
+                className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-[13px] font-medium text-stone-600 dark:text-stone-300 hover:bg-stone-200/65 dark:hover:bg-white/[0.06] transition-colors cursor-pointer min-h-[42px]"
               >
                 <span className="flex items-center gap-3">
-                  <ListMusic className="w-4 h-4 text-rose-500" />
+                  <ListMusic className="w-4 h-4 text-rose-500 shrink-0" />
                   <span>Şarkı geçmişi</span>
                 </span>
                 {songHistory.length > 0 && (
-                  <span className="text-xs font-semibold text-stone-500 dark:text-stone-400 font-mono-num">
+                  <span className="text-[11px] font-semibold text-stone-500 dark:text-stone-400 font-mono-num">
                     {songHistory.length}
                   </span>
                 )}
@@ -4936,14 +4948,14 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setAlarmSheetOpen(true)}
-                className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium text-stone-600 dark:text-stone-300 hover:bg-stone-200/60 dark:hover:bg-white/[0.06] transition cursor-pointer min-h-[44px]"
+                className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-[13px] font-medium text-stone-600 dark:text-stone-300 hover:bg-stone-200/65 dark:hover:bg-white/[0.06] transition-colors cursor-pointer min-h-[42px]"
               >
                 <span className="flex items-center gap-3">
-                  <AlarmClock className="w-4 h-4 text-rose-500" />
+                  <AlarmClock className="w-4 h-4 text-rose-500 shrink-0" />
                   <span>Alarm</span>
                 </span>
                 {alarm && (
-                  <span className="text-xs font-semibold text-rose-600 dark:text-rose-400 font-mono-num">
+                  <span className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 font-mono-num">
                     {alarm.time}
                   </span>
                 )}
@@ -4951,14 +4963,14 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setSleepSheetOpen(true)}
-                className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium text-stone-600 dark:text-stone-300 hover:bg-stone-200/60 dark:hover:bg-white/[0.06] transition cursor-pointer min-h-[44px]"
+                className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-[13px] font-medium text-stone-600 dark:text-stone-300 hover:bg-stone-200/65 dark:hover:bg-white/[0.06] transition-colors cursor-pointer min-h-[42px]"
               >
                 <span className="flex items-center gap-3">
-                  <Moon className="w-4 h-4 text-rose-500" />
+                  <Moon className="w-4 h-4 text-rose-500 shrink-0" />
                   <span>Uyku zamanlayıcısı</span>
                 </span>
                 {sleepText && (
-                  <span className="text-xs font-semibold text-rose-600 dark:text-rose-400 font-mono-num">
+                  <span className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 font-mono-num">
                     {sleepText}
                   </span>
                 )}
@@ -4966,9 +4978,9 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setAddRadioOpen(true)}
-                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-stone-600 dark:text-stone-300 hover:bg-stone-200/60 dark:hover:bg-white/[0.06] transition cursor-pointer min-h-[44px]"
+                className="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-[13px] font-medium text-stone-600 dark:text-stone-300 hover:bg-stone-200/65 dark:hover:bg-white/[0.06] transition-colors cursor-pointer min-h-[42px]"
               >
-                <Plus className="w-4 h-4 text-rose-500" />
+                <Plus className="w-4 h-4 text-rose-500 shrink-0" />
                 <span>Radyo ekle</span>
               </button>
             </div>
@@ -4981,23 +4993,29 @@ export default function App() {
 
         {/* Main Workspace */}
         <main
-          className={`flex-1 min-w-0 px-4 sm:px-6 lg:px-8 pt-[max(1.15rem,env(safe-area-inset-top))] ${
+          className={`flex-1 min-w-0 px-4 sm:px-6 lg:px-8 pt-[max(1rem,env(safe-area-inset-top))] ${
             hasMiniPlayer
-              ? 'pb-[calc(8.5rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:pb-28'
-              : 'pb-[calc(4.5rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:pb-10'
+              ? 'pb-[calc(8.75rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:pb-28'
+              : 'pb-[calc(4.75rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:pb-10'
           }`}
         >
           {/* Mobile Header */}
           <header className="lg:hidden flex items-center justify-between gap-3 mb-4">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-rose-500 to-rose-700 text-white flex items-center justify-center shrink-0 shadow-md shadow-rose-600/25">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="relative w-10 h-10 rounded-xl bg-gradient-to-br from-rose-500 to-rose-700 text-white flex items-center justify-center shrink-0 shadow-md shadow-rose-600/25 ring-1 ring-inset ring-white/25">
                 <Radio className="w-5 h-5" />
+                {isPlaying && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-[#f4f3ef] dark:ring-[#080a0f]"
+                  />
+                )}
               </div>
               <div className="min-w-0">
-                <h1 className="text-xl font-extrabold tracking-tight truncate">
+                <h1 className="text-[19px] font-extrabold tracking-tight truncate leading-tight">
                   TR+
                 </h1>
-                <p className="text-xs text-stone-500 dark:text-stone-400 font-mono-num">
+                <p className="text-[11.5px] text-stone-500 dark:text-stone-400 font-mono-num truncate">
                   {stations.length > 0
                     ? `${stations.length} radyo${tvChannels.length > 0 ? ` · ${tvChannels.length} TV` : ''} · ${fromCache ? 'Çevrimdışı' : 'Canlı'}`
                     : 'Canlı yayınları dinle'}
@@ -5010,7 +5028,7 @@ export default function App() {
                 type="button"
                 onClick={() => setCarModeOpen(true)}
                 aria-label="Sürüş modu"
-                className="min-w-[44px] min-h-[44px] rounded-xl border border-stone-200/90 dark:border-white/[0.09] bg-white dark:bg-[#10131b] flex items-center justify-center text-stone-700 dark:text-stone-200 shadow-xs active:scale-95 transition cursor-pointer"
+                className="min-w-[44px] min-h-[44px] rounded-xl border border-stone-200/85 dark:border-white/[0.09] bg-white dark:bg-[#10131b] flex items-center justify-center text-stone-700 dark:text-stone-200 shadow-xs active:scale-95 transition-transform cursor-pointer"
               >
                 <Car className="w-5 h-5" />
               </button>
@@ -5019,7 +5037,7 @@ export default function App() {
                 type="button"
                 onClick={playRandom}
                 aria-label="Rastgele radyo aç"
-                className="min-w-[44px] min-h-[44px] rounded-xl border border-stone-200/90 dark:border-white/[0.09] bg-white dark:bg-[#10131b] flex items-center justify-center text-rose-600 dark:text-rose-400 shadow-xs active:scale-95 transition cursor-pointer"
+                className="min-w-[44px] min-h-[44px] rounded-xl border border-stone-200/85 dark:border-white/[0.09] bg-white dark:bg-[#10131b] flex items-center justify-center text-rose-600 dark:text-rose-400 shadow-xs active:scale-95 transition-transform cursor-pointer"
               >
                 <Shuffle className="w-5 h-5" />
               </button>
@@ -5034,7 +5052,7 @@ export default function App() {
                   setActiveTab('more');
                   window.scrollTo(0, 0);
                 }}
-                className="min-h-[40px] px-3 rounded-xl border border-stone-200/90 dark:border-white/[0.09] bg-white dark:bg-[#10131b] text-xs font-bold text-stone-700 dark:text-stone-200 flex items-center gap-1.5 shadow-xs active:scale-95 transition cursor-pointer"
+                className="min-h-[44px] px-3 rounded-xl border border-stone-200/85 dark:border-white/[0.09] bg-white dark:bg-[#10131b] text-xs font-bold text-stone-700 dark:text-stone-200 flex items-center gap-1.5 shadow-xs active:scale-95 transition-transform cursor-pointer"
               >
                 <ArrowLeft className="w-4 h-4" />
                 <span>Diğer</span>
@@ -5052,24 +5070,24 @@ export default function App() {
 
           <div>
           {activeTab === 'more' ? (
-            <div className="max-w-2xl mx-auto space-y-4">
+            <div className="max-w-2xl mx-auto space-y-5">
               <div>
-                <h2 className="text-xl font-extrabold tracking-tight">Diğer</h2>
-                <p className="text-xs text-stone-500 dark:text-stone-400 mt-0.5">
+                <h2 className="text-2xl font-extrabold tracking-tight">Diğer</h2>
+                <p className="text-xs sm:text-sm text-stone-500 dark:text-stone-400 mt-0.5">
                   Favoriler, dinleme geçmişi ve uygulama ayarları
                 </p>
               </div>
 
-              <div className="space-y-2.5">
+              <div className="rounded-2xl border border-stone-200/85 dark:border-white/[0.08] bg-white dark:bg-[#10131b] divide-y divide-stone-100 dark:divide-white/[0.06] overflow-hidden shadow-xs">
                 <button
                   type="button"
                   onClick={() => {
                     setActiveTab('favorites');
                     window.scrollTo(0, 0);
                   }}
-                  className="w-full p-4 rounded-2xl border border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#10131b] hover:border-rose-500/40 flex items-center gap-3.5 text-left shadow-xs active:scale-[0.99] transition cursor-pointer"
+                  className="w-full p-4 hover:bg-stone-50/80 dark:hover:bg-white/[0.04] flex items-center gap-3.5 text-left active:scale-[0.995] transition-colors cursor-pointer"
                 >
-                  <div className="w-11 h-11 rounded-xl bg-rose-500/12 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                  <div className="w-11 h-11 rounded-xl bg-rose-500/12 text-rose-600 dark:text-rose-400 ring-1 ring-rose-500/15 flex items-center justify-center shrink-0">
                     <Heart className="w-5 h-5" />
                   </div>
                   <div className="min-w-0 flex-1">
@@ -5077,7 +5095,7 @@ export default function App() {
                       <span className="text-[15px] font-bold tracking-tight">Favoriler</span>
                       {favorites.length > 0 && (
                         <span className="text-xs font-bold text-rose-600 dark:text-rose-400 font-mono-num">
-                          {favorites.length}
+                          · {favorites.length}
                         </span>
                       )}
                     </div>
@@ -5094,9 +5112,9 @@ export default function App() {
                     setActiveTab('recent');
                     window.scrollTo(0, 0);
                   }}
-                  className="w-full p-4 rounded-2xl border border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#10131b] hover:border-rose-500/40 flex items-center gap-3.5 text-left shadow-xs active:scale-[0.99] transition cursor-pointer"
+                  className="w-full p-4 hover:bg-stone-50/80 dark:hover:bg-white/[0.04] flex items-center gap-3.5 text-left active:scale-[0.995] transition-colors cursor-pointer"
                 >
-                  <div className="w-11 h-11 rounded-xl bg-amber-500/12 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                  <div className="w-11 h-11 rounded-xl bg-amber-500/12 text-amber-600 dark:text-amber-400 ring-1 ring-amber-500/15 flex items-center justify-center shrink-0">
                     <Clock className="w-5 h-5" />
                   </div>
                   <div className="min-w-0 flex-1">
@@ -5104,7 +5122,7 @@ export default function App() {
                       <span className="text-[15px] font-bold tracking-tight">Son Dinlenenler</span>
                       {recents.length > 0 && (
                         <span className="text-xs font-bold text-stone-500 dark:text-stone-400 font-mono-num">
-                          {recents.length}
+                          · {recents.length}
                         </span>
                       )}
                     </div>
@@ -5121,9 +5139,9 @@ export default function App() {
                     setActiveTab('settings');
                     window.scrollTo(0, 0);
                   }}
-                  className="w-full p-4 rounded-2xl border border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#10131b] hover:border-rose-500/40 flex items-center gap-3.5 text-left shadow-xs active:scale-[0.99] transition cursor-pointer"
+                  className="w-full p-4 hover:bg-stone-50/80 dark:hover:bg-white/[0.04] flex items-center gap-3.5 text-left active:scale-[0.995] transition-colors cursor-pointer"
                 >
-                  <div className="w-11 h-11 rounded-xl bg-stone-500/12 text-stone-700 dark:text-stone-300 flex items-center justify-center shrink-0">
+                  <div className="w-11 h-11 rounded-xl bg-stone-500/12 text-stone-700 dark:text-stone-300 ring-1 ring-stone-500/15 flex items-center justify-center shrink-0">
                     <Settings className="w-5 h-5" />
                   </div>
                   <div className="min-w-0 flex-1">
@@ -5206,37 +5224,44 @@ export default function App() {
             />
           ) : activeTab === 'tv' ? (
             <div className="max-w-6xl mx-auto space-y-4">
-              {/* TV Search Bar */}
-              <div className="flex flex-col md:flex-row md:items-center gap-2.5">
-                <div className="relative flex-1">
-                  <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="search"
-                    name="tv-search"
-                    autoComplete="off"
-                    autoCorrect="off"
-                    spellCheck={false}
-                    enterKeyHint="search"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="TV kanalı veya kategori ara…"
-                    aria-label="TV kanalı ara"
-                    className="w-full min-h-[46px] pl-10 pr-10 rounded-2xl border border-stone-200/90 dark:border-white/[0.09] bg-white dark:bg-[#10131b] text-base md:text-sm shadow-xs outline-none focus:border-rose-500 transition"
-                  />
-                  {searchQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setSearchQuery('')}
-                      aria-label="Aramayı temizle"
-                      className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-full text-stone-400 hover:text-stone-700 dark:hover:text-white absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  )}
+              <div className="flex items-end justify-between gap-3">
+                <div>
+                  <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight">Canlı TV</h2>
+                  <p className="text-xs sm:text-sm text-stone-500 dark:text-stone-400 mt-0.5">
+                    Ulusal, haber, spor ve belgesel kanalları
+                  </p>
                 </div>
-                <div className="text-xs font-semibold text-stone-500 dark:text-stone-400 font-mono-num px-1 shrink-0">
+                <span className="text-xs font-semibold text-stone-500 dark:text-stone-400 font-mono-num shrink-0 pb-0.5">
                   {filteredTvChannels.length} kanal
-                </div>
+                </span>
+              </div>
+
+              {/* TV Search Bar */}
+              <div className="relative">
+                <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  name="tv-search"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  enterKeyHint="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="TV kanalı veya kategori ara…"
+                  aria-label="TV kanalı ara"
+                  className="w-full min-h-[46px] pl-10 pr-10 rounded-2xl border border-stone-200/85 dark:border-white/[0.09] bg-white dark:bg-[#10131b] text-base md:text-sm shadow-xs outline-none focus:border-rose-500 transition-colors"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Aramayı temizle"
+                    className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-full text-stone-400 hover:text-stone-700 dark:hover:text-white absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
               </div>
 
               {/* TV Category Filter Bar */}
@@ -5248,10 +5273,10 @@ export default function App() {
                       key={cat.id}
                       type="button"
                       onClick={() => setActiveTvCategory(cat.id)}
-                      className={`shrink-0 min-h-[38px] px-4 rounded-xl text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                      className={`shrink-0 min-h-[38px] px-4 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                         active
-                          ? 'bg-rose-600 text-white shadow-sm shadow-rose-600/25'
-                          : 'bg-white dark:bg-[#10131b] border border-stone-200/90 dark:border-white/[0.08] text-stone-600 dark:text-stone-300 hover:border-stone-300 dark:hover:border-white/20'
+                          ? 'bg-rose-600 text-white shadow-sm shadow-rose-600/20'
+                          : 'bg-white dark:bg-[#10131b] border border-stone-200/85 dark:border-white/[0.08] text-stone-600 dark:text-stone-300 hover:border-stone-300 dark:hover:border-white/20'
                       }`}
                     >
                       {cat.label}
@@ -5271,7 +5296,7 @@ export default function App() {
                   ))}
                 </div>
               ) : tvLoadError ? (
-                <div className="rounded-2xl border border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#10131b] p-8 text-center">
+                <div className="rounded-2xl border border-stone-200/85 dark:border-white/[0.08] bg-white dark:bg-[#10131b] p-8 text-center">
                   <p className="font-semibold text-stone-800 dark:text-stone-200">{tvLoadError}</p>
                   <button
                     type="button"
@@ -5282,7 +5307,7 @@ export default function App() {
                   </button>
                 </div>
               ) : filteredTvChannels.length === 0 ? (
-                <div className="rounded-2xl border border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#10131b] p-10 text-center space-y-2">
+                <div className="rounded-2xl border border-stone-200/85 dark:border-white/[0.08] bg-white dark:bg-[#10131b] p-10 text-center space-y-2">
                   <h2 className="text-base font-bold">TV kanalı bulunamadı</h2>
                   <p className="text-sm text-stone-500 dark:text-stone-400 max-w-md mx-auto">
                     Arama kelimeni veya kategori seçimini değiştirmeyi dene.
@@ -5307,8 +5332,8 @@ export default function App() {
                         key={channel.id}
                         className={`press-card group flex items-center gap-2.5 rounded-2xl p-3 border ${
                           isActive
-                            ? 'bg-rose-50/90 dark:bg-rose-500/[0.11] border-rose-500/50 shadow-xs'
-                            : 'bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08] hover:border-stone-300 dark:hover:border-white/20 shadow-xs'
+                            ? 'bg-rose-500/[0.08] dark:bg-rose-500/[0.12] border-rose-500/45 shadow-xs'
+                            : 'bg-white dark:bg-[#10131b] border-stone-200/85 dark:border-white/[0.08] hover:border-stone-300 dark:hover:border-white/20 shadow-xs'
                         }`}
                       >
                         <button
@@ -5316,7 +5341,7 @@ export default function App() {
                           onClick={() => openTvChannel(channel)}
                           className="flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer min-h-[52px]"
                         >
-                          <div className="w-13 h-13 rounded-xl overflow-hidden ring-1 ring-black/5 dark:ring-white/10 shrink-0 flex items-center justify-center">
+                          <div className="w-13 h-13 rounded-xl overflow-hidden ring-1 ring-black/[0.06] dark:ring-white/10 shrink-0 flex items-center justify-center">
                             <TvLogo channel={channel} className="p-0.5" />
                           </div>
 
@@ -5328,7 +5353,7 @@ export default function App() {
                               {epg ? `${epg.currentTime} · ${epg.currentTitle}` : metaLine || 'Canlı TV'}
                             </div>
                             {epg && epg.progress > 0 && (
-                              <div className="mt-1.5 h-1 rounded-full bg-stone-200 dark:bg-white/10 overflow-hidden">
+                              <div className="mt-1.5 h-1 rounded-full bg-stone-200/90 dark:bg-white/10 overflow-hidden">
                                 <div
                                   className="h-full bg-rose-600 rounded-full"
                                   style={{ width: `${epg.progress}%` }}
@@ -5339,9 +5364,9 @@ export default function App() {
 
                           <div
                             aria-hidden="true"
-                            className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 text-rose-600 dark:text-rose-400 bg-rose-600/[0.07] dark:bg-rose-500/[0.12]"
+                            className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 text-rose-600 dark:text-rose-400 bg-rose-600/[0.08] dark:bg-rose-500/[0.14] group-hover:bg-rose-600 group-hover:text-white transition-colors"
                           >
-                            <Play className="w-3.5 h-3.5 fill-current ml-0.5 opacity-85 group-hover:opacity-100" />
+                            <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
                           </div>
                         </button>
 
@@ -5353,7 +5378,7 @@ export default function App() {
                               ? `${channel.name} favorilerden çıkar`
                               : `${channel.name} favorilere ekle`
                           }
-                          className={`min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl transition cursor-pointer shrink-0 ${
+                          className={`min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl transition-colors cursor-pointer shrink-0 ${
                             isFav
                               ? 'text-rose-600 dark:text-rose-400'
                               : 'text-stone-400 hover:text-stone-700 dark:hover:text-stone-200'
@@ -6778,6 +6803,20 @@ export default function App() {
             </div>
           ) : (
             <div className="max-w-6xl mx-auto space-y-4">
+              {activeTab === 'all' && (
+                <div className="flex items-end justify-between gap-3">
+                  <div>
+                    <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight">Radyolar</h2>
+                    <p className="text-xs sm:text-sm text-stone-500 dark:text-stone-400 mt-0.5">
+                      Türkiye&apos;nin ulusal ve yerel canlı radyo yayınları
+                    </p>
+                  </div>
+                  <span className="text-xs font-semibold text-stone-500 dark:text-stone-400 font-mono-num shrink-0 pb-0.5">
+                    {filteredStations.length} istasyon
+                  </span>
+                </div>
+              )}
+
               {/* Search & Filter Toolbar */}
               <div className="flex flex-col md:flex-row md:items-center gap-2.5">
                 <div className="relative flex-1">
@@ -6797,7 +6836,7 @@ export default function App() {
                         : 'İstasyon, şehir veya tür ara…'
                     }
                     aria-label="İstasyon ara"
-                    className="w-full min-h-[46px] pl-10 pr-10 rounded-2xl border border-stone-200/90 dark:border-white/[0.09] bg-white dark:bg-[#10131b] text-base md:text-sm shadow-xs outline-none focus:border-rose-500 transition"
+                    className="w-full min-h-[46px] pl-10 pr-10 rounded-2xl border border-stone-200/85 dark:border-white/[0.09] bg-white dark:bg-[#10131b] text-base md:text-sm shadow-xs outline-none focus:border-rose-500 transition-colors"
                   />
                   {searchQuery && (
                     <button
@@ -6817,7 +6856,7 @@ export default function App() {
                       aria-label="Sıralama"
                       value={sortMode}
                       onChange={(e) => setSortMode(e.target.value as SortMode)}
-                      className="min-h-[46px] rounded-2xl border border-stone-200/90 dark:border-white/[0.09] bg-white dark:bg-[#10131b] px-3.5 text-sm font-medium shadow-xs outline-none cursor-pointer"
+                      className="min-h-[46px] rounded-2xl border border-stone-200/85 dark:border-white/[0.09] bg-white dark:bg-[#10131b] px-3.5 text-sm font-medium shadow-xs outline-none cursor-pointer"
                     >
                       <option value="az">A → Z</option>
                       <option value="pop">En popüler</option>
@@ -6829,7 +6868,7 @@ export default function App() {
                     aria-label="Şehir filtresi"
                     value={selectedCity}
                     onChange={(e) => setSelectedCity(e.target.value)}
-                    className="max-w-[175px] min-h-[46px] rounded-2xl border border-stone-200/90 dark:border-white/[0.09] bg-white dark:bg-[#10131b] px-3.5 text-sm font-medium shadow-xs outline-none cursor-pointer"
+                    className="max-w-[175px] min-h-[46px] rounded-2xl border border-stone-200/85 dark:border-white/[0.09] bg-white dark:bg-[#10131b] px-3.5 text-sm font-medium shadow-xs outline-none cursor-pointer"
                   >
                     <option value="">Tüm şehirler</option>
                     {cityCounts.map((c) => (
@@ -6851,10 +6890,10 @@ export default function App() {
                         key={g.id}
                         type="button"
                         onClick={() => setActiveGenre(g.id)}
-                        className={`shrink-0 min-h-[38px] px-4 rounded-xl text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                        className={`shrink-0 min-h-[38px] px-4 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                           active
-                            ? 'bg-rose-600 text-white shadow-sm shadow-rose-600/25'
-                            : 'bg-white dark:bg-[#10131b] border border-stone-200/90 dark:border-white/[0.08] text-stone-600 dark:text-stone-300 hover:border-stone-300 dark:hover:border-white/20'
+                            ? 'bg-rose-600 text-white shadow-sm shadow-rose-600/20'
+                            : 'bg-white dark:bg-[#10131b] border border-stone-200/85 dark:border-white/[0.08] text-stone-600 dark:text-stone-300 hover:border-stone-300 dark:hover:border-white/20'
                         }`}
                       >
                         {g.label}
@@ -7648,92 +7687,92 @@ export default function App() {
                           ].filter(Boolean);
                           const metaLine = metaParts.join(' · ') || 'Türkiye';
 
-                          return (
-                            <div
-                              key={station.stationuuid}
-                              className={`press-card group flex items-center gap-2.5 rounded-2xl p-3 border ${
-                                isPlayingHere || isLoadingHere
-                                  ? 'bg-rose-50/90 dark:bg-rose-500/[0.11] border-rose-500/50 shadow-xs'
-                                  : isActive
-                                  ? 'bg-white dark:bg-[#10131b] border-rose-500/30 dark:border-rose-400/25 shadow-xs'
-                                  : 'bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08] hover:border-stone-300 dark:hover:border-white/20 shadow-xs'
+                        return (
+                          <div
+                            key={station.stationuuid}
+                            className={`press-card group flex items-center gap-2.5 rounded-2xl p-3 border ${
+                              isPlayingHere || isLoadingHere
+                                ? 'bg-rose-500/[0.08] dark:bg-rose-500/[0.12] border-rose-500/45 shadow-xs'
+                                : isActive
+                                ? 'bg-white dark:bg-[#10131b] border-rose-500/30 dark:border-rose-400/25 shadow-xs'
+                                : 'bg-white dark:bg-[#10131b] border-stone-200/85 dark:border-white/[0.08] hover:border-stone-300 dark:hover:border-white/20 shadow-xs'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => playStation(station)}
+                              className="flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer min-h-[52px]"
+                            >
+                              <div className="w-13 h-13 rounded-xl overflow-hidden ring-1 ring-black/[0.06] dark:ring-white/10 shrink-0 flex items-center justify-center">
+                                <StationLogo
+                                  station={station}
+                                  className="p-0.5"
+                                />
+                              </div>
+
+                              <div className="flex-1 min-w-0">
+                                <div className="text-[15px] font-bold tracking-tight truncate">
+                                  {station.name}
+                                </div>
+                                <div
+                                  className={`text-xs mt-0.5 truncate tabular-nums ${
+                                    isLoadingHere
+                                      ? 'font-semibold text-amber-600 dark:text-amber-400'
+                                      : 'text-stone-500 dark:text-stone-400'
+                                  }`}
+                                >
+                                  {isLoadingHere ? playerStatusLabel : metaLine}
+                                </div>
+                              </div>
+
+                              <div
+                                aria-hidden="true"
+                                className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 text-rose-600 dark:text-rose-400 bg-rose-600/[0.08] dark:bg-rose-500/[0.14] group-hover:bg-rose-600 group-hover:text-white transition-colors"
+                              >
+                                {isLoadingHere ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-500" />
+                                ) : isPlayingHere ? (
+                                  <span className="flex items-end gap-0.5 h-3.5">
+                                    <span className="eq-bar w-0.5 h-2 rounded-full bg-current" />
+                                    <span
+                                      className="eq-bar w-0.5 h-3.5 rounded-full bg-current"
+                                      style={{ animationDelay: '-0.3s' }}
+                                    />
+                                    <span
+                                      className="eq-bar w-0.5 h-2.5 rounded-full bg-current"
+                                      style={{ animationDelay: '-0.6s' }}
+                                    />
+                                  </span>
+                                ) : (
+                                  <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                                )}
+                              </div>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => toggleFavorite(station)}
+                              aria-label={
+                                isFav
+                                  ? `${station.name} favorilerden çıkar`
+                                  : `${station.name} favorilere ekle`
+                              }
+                              className={`min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl transition-colors cursor-pointer shrink-0 ${
+                                isFav
+                                  ? 'text-rose-600 dark:text-rose-400'
+                                  : 'text-stone-400 hover:text-stone-700 dark:hover:text-stone-200'
                               }`}
                             >
-                              <button
-                                type="button"
-                                onClick={() => playStation(station)}
-                                className="flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer min-h-[52px]"
-                              >
-                                <div className="w-13 h-13 rounded-xl overflow-hidden ring-1 ring-black/5 dark:ring-white/10 shrink-0 flex items-center justify-center">
-                                  <StationLogo
-                                    station={station}
-                                    className="p-0.5"
-                                  />
-                                </div>
-
-                                <div className="flex-1 min-w-0">
-                                  <div className="text-[15px] font-bold tracking-tight truncate">
-                                    {station.name}
-                                  </div>
-                                  <div
-                                    className={`text-xs mt-0.5 truncate tabular-nums ${
-                                      isLoadingHere
-                                        ? 'font-semibold text-amber-600 dark:text-amber-400'
-                                        : 'text-stone-500 dark:text-stone-400'
-                                    }`}
-                                  >
-                                    {isLoadingHere ? playerStatusLabel : metaLine}
-                                  </div>
-                                </div>
-
-                                <div
-                                  aria-hidden="true"
-                                  className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 text-rose-600 dark:text-rose-400 bg-rose-600/[0.07] dark:bg-rose-500/[0.12]"
-                                >
-                                  {isLoadingHere ? (
-                                    <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-500" />
-                                  ) : isPlayingHere ? (
-                                    <span className="flex items-end gap-0.5 h-3.5">
-                                      <span className="eq-bar w-0.5 h-2 rounded-full bg-rose-600 dark:bg-rose-400" />
-                                      <span
-                                        className="eq-bar w-0.5 h-3.5 rounded-full bg-rose-600 dark:bg-rose-400"
-                                        style={{ animationDelay: '-0.3s' }}
-                                      />
-                                      <span
-                                        className="eq-bar w-0.5 h-2.5 rounded-full bg-rose-600 dark:bg-rose-400"
-                                        style={{ animationDelay: '-0.6s' }}
-                                      />
-                                    </span>
-                                  ) : (
-                                    <Play className="w-3.5 h-3.5 fill-current ml-0.5 opacity-85 group-hover:opacity-100" />
-                                  )}
-                                </div>
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => toggleFavorite(station)}
-                                aria-label={
-                                  isFav
-                                    ? `${station.name} favorilerden çıkar`
-                                    : `${station.name} favorilere ekle`
-                                }
-                                className={`min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl transition cursor-pointer shrink-0 ${
-                                  isFav
-                                    ? 'text-rose-600 dark:text-rose-400'
-                                    : 'text-stone-400 hover:text-stone-700 dark:hover:text-stone-200'
-                                }`}
-                              >
-                                <Heart className={`w-5 h-5 ${isFav ? 'fill-current' : ''}`} />
-                              </button>
-                            </div>
-                          );
-                        })}
-                      </div>
+                              <Heart className={`w-5 h-5 ${isFav ? 'fill-current' : ''}`} />
+                            </button>
+                          </div>
+                        );
+                      })}
                     </div>
-                  ))}
-                </div>
-              )}
+                  </div>
+                ))}
+              </div>
+            )}
             </div>
           )}
           </div>
@@ -7743,7 +7782,7 @@ export default function App() {
       {/* Floating / Docked Context-Aware Liquid Glass Mini-Player Deck */}
       {activeMiniPlayerMode === 'radio' && currentStation && (
         <div
-          className="fixed z-30 left-3 right-3 lg:left-68 lg:right-6 bottom-[calc(4rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-4 rounded-2xl bg-white/85 dark:bg-[#10141e]/90 backdrop-blur-lg text-stone-900 dark:text-white px-3 py-2 shadow-[0_16px_40px_rgba(0,0,0,0.22)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.8)] border border-white/40 dark:border-white/15 flex items-center gap-2.5"
+          className="fixed z-30 left-3 right-3 lg:left-68 lg:right-6 bottom-[calc(4.15rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-4 rounded-2xl bg-white/92 dark:bg-[#10141e]/92 backdrop-blur-lg text-stone-900 dark:text-white px-3 py-2 shadow-[0_14px_36px_rgba(0,0,0,0.16)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.82)] border border-stone-200/80 dark:border-white/[0.14] ring-1 ring-inset ring-white/50 dark:ring-white/[0.05] flex items-center gap-2.5"
           style={{
             WebkitBackdropFilter: 'blur(16px)',
           }}
@@ -7753,7 +7792,7 @@ export default function App() {
             onClick={() => setFullPlayerOpen(true)}
             className="flex items-center gap-2.5 flex-1 min-w-0 text-left cursor-pointer"
           >
-            <div className="w-11 h-11 rounded-2xl overflow-hidden ring-1 ring-black/10 dark:ring-white/20 shrink-0 shadow-sm">
+            <div className="w-11 h-11 rounded-xl overflow-hidden ring-1 ring-black/[0.08] dark:ring-white/20 shrink-0 shadow-xs">
               <StationLogo
                 station={currentStation}
                 eager
@@ -7809,7 +7848,7 @@ export default function App() {
               type="button"
               onClick={toggleMute}
               aria-label={isMuted ? 'Sesi aç' : 'Sessize al'}
-              className="min-w-[40px] min-h-[40px] rounded-full bg-stone-200/50 dark:bg-white/10 hover:bg-stone-200/80 dark:hover:bg-white/20 flex items-center justify-center transition cursor-pointer"
+              className="min-w-[40px] min-h-[40px] rounded-full bg-stone-200/60 dark:bg-white/10 hover:bg-stone-200/90 dark:hover:bg-white/20 flex items-center justify-center transition-colors cursor-pointer"
             >
               {isMuted || volume === 0 ? (
                 <VolumeX className="w-4 h-4" />
@@ -7830,7 +7869,7 @@ export default function App() {
               type="button"
               onClick={() => setCarModeOpen(true)}
               aria-label="Sürüş modu"
-              className="min-w-[40px] min-h-[40px] rounded-full bg-stone-200/50 dark:bg-white/10 hover:bg-stone-200/80 dark:hover:bg-white/20 flex items-center justify-center transition cursor-pointer"
+              className="min-w-[40px] min-h-[40px] rounded-full bg-stone-200/60 dark:bg-white/10 hover:bg-stone-200/90 dark:hover:bg-white/20 flex items-center justify-center transition-colors cursor-pointer"
             >
               <Car className="w-4 h-4" />
             </button>
@@ -7840,7 +7879,7 @@ export default function App() {
             type="button"
             onClick={() => toggleFavorite(currentStation)}
             aria-label="Favorilere ekle"
-            className={`min-w-[42px] min-h-[42px] rounded-full bg-stone-200/50 dark:bg-white/10 hover:bg-stone-200/80 dark:hover:bg-white/20 flex items-center justify-center transition cursor-pointer shrink-0 ${
+            className={`min-w-[44px] min-h-[44px] rounded-full bg-stone-200/60 dark:bg-white/10 hover:bg-stone-200/90 dark:hover:bg-white/20 flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
               favoritesSet.has(currentStation.stationuuid)
                 ? 'text-rose-600 dark:text-rose-400'
                 : 'text-stone-600 dark:text-stone-300'
@@ -7857,7 +7896,7 @@ export default function App() {
             type="button"
             onClick={togglePlay}
             aria-label={isPlaying || isBuffering || isReconnecting ? 'Duraklat' : 'Oynat'}
-            className="min-w-[48px] min-h-[48px] rounded-full bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center shadow-lg shadow-rose-600/35 active:scale-95 transition cursor-pointer shrink-0"
+            className="min-w-[46px] min-h-[46px] rounded-full bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center shadow-lg shadow-rose-600/30 active:scale-95 transition-transform cursor-pointer shrink-0"
           >
             {isBuffering || isReconnecting ? (
               <Loader2 className="w-5 h-5 animate-spin" />
@@ -7872,7 +7911,7 @@ export default function App() {
 
       {activeMiniPlayerMode === 'tv' && lastTvChannel && (
         <div
-          className="fixed z-30 left-3 right-3 lg:left-68 lg:right-6 bottom-[calc(4rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-4 rounded-2xl bg-white/85 dark:bg-[#10141e]/90 backdrop-blur-lg text-stone-900 dark:text-white px-3 py-2 shadow-[0_16px_40px_rgba(0,0,0,0.22)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.8)] border border-white/40 dark:border-white/15 flex items-center gap-2.5"
+          className="fixed z-30 left-3 right-3 lg:left-68 lg:right-6 bottom-[calc(4.15rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-4 rounded-2xl bg-white/92 dark:bg-[#10141e]/92 backdrop-blur-lg text-stone-900 dark:text-white px-3 py-2 shadow-[0_14px_36px_rgba(0,0,0,0.16)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.82)] border border-stone-200/80 dark:border-white/[0.14] ring-1 ring-inset ring-white/50 dark:ring-white/[0.05] flex items-center gap-2.5"
           style={{
             WebkitBackdropFilter: 'blur(16px)',
           }}
@@ -7882,7 +7921,7 @@ export default function App() {
             onClick={() => openTvChannel(lastTvChannel)}
             className="flex items-center gap-2.5 flex-1 min-w-0 text-left cursor-pointer"
           >
-            <div className="w-11 h-11 rounded-2xl overflow-hidden ring-1 ring-black/10 dark:ring-white/20 shrink-0 shadow-sm">
+            <div className="w-11 h-11 rounded-xl overflow-hidden ring-1 ring-black/[0.08] dark:ring-white/20 shrink-0 shadow-xs">
               <TvLogo channel={lastTvChannel} eager className="p-0.5" />
             </div>
             <div className="flex-1 min-w-0">
@@ -7902,7 +7941,7 @@ export default function App() {
             type="button"
             onClick={() => toggleTvFavorite(lastTvChannel)}
             aria-label="Favorilere ekle"
-            className={`min-w-[42px] min-h-[42px] rounded-full bg-stone-200/50 dark:bg-white/10 hover:bg-stone-200/80 dark:hover:bg-white/20 flex items-center justify-center transition cursor-pointer shrink-0 ${
+            className={`min-w-[44px] min-h-[44px] rounded-full bg-stone-200/60 dark:bg-white/10 hover:bg-stone-200/90 dark:hover:bg-white/20 flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
               favoritesSet.has(`tv:${lastTvChannel.id}`)
                 ? 'text-rose-600 dark:text-rose-400'
                 : 'text-stone-600 dark:text-stone-300'
@@ -7919,7 +7958,7 @@ export default function App() {
             type="button"
             onClick={() => openTvChannel(lastTvChannel)}
             aria-label={`${lastTvChannel.name} oynat`}
-            className="min-w-[48px] min-h-[48px] rounded-full bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center shadow-lg shadow-rose-600/35 active:scale-95 transition cursor-pointer shrink-0"
+            className="min-w-[46px] min-h-[46px] rounded-full bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center shadow-lg shadow-rose-600/30 active:scale-95 transition-transform cursor-pointer shrink-0"
           >
             <Play className="w-5 h-5 fill-current ml-0.5" />
           </button>
@@ -7928,7 +7967,7 @@ export default function App() {
 
       {activeMiniPlayerMode === 'youtube' && lastYtVideo && (
         <div
-          className="fixed z-30 left-3 right-3 lg:left-68 lg:right-6 bottom-[calc(4rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-4 rounded-2xl bg-white/85 dark:bg-[#10141e]/90 backdrop-blur-lg text-stone-900 dark:text-white px-3 py-2 shadow-[0_16px_40px_rgba(0,0,0,0.22)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.8)] border border-white/40 dark:border-white/15 flex items-center gap-2.5"
+          className="fixed z-30 left-3 right-3 lg:left-68 lg:right-6 bottom-[calc(4.15rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-4 rounded-2xl bg-white/92 dark:bg-[#10141e]/92 backdrop-blur-lg text-stone-900 dark:text-white px-3 py-2 shadow-[0_14px_36px_rgba(0,0,0,0.16)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.82)] border border-stone-200/80 dark:border-white/[0.14] ring-1 ring-inset ring-white/50 dark:ring-white/[0.05] flex items-center gap-2.5"
           style={{
             WebkitBackdropFilter: 'blur(16px)',
           }}
@@ -7938,7 +7977,7 @@ export default function App() {
             onClick={() => openYtVideo(lastYtVideo)}
             className="flex items-center gap-2.5 flex-1 min-w-0 text-left cursor-pointer"
           >
-            <div className="w-16 h-11 rounded-xl overflow-hidden bg-stone-900 ring-1 ring-black/10 dark:ring-white/20 shrink-0 shadow-sm">
+            <div className="w-16 h-11 rounded-xl overflow-hidden bg-stone-900 ring-1 ring-black/10 dark:ring-white/20 shrink-0 shadow-xs">
               <img
                 src={lastYtVideo.thumbnail}
                 alt={lastYtVideo.title}
@@ -7963,7 +8002,7 @@ export default function App() {
             type="button"
             onClick={() => toggleYtFavorite(lastYtVideo)}
             aria-label="Favorilere ekle"
-            className={`min-w-[42px] min-h-[42px] rounded-full bg-stone-200/50 dark:bg-white/10 hover:bg-stone-200/80 dark:hover:bg-white/20 flex items-center justify-center transition cursor-pointer shrink-0 ${
+            className={`min-w-[44px] min-h-[44px] rounded-full bg-stone-200/60 dark:bg-white/10 hover:bg-stone-200/90 dark:hover:bg-white/20 flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
               favoritesSet.has(`yt:${lastYtVideo.id}`)
                 ? 'text-rose-600 dark:text-rose-400'
                 : 'text-stone-600 dark:text-stone-300'
@@ -7980,7 +8019,7 @@ export default function App() {
             type="button"
             onClick={() => openYtVideo(lastYtVideo)}
             aria-label={`${lastYtVideo.title} oynat`}
-            className="min-w-[48px] min-h-[48px] rounded-full bg-red-600 hover:bg-red-500 text-white flex items-center justify-center shadow-lg shadow-red-600/35 active:scale-95 transition cursor-pointer shrink-0"
+            className="min-w-[46px] min-h-[46px] rounded-full bg-red-600 hover:bg-red-500 text-white flex items-center justify-center shadow-lg shadow-red-600/30 active:scale-95 transition-transform cursor-pointer shrink-0"
           >
             <Play className="w-5 h-5 fill-current ml-0.5" />
           </button>
@@ -7990,7 +8029,7 @@ export default function App() {
       {/* Mobile Liquid Glass Bottom Navigation */}
       <nav
         aria-label="Alt menü"
-        className="lg:hidden fixed bottom-[max(0.5rem,env(safe-area-inset-bottom))] left-2.5 right-2.5 max-w-lg mx-auto z-20 h-14 rounded-2xl flex items-center justify-between p-1 bg-white/85 dark:bg-[#0c0f16]/90 backdrop-blur-lg shadow-[0_10px_30px_rgba(0,0,0,0.18)] dark:shadow-[0_12px_40px_rgba(0,0,0,0.75)] border border-white/40 dark:border-white/12"
+        className="lg:hidden fixed bottom-[max(0.5rem,env(safe-area-inset-bottom))] left-2.5 right-2.5 max-w-lg mx-auto z-20 h-[58px] rounded-2xl flex items-center justify-between p-1 bg-white/92 dark:bg-[#0c0f16]/92 backdrop-blur-lg shadow-[0_10px_28px_rgba(0,0,0,0.16)] dark:shadow-[0_12px_40px_rgba(0,0,0,0.78)] border border-stone-200/80 dark:border-white/[0.12] ring-1 ring-inset ring-white/50 dark:ring-white/[0.05]"
         style={{
           WebkitBackdropFilter: 'blur(16px)',
         }}
@@ -8029,7 +8068,7 @@ export default function App() {
             >
               <div className="relative flex items-center justify-center">
                 <Icon
-                  className={`w-[19px] h-[19px] transition-transform duration-200 ${
+                  className={`w-[19px] h-[19px] transition-transform duration-150 ${
                     active ? 'scale-110 -translate-y-[1px]' : ''
                   }`}
                 />
@@ -8040,7 +8079,7 @@ export default function App() {
               {active && (
                 <span
                   aria-hidden="true"
-                  className={`absolute top-0.5 w-4 h-0.5 rounded-full transition-opacity ${
+                  className={`absolute top-1 w-4 h-0.5 rounded-full transition-opacity ${
                     tab.id === 'youtube' ? 'bg-red-500' : 'bg-rose-500'
                   }`}
                 />

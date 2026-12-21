@@ -132,7 +132,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       : 'Kapalı';
 
   return (
-    <div className="max-w-2xl space-y-6">
+    <div className="max-w-2xl mx-auto space-y-6">
       <div>
         <h2 className="text-2xl font-extrabold tracking-tight">Ayarlar</h2>
         <p className="text-sm text-stone-500 dark:text-stone-400 mt-1">
@@ -145,12 +145,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <h3 className="text-xs font-bold tracking-wider uppercase text-stone-500 dark:text-stone-400 px-1 mb-2">
           Cihazlar Arası Eşitleme
         </h3>
-        <div className="rounded-2xl bg-white dark:bg-[#10131b] border border-stone-200/90 dark:border-white/[0.08] p-4 space-y-3">
+        <div className="rounded-2xl bg-white dark:bg-[#10131b] border border-stone-200/85 dark:border-white/[0.08] shadow-xs p-4 space-y-3">
           {user ? (
             <>
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                  <div className="w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 ring-1 ring-emerald-500/15 flex items-center justify-center shrink-0">
                     <Cloud className="w-5 h-5" />
                   </div>
                   <div className="min-w-0">
@@ -165,7 +165,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <button
                   type="button"
                   onClick={onSignOut}
-                  className="min-h-[40px] px-3.5 rounded-xl border border-slate-200 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-white/10 text-xs font-semibold flex items-center gap-1.5 cursor-pointer shrink-0"
+                  className="min-h-[40px] px-3.5 rounded-xl border border-stone-200 dark:border-white/10 hover:bg-stone-100 dark:hover:bg-white/10 text-xs font-semibold flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                   <span>Çıkış yap</span>
@@ -178,7 +178,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           ) : (
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-start gap-3">
-                <div className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-white/10 text-slate-500 dark:text-slate-300 flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded-xl bg-stone-100 dark:bg-white/10 text-stone-600 dark:text-stone-300 flex items-center justify-center shrink-0">
                   <CloudOff className="w-5 h-5" />
                 </div>
                 <div>
@@ -192,7 +192,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 type="button"
                 disabled={!authReady}
                 onClick={onSignIn}
-                className="min-h-[44px] px-4 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer shrink-0"
+                className="min-h-[44px] px-4 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer shrink-0 shadow-xs transition-colors"
               >
                 <LogIn className="w-4 h-4" />
                 <span>Google ile giriş yap</span>
@@ -202,17 +202,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </section>
 
-
-
       {/* Görünüm */}
       <section>
         <h3 className="text-xs font-bold tracking-wider uppercase text-stone-500 dark:text-stone-400 px-1 mb-2">
           Görünüm ve Kişiselleştirme
         </h3>
-        <div className="rounded-2xl bg-white dark:bg-[#10131b] border border-stone-200/90 dark:border-white/[0.08] p-4 space-y-4">
+        <div className="rounded-2xl bg-white dark:bg-[#10131b] border border-stone-200/85 dark:border-white/[0.08] shadow-xs p-4 space-y-4">
           <div>
             <div className="text-sm font-semibold mb-2.5">Tema Modu</div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-white/5">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-xl bg-stone-100 dark:bg-white/[0.05] border border-stone-200/60 dark:border-white/[0.05]">
               {(
                 [
                   ['auto', 'Otomatik'],
@@ -225,10 +223,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   key={mode}
                   type="button"
                   onClick={() => onThemeChange(mode)}
-                  className={`min-h-[40px] rounded-lg text-sm font-semibold transition cursor-pointer ${
+                  className={`min-h-[40px] rounded-lg text-sm font-semibold transition-colors cursor-pointer ${
                     themeMode === mode
-                      ? 'bg-rose-600 text-white shadow-sm'
-                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                      ? 'bg-rose-600 text-white shadow-xs'
+                      : 'text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-white'
                   }`}
                 >
                   {label}
@@ -237,7 +235,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
 
             {themeMode === 'schedule' && (
-              <div className="mt-3 pt-3 border-t border-slate-100 dark:border-white/[0.06] grid grid-cols-2 gap-3">
+              <div className="mt-3 pt-3 border-t border-stone-100 dark:border-white/[0.06] grid grid-cols-2 gap-3">
                 <label className="block">
                   <span className="text-xs font-semibold text-stone-500 dark:text-stone-400">
                     Koyu mod başlangıç
@@ -248,7 +246,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     onChange={(e) =>
                       onThemeScheduleChange({ ...themeSchedule, darkStart: e.target.value || '19:00' })
                     }
-                    className="mt-1 w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 px-3 text-sm font-semibold tabular-nums outline-none focus:border-rose-500"
+                    className="mt-1 w-full min-h-[40px] rounded-xl border border-stone-200 dark:border-white/10 bg-stone-50 dark:bg-white/5 px-3 text-sm font-semibold tabular-nums outline-none focus:border-rose-500"
                   />
                 </label>
                 <label className="block">
@@ -261,14 +259,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     onChange={(e) =>
                       onThemeScheduleChange({ ...themeSchedule, darkEnd: e.target.value || '07:00' })
                     }
-                    className="mt-1 w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 px-3 text-sm font-semibold tabular-nums outline-none focus:border-rose-500"
+                    className="mt-1 w-full min-h-[40px] rounded-xl border border-stone-200 dark:border-white/10 bg-stone-50 dark:bg-white/5 px-3 text-sm font-semibold tabular-nums outline-none focus:border-rose-500"
                   />
                 </label>
               </div>
             )}
           </div>
 
-          <div className="pt-3 border-t border-slate-100 dark:border-white/[0.06]">
+          <div className="pt-3 border-t border-stone-100 dark:border-white/[0.06]">
             <div className="text-sm font-semibold mb-2.5">Tema Rengi</div>
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
               {ACCENT_PALETTES.map((palette) => {
@@ -278,10 +276,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     key={palette.id}
                     type="button"
                     onClick={() => onAccentChange(palette.id)}
-                    className={`min-h-[42px] px-3 rounded-xl border text-xs font-bold flex items-center gap-2 transition cursor-pointer ${
+                    className={`min-h-[42px] px-3 rounded-xl border text-xs font-bold flex items-center gap-2 transition-colors cursor-pointer ${
                       active
-                        ? 'border-rose-500 bg-rose-500/10 text-rose-700 dark:text-rose-300'
-                        : 'border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/[0.03] text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.07]'
+                        ? 'border-rose-500 bg-rose-500/12 text-rose-700 dark:text-rose-300 ring-1 ring-rose-500/25'
+                        : 'border-stone-200 dark:border-white/10 bg-stone-50 dark:bg-white/[0.03] text-stone-700 dark:text-slate-300 hover:bg-stone-100 dark:hover:bg-white/[0.07]'
                     }`}
                   >
                     <span
@@ -302,12 +300,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <h3 className="text-xs font-bold tracking-wider uppercase text-stone-500 dark:text-stone-400 px-1 mb-2">
           Dinleme ve Ses
         </h3>
-        <div className="rounded-2xl bg-white dark:bg-[#10131b] border border-stone-200/90 dark:border-white/[0.08] divide-y divide-slate-100 dark:divide-white/5 overflow-hidden">
+        <div className="rounded-2xl bg-white dark:bg-[#10131b] border border-stone-200/85 dark:border-white/[0.08] shadow-xs divide-y divide-stone-100 dark:divide-white/[0.06] overflow-hidden">
 
           <button
             type="button"
             onClick={onOpenEqualizer}
-            className="w-full flex items-center justify-between px-4 py-3.5 min-h-[52px] hover:bg-slate-50 dark:hover:bg-white/5 transition cursor-pointer text-left"
+            className="w-full flex items-center justify-between px-4 py-3.5 min-h-[54px] hover:bg-stone-50 dark:hover:bg-white/[0.04] transition-colors cursor-pointer text-left"
           >
             <span className="flex items-center gap-3 text-[15px] font-medium">
               <Sliders className="w-4 h-4 text-rose-500" />
@@ -324,19 +322,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <button
             type="button"
             onClick={onOpenCarMode}
-            className="w-full flex items-center justify-between px-4 py-3.5 min-h-[52px] hover:bg-slate-50 dark:hover:bg-white/5 transition cursor-pointer text-left"
+            className="w-full flex items-center justify-between px-4 py-3.5 min-h-[54px] hover:bg-stone-50 dark:hover:bg-white/[0.04] transition-colors cursor-pointer text-left"
           >
             <span className="flex items-center gap-3 text-[15px] font-medium">
               <Car className="w-4 h-4 text-rose-500" />
               <span>Sürüş modu</span>
             </span>
-            <ChevronRight className="w-4 h-4 text-slate-400" />
+            <ChevronRight className="w-4 h-4 text-stone-400" />
           </button>
 
           <button
             type="button"
             onClick={onOpenSongHistory}
-            className="w-full flex items-center justify-between px-4 py-3.5 min-h-[52px] hover:bg-slate-50 dark:hover:bg-white/5 transition cursor-pointer text-left"
+            className="w-full flex items-center justify-between px-4 py-3.5 min-h-[54px] hover:bg-stone-50 dark:hover:bg-white/[0.04] transition-colors cursor-pointer text-left"
           >
             <span className="flex items-center gap-3 text-[15px] font-medium">
               <ListMusic className="w-4 h-4 text-rose-500" />
@@ -351,7 +349,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <button
             type="button"
             onClick={onOpenLikedSongs}
-            className="w-full flex items-center justify-between px-4 py-3.5 min-h-[52px] hover:bg-slate-50 dark:hover:bg-white/5 transition cursor-pointer text-left"
+            className="w-full flex items-center justify-between px-4 py-3.5 min-h-[54px] hover:bg-stone-50 dark:hover:bg-white/[0.04] transition-colors cursor-pointer text-left"
           >
             <span className="flex items-center gap-3 text-[15px] font-medium">
               <Heart className="w-4 h-4 text-rose-500" />
@@ -366,7 +364,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <button
             type="button"
             onClick={onOpenRecordings}
-            className="w-full flex items-center justify-between px-4 py-3.5 min-h-[52px] hover:bg-slate-50 dark:hover:bg-white/5 transition cursor-pointer text-left"
+            className="w-full flex items-center justify-between px-4 py-3.5 min-h-[54px] hover:bg-stone-50 dark:hover:bg-white/[0.04] transition-colors cursor-pointer text-left"
           >
             <span className="flex items-center gap-3 text-[15px] font-medium">
               <Disc className="w-4 h-4 text-rose-500" />
@@ -381,7 +379,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <button
             type="button"
             onClick={onOpenTvReminders}
-            className="w-full flex items-center justify-between px-4 py-3.5 min-h-[52px] hover:bg-slate-50 dark:hover:bg-white/5 transition cursor-pointer text-left"
+            className="w-full flex items-center justify-between px-4 py-3.5 min-h-[54px] hover:bg-stone-50 dark:hover:bg-white/[0.04] transition-colors cursor-pointer text-left"
           >
             <span className="flex items-center gap-3 text-[15px] font-medium">
               <BellRing className="w-4 h-4 text-rose-500" />
@@ -398,7 +396,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             role="switch"
             aria-checked={dataSaverMode}
             onClick={onToggleDataSaver}
-            className="w-full flex items-center justify-between gap-4 px-4 py-3.5 min-h-[52px] hover:bg-slate-50 dark:hover:bg-white/5 transition cursor-pointer text-left"
+            className="w-full flex items-center justify-between gap-4 px-4 py-3.5 min-h-[54px] hover:bg-stone-50 dark:hover:bg-white/[0.04] transition-colors cursor-pointer text-left"
           >
             <div className="flex items-center gap-3 min-w-0">
               <Gauge className="w-4 h-4 text-emerald-500 shrink-0" />
@@ -410,7 +408,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             </div>
             <span
-              className={`w-11 h-6 rounded-full p-0.5 transition shrink-0 flex items-center ${
+              className={`w-11 h-6 rounded-full p-0.5 transition-colors shrink-0 flex items-center ${
                 dataSaverMode ? 'bg-emerald-500 justify-end' : 'bg-stone-300 dark:bg-white/20 justify-start'
               }`}
             >
@@ -418,13 +416,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </span>
           </button>
 
-          <div className="flex items-center justify-between gap-4 px-4 py-3.5 min-h-[52px]">
+          <div className="flex items-center justify-between gap-4 px-4 py-3.5 min-h-[54px]">
             <span className="text-[15px] font-medium">Sıralama</span>
             <select
               aria-label="Sıralama"
               value={sortMode}
               onChange={(e) => onSortChange(e.target.value as SortMode)}
-              className="min-h-[38px] rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#1e242f] px-3 text-sm font-medium outline-none"
+              className="min-h-[38px] rounded-xl border border-stone-200 dark:border-white/10 bg-stone-50 dark:bg-[#1e242f] px-3 text-sm font-medium outline-none"
             >
               <option value="az">A → Z</option>
               <option value="pop">En popüler</option>
@@ -432,13 +430,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </select>
           </div>
 
-          <div className="flex items-center justify-between gap-4 px-4 py-3.5 min-h-[52px]">
+          <div className="flex items-center justify-between gap-4 px-4 py-3.5 min-h-[54px]">
             <span className="text-[15px] font-medium">Şehir filtresi</span>
             <select
               aria-label="Şehir filtresi"
               value={selectedCity}
               onChange={(e) => onCityChange(e.target.value)}
-              className="max-w-[190px] min-h-[38px] rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#1e242f] px-3 text-sm font-medium outline-none"
+              className="max-w-[190px] min-h-[38px] rounded-xl border border-stone-200 dark:border-white/10 bg-stone-50 dark:bg-[#1e242f] px-3 text-sm font-medium outline-none"
             >
               <option value="">Tüm şehirler</option>
               {cityCounts.map((c) => (
@@ -452,7 +450,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <button
             type="button"
             onClick={onOpenAlarm}
-            className="w-full flex items-center justify-between px-4 py-3.5 min-h-[52px] hover:bg-slate-50 dark:hover:bg-white/5 transition cursor-pointer text-left"
+            className="w-full flex items-center justify-between px-4 py-3.5 min-h-[54px] hover:bg-stone-50 dark:hover:bg-white/[0.04] transition-colors cursor-pointer text-left"
           >
             <span className="flex items-center gap-3 text-[15px] font-medium">
               <AlarmClock className="w-4 h-4 text-rose-500" />
@@ -467,13 +465,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <button
             type="button"
             onClick={onOpenSleep}
-            className="w-full flex items-center justify-between px-4 py-3.5 min-h-[52px] hover:bg-slate-50 dark:hover:bg-white/5 transition cursor-pointer text-left"
+            className="w-full flex items-center justify-between px-4 py-3.5 min-h-[54px] hover:bg-stone-50 dark:hover:bg-white/[0.04] transition-colors cursor-pointer text-left"
           >
             <span className="flex items-center gap-3 text-[15px] font-medium">
               <Moon className="w-4 h-4 text-rose-500" />
               <span>Uyku zamanlayıcısı</span>
             </span>
-            <ChevronRight className="w-4 h-4 text-slate-400" />
+            <ChevronRight className="w-4 h-4 text-stone-400" />
           </button>
         </div>
       </section>
@@ -483,11 +481,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <h3 className="text-xs font-bold tracking-wider uppercase text-stone-500 dark:text-stone-400 px-1 mb-2">
           Radyolarım
         </h3>
-        <div className="rounded-2xl bg-white dark:bg-[#10131b] border border-stone-200/90 dark:border-white/[0.08] divide-y divide-slate-100 dark:divide-white/5 overflow-hidden">
+        <div className="rounded-2xl bg-white dark:bg-[#10131b] border border-stone-200/85 dark:border-white/[0.08] shadow-xs divide-y divide-stone-100 dark:divide-white/[0.06] overflow-hidden">
           <button
             type="button"
             onClick={onOpenAddRadio}
-            className="w-full flex items-center justify-between px-4 py-3.5 min-h-[52px] hover:bg-slate-50 dark:hover:bg-white/5 transition cursor-pointer text-left"
+            className="w-full flex items-center justify-between px-4 py-3.5 min-h-[54px] hover:bg-stone-50 dark:hover:bg-white/[0.04] transition-colors cursor-pointer text-left"
           >
             <span className="flex items-center gap-3 text-[15px] font-medium">
               <PlusCircle className="w-4 h-4 text-rose-500" />
@@ -506,35 +504,35 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <h3 className="text-xs font-bold tracking-wider uppercase text-stone-500 dark:text-stone-400 px-1 mb-2">
           Klavye Kısayolları
         </h3>
-        <div className="rounded-2xl bg-white dark:bg-[#10131b] border border-stone-200/90 dark:border-white/[0.08] p-4 space-y-2.5 text-sm">
-          <div className="flex items-center gap-2 font-semibold text-slate-700 dark:text-slate-200">
+        <div className="rounded-2xl bg-white dark:bg-[#10131b] border border-stone-200/85 dark:border-white/[0.08] shadow-xs p-4 space-y-2.5 text-sm">
+          <div className="flex items-center gap-2 font-semibold text-stone-700 dark:text-stone-200">
             <Keyboard className="w-4 h-4 text-rose-500" />
             <span>Hızlı Kontrol Tuşları</span>
           </div>
-          <div className="grid grid-cols-2 gap-x-6 gap-y-2 text-xs text-slate-600 dark:text-slate-300 pt-1">
+          <div className="grid grid-cols-2 gap-x-6 gap-y-2 text-xs text-stone-600 dark:text-stone-300 pt-1">
             <div className="flex items-center justify-between">
               <span>Oynat / Duraklat</span>
-              <kbd className="px-2 py-0.5 rounded bg-slate-100 dark:bg-white/10 font-mono font-semibold">Boşluk</kbd>
+              <kbd className="px-2 py-0.5 rounded-md bg-stone-100 dark:bg-white/10 font-mono font-semibold">Boşluk</kbd>
             </div>
             <div className="flex items-center justify-between">
               <span>Önceki / Sonraki</span>
-              <kbd className="px-2 py-0.5 rounded bg-slate-100 dark:bg-white/10 font-mono font-semibold">← / →</kbd>
+              <kbd className="px-2 py-0.5 rounded-md bg-stone-100 dark:bg-white/10 font-mono font-semibold">← / →</kbd>
             </div>
             <div className="flex items-center justify-between">
               <span>Ses aç / kıs</span>
-              <kbd className="px-2 py-0.5 rounded bg-slate-100 dark:bg-white/10 font-mono font-semibold">↑ / ↓</kbd>
+              <kbd className="px-2 py-0.5 rounded-md bg-stone-100 dark:bg-white/10 font-mono font-semibold">↑ / ↓</kbd>
             </div>
             <div className="flex items-center justify-between">
               <span>Sessize al</span>
-              <kbd className="px-2 py-0.5 rounded bg-slate-100 dark:bg-white/10 font-mono font-semibold">M</kbd>
+              <kbd className="px-2 py-0.5 rounded-md bg-stone-100 dark:bg-white/10 font-mono font-semibold">M</kbd>
             </div>
             <div className="flex items-center justify-between">
               <span>Favorilere ekle</span>
-              <kbd className="px-2 py-0.5 rounded bg-slate-100 dark:bg-white/10 font-mono font-semibold">F</kbd>
+              <kbd className="px-2 py-0.5 rounded-md bg-stone-100 dark:bg-white/10 font-mono font-semibold">F</kbd>
             </div>
             <div className="flex items-center justify-between">
               <span>Sürüş modu</span>
-              <kbd className="px-2 py-0.5 rounded bg-slate-100 dark:bg-white/10 font-mono font-semibold">D</kbd>
+              <kbd className="px-2 py-0.5 rounded-md bg-stone-100 dark:bg-white/10 font-mono font-semibold">D</kbd>
             </div>
           </div>
         </div>
@@ -545,55 +543,55 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <h3 className="text-xs font-bold tracking-wider uppercase text-stone-500 dark:text-stone-400 px-1 mb-2">
           Veri ve Uygulama
         </h3>
-        <div className="rounded-2xl bg-white dark:bg-[#10131b] border border-stone-200/90 dark:border-white/[0.08] divide-y divide-slate-100 dark:divide-white/5 overflow-hidden">
+        <div className="rounded-2xl bg-white dark:bg-[#10131b] border border-stone-200/85 dark:border-white/[0.08] shadow-xs divide-y divide-stone-100 dark:divide-white/[0.06] overflow-hidden">
           <PWAInstallButton variant="settings" />
 
           <button
             type="button"
             onClick={onOpenStats}
-            className="w-full flex items-center justify-between px-4 py-3.5 min-h-[52px] hover:bg-slate-50 dark:hover:bg-white/5 transition cursor-pointer text-left"
+            className="w-full flex items-center justify-between px-4 py-3.5 min-h-[54px] hover:bg-stone-50 dark:hover:bg-white/[0.04] transition-colors cursor-pointer text-left"
           >
             <span className="flex items-center gap-3 text-[15px] font-medium">
-              <BarChart3 className="w-4 h-4 text-slate-400" />
+              <BarChart3 className="w-4 h-4 text-stone-400" />
               <span>Dinleme istatistikleri</span>
             </span>
-            <ChevronRight className="w-4 h-4 text-slate-400" />
+            <ChevronRight className="w-4 h-4 text-stone-400" />
           </button>
 
           <button
             type="button"
             onClick={onOpenBackup}
-            className="w-full flex items-center justify-between px-4 py-3.5 min-h-[52px] hover:bg-slate-50 dark:hover:bg-white/5 transition cursor-pointer text-left"
+            className="w-full flex items-center justify-between px-4 py-3.5 min-h-[54px] hover:bg-stone-50 dark:hover:bg-white/[0.04] transition-colors cursor-pointer text-left"
           >
             <span className="flex items-center gap-3 text-[15px] font-medium">
-              <DatabaseBackup className="w-4 h-4 text-slate-400" />
+              <DatabaseBackup className="w-4 h-4 text-stone-400" />
               <span>Yedekle / Geri yükle</span>
             </span>
-            <ChevronRight className="w-4 h-4 text-slate-400" />
+            <ChevronRight className="w-4 h-4 text-stone-400" />
           </button>
 
           <button
             type="button"
             onClick={onClearCache}
-            className="w-full flex items-center justify-between px-4 py-3.5 min-h-[52px] hover:bg-slate-50 dark:hover:bg-white/5 transition cursor-pointer text-left"
+            className="w-full flex items-center justify-between px-4 py-3.5 min-h-[54px] hover:bg-stone-50 dark:hover:bg-white/[0.04] transition-colors cursor-pointer text-left"
           >
             <span className="flex items-center gap-3 text-[15px] font-medium">
-              <Trash2 className="w-4 h-4 text-slate-400" />
+              <Trash2 className="w-4 h-4 text-stone-400" />
               <span>Liste önbelleğini temizle</span>
             </span>
-            <ChevronRight className="w-4 h-4 text-slate-400" />
+            <ChevronRight className="w-4 h-4 text-stone-400" />
           </button>
         </div>
       </section>
 
       <section className="pb-4">
-        <div className="rounded-2xl bg-white dark:bg-[#10131b] border border-stone-200/90 dark:border-white/[0.08] divide-y divide-slate-100 dark:divide-white/5 overflow-hidden text-sm">
+        <div className="rounded-2xl bg-white dark:bg-[#10131b] border border-stone-200/85 dark:border-white/[0.08] shadow-xs divide-y divide-stone-100 dark:divide-white/[0.06] overflow-hidden text-sm">
           <div className="flex items-center justify-between px-4 py-3">
-            <span className="text-slate-600 dark:text-slate-300">Radyo kaynağı</span>
+            <span className="text-stone-600 dark:text-stone-300">Radyo kaynağı</span>
             <span className="text-stone-500 dark:text-stone-400">Radio Browser</span>
           </div>
           <div className="flex items-center justify-between px-4 py-3">
-            <span className="text-slate-600 dark:text-slate-300">Kayıtlı depolama</span>
+            <span className="text-stone-600 dark:text-stone-300">Kayıtlı depolama</span>
             <span className="text-stone-500 dark:text-stone-400">
               {user ? 'Bulut + Cihaz içi' : 'Cihaz içi'}
             </span>

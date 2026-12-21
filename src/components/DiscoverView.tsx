@@ -348,7 +348,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
           </p>
         </div>
 
-        <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-stone-200/75 dark:bg-white/[0.06] sm:w-auto">
+        <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-stone-200/75 dark:bg-white/[0.06] border border-stone-200/60 dark:border-white/[0.06] sm:w-auto">
           {(
             [
               { id: 'music', label: 'Müzik' },
@@ -361,7 +361,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                 key={t.id}
                 type="button"
                 onClick={() => setSubTab(t.id)}
-                className={`min-h-[38px] px-3.5 rounded-xl text-xs font-bold transition cursor-pointer whitespace-nowrap ${
+                className={`min-h-[38px] px-4 rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
                   active
                     ? 'bg-rose-600 text-white shadow-xs'
                     : 'text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-white'
@@ -404,7 +404,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                 }}
                 placeholder="Şarkı, sanatçı veya albüm ara…"
                 aria-label="Müzik ara"
-                className="w-full min-h-[46px] pl-10 pr-24 rounded-2xl border border-stone-200/90 dark:border-white/[0.09] bg-white dark:bg-[#10131b] text-base md:text-sm shadow-xs outline-none focus:border-rose-500 transition"
+                className="w-full min-h-[46px] pl-10 pr-24 rounded-2xl border border-stone-200/85 dark:border-white/[0.09] bg-white dark:bg-[#10131b] text-base md:text-sm shadow-xs outline-none focus:border-rose-500 transition-colors"
               />
               {searchInput && (
                 <button
@@ -418,14 +418,14 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
               )}
               <button
                 type="submit"
-                className="min-h-[34px] px-3 rounded-xl bg-rose-600 text-white text-xs font-bold absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
+                className="min-h-[34px] px-3.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer transition-colors"
               >
                 Ara
               </button>
             </form>
 
             {suggestOpen && suggestions.length > 0 && (
-              <div className="absolute left-0 right-0 top-[calc(100%+6px)] z-30 rounded-2xl border border-stone-200 dark:border-white/10 bg-white dark:bg-[#111520] shadow-xl overflow-hidden divide-y divide-stone-100 dark:divide-white/[0.06]">
+              <div className="absolute left-0 right-0 top-[calc(100%+6px)] z-30 rounded-2xl border border-stone-200/90 dark:border-white/10 bg-white dark:bg-[#111520] shadow-xl overflow-hidden divide-y divide-stone-100 dark:divide-white/[0.06]">
                 {suggestions.map((s) => (
                   <button
                     key={s}
@@ -463,10 +463,10 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                     setSelectedPlaylistId(null);
                     setMood(m.id);
                   }}
-                  className={`min-h-[36px] px-3.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 border transition cursor-pointer ${
+                  className={`min-h-[38px] px-3.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
                     active
-                      ? 'bg-rose-600 border-rose-600 text-white shadow-xs'
-                      : 'bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08] text-stone-700 dark:text-stone-300 hover:border-rose-500/40'
+                      ? 'bg-rose-600 border-rose-600 text-white shadow-sm shadow-rose-600/20'
+                      : 'bg-white dark:bg-[#10131b] border-stone-200/85 dark:border-white/[0.08] text-stone-700 dark:text-stone-300 hover:border-stone-300 dark:hover:border-white/20'
                   }`}
                 >
                   {m.id === 'playlists' ? `${m.label} (${playlists.length})` : m.label}
@@ -477,18 +477,18 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
 
           {/* Quick Liked Songs Banner on Top 25 */}
           {!activeSearchQuery && mood === 'top25' && likedSongs.length > 0 && (
-            <div className="flex items-center justify-between gap-3 rounded-2xl p-3.5 border bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08]">
+            <div className="flex items-center justify-between gap-3 rounded-2xl p-3.5 border border-rose-500/20 bg-gradient-to-r from-rose-500/[0.08] via-white to-white dark:from-rose-500/[0.12] dark:via-[#10131b] dark:to-[#10131b] shadow-xs">
               <button
                 type="button"
                 onClick={() => onPlayLikedSongs(0, false)}
                 className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
               >
-                <div className="w-11 h-11 rounded-xl bg-rose-600 text-white flex items-center justify-center shrink-0">
+                <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-rose-500 to-rose-700 text-white flex items-center justify-center shrink-0 shadow-sm shadow-rose-600/25">
                   <Heart className="w-5 h-5 fill-current" />
                 </div>
                 <div className="min-w-0">
                   <div className="text-sm font-extrabold truncate">Beğenilen Şarkılar</div>
-                  <div className="text-xs text-stone-500 dark:text-stone-400">
+                  <div className="text-xs text-stone-500 dark:text-stone-400 tabular-nums">
                     {likedSongs.length} şarkı · Tek dokunuşla çal
                   </div>
                 </div>
@@ -496,7 +496,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
               <button
                 type="button"
                 onClick={() => onPlayLikedSongs(0, true)}
-                className="min-h-[38px] px-3.5 rounded-xl bg-stone-100 dark:bg-white/[0.07] text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0 hover:bg-stone-200 dark:hover:bg-white/12"
+                className="min-h-[38px] px-3.5 rounded-xl bg-stone-100 dark:bg-white/[0.08] text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0 hover:bg-stone-200 dark:hover:bg-white/14 transition-colors"
               >
                 <Shuffle className="w-3.5 h-3.5" />
                 <span>Karışık</span>
@@ -508,7 +508,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
           {!activeSearchQuery && mood === 'top25' ? (
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-3">
-                <h3 className="text-sm font-extrabold text-stone-700 dark:text-stone-200">
+                <h3 className="text-sm font-extrabold text-stone-800 dark:text-stone-100">
                   Türkiye Top 25
                 </h3>
                 {charts.length > 0 && (
@@ -516,7 +516,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                     <button
                       type="button"
                       onClick={() => void handlePlayAllTop25(false)}
-                      className="min-h-[34px] px-3 rounded-xl bg-rose-600 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                      className="min-h-[36px] px-3.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-xs transition-colors"
                     >
                       <Play className="w-3.5 h-3.5 fill-current" />
                       <span>Tümünü Çal</span>
@@ -524,7 +524,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                     <button
                       type="button"
                       onClick={() => void handlePlayAllTop25(true)}
-                      className="min-h-[34px] px-3 rounded-xl bg-stone-200/80 dark:bg-white/[0.08] text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                      className="min-h-[36px] px-3.5 rounded-xl bg-stone-200/80 dark:bg-white/[0.08] hover:bg-stone-300/75 dark:hover:bg-white/[0.14] text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
                     >
                       <Shuffle className="w-3.5 h-3.5" />
                       <span>Karışık</span>
@@ -543,7 +543,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                   ))}
                 </div>
               ) : chartsError ? (
-                <div className="rounded-2xl border border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#10131b] p-8 text-center">
+                <div className="rounded-2xl border border-stone-200/85 dark:border-white/[0.08] bg-white dark:bg-[#10131b] p-8 text-center">
                   <p className="font-semibold text-stone-800 dark:text-stone-200">{chartsError}</p>
                 </div>
               ) : (
@@ -557,13 +557,19 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                       <div
                         key={song.id}
                         onPointerEnter={() => warmChartSong(song)}
-                        className={`press-card rounded-2xl p-2.5 border flex items-center gap-2.5 ${
+                        className={`press-card rounded-2xl p-2.5 border flex items-center gap-2.5 shadow-xs ${
                           active
-                            ? 'bg-rose-50/90 dark:bg-rose-500/[0.11] border-rose-500/50 shadow-xs'
-                            : 'bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08] hover:border-stone-300 dark:hover:border-white/20'
+                            ? 'bg-rose-500/[0.08] dark:bg-rose-500/[0.12] border-rose-500/45'
+                            : 'bg-white dark:bg-[#10131b] border-stone-200/85 dark:border-white/[0.08] hover:border-stone-300 dark:hover:border-white/20'
                         }`}
                       >
-                        <span className="w-5 text-xs font-extrabold text-stone-400 dark:text-stone-500 text-center tabular-nums shrink-0">
+                        <span
+                          className={`w-6 text-xs text-center font-mono-num shrink-0 ${
+                            song.rank <= 3
+                              ? 'font-extrabold text-rose-600 dark:text-rose-400'
+                              : 'font-bold text-stone-400 dark:text-stone-500'
+                          }`}
+                        >
                           {song.rank}
                         </span>
 
@@ -571,7 +577,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                           type="button"
                           onClick={() => void handlePlayChartSong(song, idx, false)}
                           aria-label={`${song.title} dinle`}
-                          className="relative w-12 h-12 rounded-xl overflow-hidden shrink-0 ring-1 ring-black/10 dark:ring-white/15 cursor-pointer group"
+                          className="relative w-12 h-12 rounded-xl overflow-hidden shrink-0 ring-1 ring-black/[0.08] dark:ring-white/15 cursor-pointer group"
                         >
                           {song.artwork ? (
                             <img
@@ -608,7 +614,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                         >
                           <div className="flex items-center gap-1.5 min-w-0">
                             <span
-                              className={`text-[13.5px] font-bold tracking-tight truncate ${
+                              className={`text-[14px] font-bold tracking-tight truncate ${
                                 active ? 'text-rose-600 dark:text-rose-400' : ''
                               }`}
                             >
@@ -638,7 +644,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                           onClick={() => void handleResolveChartAction(song, 'queue')}
                           aria-label="Sıraya ekle"
                           title="Sıraya ekle"
-                          className="min-w-[32px] min-h-[34px] rounded-lg flex items-center justify-center text-stone-400 hover:text-stone-800 dark:hover:text-white cursor-pointer shrink-0"
+                          className="min-w-[34px] min-h-[38px] rounded-lg flex items-center justify-center text-stone-400 hover:text-stone-800 dark:hover:text-white cursor-pointer shrink-0 transition-colors"
                         >
                           <ListEnd className="w-4 h-4" />
                         </button>
@@ -648,7 +654,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                           onClick={() => void handleResolveChartAction(song, 'playlist')}
                           aria-label="Listeye ekle"
                           title="Listeye ekle"
-                          className="min-w-[32px] min-h-[34px] rounded-lg flex items-center justify-center text-stone-400 hover:text-stone-800 dark:hover:text-white cursor-pointer shrink-0"
+                          className="min-w-[34px] min-h-[38px] rounded-lg flex items-center justify-center text-stone-400 hover:text-stone-800 dark:hover:text-white cursor-pointer shrink-0 transition-colors"
                         >
                           <ListPlus className="w-4 h-4" />
                         </button>
@@ -657,7 +663,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                           type="button"
                           onClick={() => onToggleLikeChartSong(song)}
                           aria-label={liked ? 'Beğenilenlerden çıkar' : 'Şarkıyı beğen'}
-                          className={`min-w-[32px] min-h-[34px] rounded-lg flex items-center justify-center cursor-pointer transition shrink-0 ${
+                          className={`min-w-[34px] min-h-[38px] rounded-lg flex items-center justify-center cursor-pointer transition-colors shrink-0 ${
                             liked
                               ? 'text-rose-600 dark:text-rose-400'
                               : 'text-stone-400 hover:text-stone-700 dark:hover:text-stone-200'
@@ -956,17 +962,17 @@ const TrackCard: React.FC<TrackCardProps> = ({
   onRemove,
 }) => (
   <div
-    className={`press-card rounded-2xl p-2.5 border flex items-center gap-2.5 ${
+    className={`press-card rounded-2xl p-2.5 border flex items-center gap-2.5 shadow-xs ${
       active
-        ? 'bg-rose-50/90 dark:bg-rose-500/[0.11] border-rose-500/50 shadow-xs'
-        : 'bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08] hover:border-stone-300 dark:hover:border-white/20'
+        ? 'bg-rose-500/[0.08] dark:bg-rose-500/[0.12] border-rose-500/45'
+        : 'bg-white dark:bg-[#10131b] border-stone-200/85 dark:border-white/[0.08] hover:border-stone-300 dark:hover:border-white/20'
     }`}
   >
     <button
       type="button"
       onClick={onPlay}
       aria-label={`${track.title} dinle`}
-      className="relative w-12 h-12 rounded-xl overflow-hidden shrink-0 ring-1 ring-black/10 dark:ring-white/15 cursor-pointer group"
+      className="relative w-12 h-12 rounded-xl overflow-hidden shrink-0 ring-1 ring-black/[0.08] dark:ring-white/15 cursor-pointer group"
     >
       {track.artwork ? (
         <img
@@ -997,7 +1003,7 @@ const TrackCard: React.FC<TrackCardProps> = ({
     <button type="button" onClick={onPlay} className="min-w-0 flex-1 text-left cursor-pointer">
       <div className="flex items-center gap-1.5 min-w-0">
         <span
-          className={`text-[13.5px] font-bold tracking-tight truncate ${
+          className={`text-[14px] font-bold tracking-tight truncate ${
             active ? 'text-rose-600 dark:text-rose-400' : ''
           }`}
         >
@@ -1017,7 +1023,7 @@ const TrackCard: React.FC<TrackCardProps> = ({
           </span>
         )}
       </div>
-      <div className="text-xs text-stone-500 dark:text-stone-400 truncate mt-0.5">
+      <div className="text-xs text-stone-500 dark:text-stone-400 truncate mt-0.5 tabular-nums">
         {[track.artist, track.duration].filter(Boolean).join(' · ')}
       </div>
     </button>
@@ -1027,7 +1033,7 @@ const TrackCard: React.FC<TrackCardProps> = ({
       onClick={onEnqueue}
       aria-label="Sıraya ekle"
       title="Sıraya ekle"
-      className="min-w-[30px] min-h-[34px] rounded-lg flex items-center justify-center text-stone-400 hover:text-stone-800 dark:hover:text-white cursor-pointer shrink-0"
+      className="min-w-[34px] min-h-[38px] rounded-lg flex items-center justify-center text-stone-400 hover:text-stone-800 dark:hover:text-white cursor-pointer shrink-0 transition-colors"
     >
       <ListEnd className="w-4 h-4" />
     </button>
@@ -1037,7 +1043,7 @@ const TrackCard: React.FC<TrackCardProps> = ({
       onClick={onAddToPlaylist}
       aria-label="Listeye ekle"
       title="Listeye ekle"
-      className="min-w-[30px] min-h-[34px] rounded-lg flex items-center justify-center text-stone-400 hover:text-stone-800 dark:hover:text-white cursor-pointer shrink-0"
+      className="min-w-[34px] min-h-[38px] rounded-lg flex items-center justify-center text-stone-400 hover:text-stone-800 dark:hover:text-white cursor-pointer shrink-0 transition-colors"
     >
       <ListPlus className="w-4 h-4" />
     </button>
@@ -1047,7 +1053,7 @@ const TrackCard: React.FC<TrackCardProps> = ({
         type="button"
         onClick={onRemove}
         aria-label="Listeden çıkar"
-        className="min-w-[30px] min-h-[34px] rounded-lg flex items-center justify-center text-stone-400 hover:text-rose-600 cursor-pointer shrink-0"
+        className="min-w-[34px] min-h-[38px] rounded-lg flex items-center justify-center text-stone-400 hover:text-rose-600 cursor-pointer shrink-0 transition-colors"
       >
         <Trash2 className="w-4 h-4" />
       </button>
@@ -1056,7 +1062,7 @@ const TrackCard: React.FC<TrackCardProps> = ({
         type="button"
         onClick={onToggleLike}
         aria-label={liked ? 'Beğenilenlerden çıkar' : 'Şarkıyı beğen'}
-        className={`min-w-[30px] min-h-[34px] rounded-lg flex items-center justify-center cursor-pointer transition shrink-0 ${
+        className={`min-w-[34px] min-h-[38px] rounded-lg flex items-center justify-center cursor-pointer transition-colors shrink-0 ${
           liked
             ? 'text-rose-600 dark:text-rose-400'
             : 'text-stone-400 hover:text-stone-700 dark:hover:text-stone-200'

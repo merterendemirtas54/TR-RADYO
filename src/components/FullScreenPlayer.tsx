@@ -215,16 +215,10 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = ({
         </div>
 
         {/* Artwork & Station Identity */}
-        <div className="w-full flex flex-col items-center py-4">
+        <div className="w-full flex flex-col items-center py-6">
           <div className="relative flex items-center justify-center">
-            {isPlaying && !isReconnecting && (
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute -inset-2.5 rounded-[34px] bg-rose-500/15 dark:bg-rose-500/20 blur-xl"
-              />
-            )}
             <div
-              className={`relative z-10 w-[min(50vw,216px)] sm:w-[236px] aspect-square rounded-[28px] overflow-hidden shadow-2xl ring-1 ring-black/10 dark:ring-white/15 transition-transform duration-300 ${
+              className={`relative z-10 w-[min(56vw,236px)] sm:w-[248px] aspect-square rounded-[28px] overflow-hidden shadow-[0_24px_54px_rgba(0,0,0,0.26)] ring-1 ring-black/10 dark:ring-white/15 transition-transform duration-300 ${
                 isPlaying ? 'scale-100' : 'scale-94 opacity-90'
               }`}
             >
@@ -483,7 +477,7 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = ({
               type="button"
               onClick={onToggleFavorite}
               aria-label={isFavorite ? 'Favorilerden çıkar' : 'Favorilere ekle'}
-              className={`min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center bg-stone-200/80 dark:bg-white/10 transition cursor-pointer ${
+              className={`min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center border border-stone-200/80 dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.09] shadow-xs transition-colors cursor-pointer ${
                 isFavorite ? 'text-rose-600 dark:text-rose-400' : 'text-stone-700 dark:text-white'
               }`}
             >
@@ -495,10 +489,10 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = ({
                 type="button"
                 onClick={onToggleRecord}
                 aria-label={isRecording ? 'Kaydı durdur' : 'Canlı yayını kaydet'}
-                className={`min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center transition cursor-pointer ${
+                className={`min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center transition-colors cursor-pointer ${
                   isRecording
                     ? 'bg-rose-600 text-white shadow-lg shadow-rose-600/35 animate-pulse'
-                    : 'bg-stone-200/80 dark:bg-white/10 text-stone-700 dark:text-white'
+                    : 'border border-stone-200/80 dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.09] shadow-xs text-stone-700 dark:text-white'
                 }`}
               >
                 {isRecording ? <Square className="w-4 h-4 fill-current" /> : <Disc className="w-5 h-5" />}
@@ -509,7 +503,7 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = ({
               type="button"
               onClick={onOpenSleep}
               aria-label="Uyku zamanlayıcısı"
-              className={`min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center bg-stone-200/80 dark:bg-white/10 transition cursor-pointer ${
+              className={`min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center border border-stone-200/80 dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.09] shadow-xs transition-colors cursor-pointer ${
                 sleepText ? 'text-rose-600 dark:text-rose-400' : 'text-stone-700 dark:text-white'
               }`}
             >
@@ -520,7 +514,7 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = ({
               type="button"
               onClick={onOpenEqualizer}
               aria-label="Ses ekolayzırı"
-              className="min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center bg-stone-200/80 dark:bg-white/10 text-stone-700 dark:text-white transition cursor-pointer"
+              className="min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center border border-stone-200/80 dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.09] shadow-xs text-stone-700 dark:text-white transition-colors cursor-pointer"
             >
               <Sliders className="w-5 h-5" />
             </button>
@@ -529,10 +523,10 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = ({
               type="button"
               onClick={() => setMoreActionsOpen((v) => !v)}
               aria-label="Diğer seçenekler"
-              className={`min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center transition cursor-pointer ${
+              className={`min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center transition-colors cursor-pointer ${
                 moreActionsOpen || dataSaverMode
                   ? 'bg-rose-600/20 text-rose-500 dark:text-rose-400 ring-1 ring-rose-500/40'
-                  : 'bg-stone-200/80 dark:bg-white/10 text-stone-700 dark:text-white'
+                  : 'border border-stone-200/80 dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.09] shadow-xs text-stone-700 dark:text-white'
               }`}
             >
               <MoreHorizontal className="w-5 h-5" />

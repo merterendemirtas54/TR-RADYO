@@ -10,6 +10,7 @@ export interface RadioStation {
   state: string;
   clickcount: number;
   votes: number;
+  healthy?: boolean;
   _alts?: string[];
   _key?: string;
   _letter?: string;

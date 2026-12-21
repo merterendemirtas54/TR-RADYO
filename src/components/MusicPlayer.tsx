@@ -2217,7 +2217,7 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         className={
           isExpanded
             ? 'fixed inset-0 z-[75] flex flex-col bg-[#f4f3ef] dark:bg-[#080a0f] text-stone-900 dark:text-stone-100'
-            : 'fixed left-2.5 right-2.5 bottom-[calc(4.1rem+max(0.3rem,env(safe-area-inset-bottom)))] lg:left-[calc(16rem+1.5rem)] lg:right-6 lg:bottom-4 z-40 rounded-2xl border border-stone-200/90 dark:border-white/[0.1] bg-white/95 dark:bg-[#10141e]/95 backdrop-blur-lg shadow-xl overflow-hidden'
+            : 'fixed left-2.5 right-2.5 bottom-[calc(4.15rem+max(0.35rem,env(safe-area-inset-bottom)))] lg:left-[calc(16rem+1.5rem)] lg:right-6 lg:bottom-4 z-40 rounded-2xl border border-stone-200/80 dark:border-white/[0.14] bg-white/94 dark:bg-[#10141e]/94 backdrop-blur-lg shadow-[0_14px_36px_rgba(0,0,0,0.16)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.82)] ring-1 ring-inset ring-white/50 dark:ring-white/[0.05] overflow-hidden'
         }
       >
         {/* Full-screen ambient tint */}
@@ -2332,30 +2332,26 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
           </div>
         )}
 
-        {/* Main Layout wrapper: row in mini-mode, centered column in expanded mode */}
+        {/* Main Layout wrapper: row in mini-mode, balanced centered column in expanded mode */}
         <div
           className={
             isExpanded
-              ? 'relative z-10 flex-1 min-h-0 overflow-y-auto px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] flex flex-col justify-between max-w-lg w-full mx-auto gap-4'
+              ? `relative z-10 flex-1 min-h-0 overflow-y-auto px-5 pb-[max(1.35rem,env(safe-area-inset-bottom))] flex flex-col ${
+                  drawer === 'none' ? 'justify-evenly' : 'justify-between'
+                } max-w-lg w-full mx-auto gap-4`
               : 'flex items-center gap-2.5 px-2.5 py-2'
           }
         >
           {/* Artwork Frame (shown in mini-bar and expanded Kapak/Preview mode) */}
           {!shouldShowYtOverlay && (
             <div className={isExpanded ? 'relative mx-auto mt-1 shrink-0 flex items-center justify-center' : 'relative shrink-0'}>
-              {isExpanded && isPlaying && !isBuffering && (
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute -inset-2.5 rounded-[34px] bg-rose-500/15 dark:bg-rose-500/20 blur-xl"
-                />
-              )}
               <div
                 onClick={() => {
                   if (!isExpanded) onToggleExpand(true);
                 }}
                 className={
                   isExpanded
-                    ? `relative z-10 overflow-hidden rounded-3xl shadow-2xl ring-1 ring-black/10 dark:ring-white/15 bg-black w-[min(64vw,268px)] aspect-square transition-transform duration-300 ${
+                    ? `relative z-10 overflow-hidden rounded-[28px] shadow-[0_24px_54px_rgba(0,0,0,0.28)] ring-1 ring-black/10 dark:ring-white/15 bg-black w-[min(68vw,278px)] aspect-square transition-transform duration-300 ${
                         isPlaying ? 'scale-100' : 'scale-[0.95] opacity-90'
                       }`
                     : 'relative w-12 h-12 rounded-xl overflow-hidden shrink-0 ring-1 ring-black/10 dark:ring-white/15 bg-black cursor-pointer'
@@ -2643,14 +2639,14 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
               </div>
 
               {/* Drawer Toggles: Lyrics, Queue, Equalizer, Mute */}
-              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              <div className="flex flex-wrap items-center justify-center gap-1.5 rounded-2xl bg-stone-200/55 dark:bg-white/[0.05] border border-stone-200/70 dark:border-white/[0.07] p-1.5">
                 <button
                   type="button"
                   onClick={() => setDrawer((d) => (d === 'lyrics' ? 'none' : 'lyrics'))}
-                  className={`min-h-[40px] px-3.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition ${
+                  className={`min-h-[40px] px-3.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
                     drawer === 'lyrics'
-                      ? 'bg-rose-600 text-white'
-                      : 'bg-stone-200/75 dark:bg-white/[0.08] text-stone-700 dark:text-stone-200'
+                      ? 'bg-rose-600 text-white shadow-xs'
+                      : 'text-stone-700 dark:text-stone-200 hover:bg-white/70 dark:hover:bg-white/[0.08]'
                   }`}
                 >
                   <AlignLeft className="w-4 h-4" />
@@ -2659,10 +2655,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                 <button
                   type="button"
                   onClick={() => setDrawer((d) => (d === 'queue' ? 'none' : 'queue'))}
-                  className={`min-h-[40px] px-3.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition ${
+                  className={`min-h-[40px] px-3.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
                     drawer === 'queue'
-                      ? 'bg-rose-600 text-white'
-                      : 'bg-stone-200/75 dark:bg-white/[0.08] text-stone-700 dark:text-stone-200'
+                      ? 'bg-rose-600 text-white shadow-xs'
+                      : 'text-stone-700 dark:text-stone-200 hover:bg-white/70 dark:hover:bg-white/[0.08]'
                   }`}
                 >
                   <ListMusic className="w-4 h-4" />
@@ -2682,10 +2678,10 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                       onOpenEqualizer();
                     }}
                     aria-label="Ses ekolayzırı"
-                    className={`min-h-[40px] px-3.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition ${
+                    className={`min-h-[40px] px-3.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
                       hasActiveEq
-                        ? 'bg-rose-600 text-white'
-                        : 'bg-stone-200/75 dark:bg-white/[0.08] text-stone-700 dark:text-stone-200'
+                        ? 'bg-rose-600 text-white shadow-xs'
+                        : 'text-stone-700 dark:text-stone-200 hover:bg-white/70 dark:hover:bg-white/[0.08]'
                     }`}
                   >
                     <Sliders className="w-4 h-4" />
@@ -2696,7 +2692,11 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
                   type="button"
                   onClick={() => setMuted((m) => !m)}
                   aria-label={muted ? 'Sesi aç' : 'Sesi kapat'}
-                  className="min-w-[40px] min-h-[40px] rounded-xl bg-stone-200/75 dark:bg-white/[0.08] text-stone-700 dark:text-stone-200 flex items-center justify-center cursor-pointer"
+                  className={`min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center cursor-pointer transition-colors ${
+                    muted
+                      ? 'bg-rose-600 text-white shadow-xs'
+                      : 'text-stone-700 dark:text-stone-200 hover:bg-white/70 dark:hover:bg-white/[0.08]'
+                  }`}
                 >
                   {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
                 </button>
@@ -2908,9 +2908,10 @@ export const PlaylistPickerSheet: React.FC<PlaylistPickerSheetProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label="Çalma listesine ekle"
-        className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#10141e] border border-stone-200 dark:border-white/10 shadow-2xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4 animate-slide-up"
+        className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#10141e] border border-stone-200 dark:border-white/10 shadow-2xl p-5 pt-3 sm:pt-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4 animate-slide-up"
         onClick={(e) => e.stopPropagation()}
       >
+        <div className="sm:hidden w-10 h-1 rounded-full bg-stone-300 dark:bg-white/20 mx-auto" aria-hidden="true" />
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
             <h3 className="text-base font-extrabold">Çalma listesine ekle</h3>
