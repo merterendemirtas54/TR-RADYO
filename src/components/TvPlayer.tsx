@@ -55,6 +55,15 @@ interface WebkitVideoElement extends HTMLVideoElement {
 // Remember per-channel whether direct HTTPS or /api/hls proxy succeeded so repeat opens connect on try #0
 const preferredTvProxyCache = new Map<string, boolean>();
 
+function isKnownNoCorsTvUrl(rawUrl: string): boolean {
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    return host.endsWith('.daioncdn.net') || host.endsWith('.ercdn.net');
+  } catch {
+    return false;
+  }
+}
+
 export const TvPlayer: React.FC<TvPlayerProps> = ({
   channel,
   channels,
@@ -93,20 +102,26 @@ export const TvPlayer: React.FC<TvPlayerProps> = ({
   const postPlayCyclesRef = useRef(0);
 
   // Build ordered playback candidate list, prioritizing previously working transport (direct vs proxy)
+  // On CORS-enforced browsers (hls.js), route known NO-CORS Turkish CDNs (daioncdn/ercdn) via /api/hls first
   const candidates = useMemo(() => {
     if (!channel) return [];
-    const preferProxy = preferredTvProxyCache.get(channel.id) === true;
+    const cachedPrefer = preferredTvProxyCache.get(channel.id);
+    const usesHlsJs = Hls.isSupported();
     const rawUrls = [channel.url, ...(channel.alts || [])].filter(Boolean);
     const list: { src: string; viaProxy: boolean }[] = [];
     for (const raw of rawUrls) {
       if (raw.startsWith('http://')) {
         list.push({ src: `/api/hls?url=${encodeURIComponent(raw)}`, viaProxy: true });
-      } else if (preferProxy) {
-        list.push({ src: `/api/hls?url=${encodeURIComponent(raw)}`, viaProxy: true });
-        list.push({ src: raw, viaProxy: false });
       } else {
-        list.push({ src: raw, viaProxy: false });
-        list.push({ src: `/api/hls?url=${encodeURIComponent(raw)}`, viaProxy: true });
+        const preferProxy =
+          cachedPrefer === true || (cachedPrefer === undefined && usesHlsJs && isKnownNoCorsTvUrl(raw));
+        if (preferProxy) {
+          list.push({ src: `/api/hls?url=${encodeURIComponent(raw)}`, viaProxy: true });
+          list.push({ src: raw, viaProxy: false });
+        } else {
+          list.push({ src: raw, viaProxy: false });
+          list.push({ src: `/api/hls?url=${encodeURIComponent(raw)}`, viaProxy: true });
+        }
       }
     }
     return list;
@@ -310,7 +325,7 @@ export const TvPlayer: React.FC<TvPlayerProps> = ({
     video.addEventListener('stalled', onStalled);
     video.addEventListener('pause', onPause);
 
-    // Fast connect watchdog so dead/CORS-blocked CDN mirrors fail over cleanly
+    // Connect watchdog sized for Render proxy round-trip (playlist + sub-playlist + first .ts segment)
     connectTimer = window.setTimeout(() => {
       if (!destroyed && !hasStarted && !userPaused) {
         if (hlsRef.current) {
@@ -319,7 +334,7 @@ export const TvPlayer: React.FC<TvPlayerProps> = ({
         }
         advanceCandidate();
       }
-    }, 3000);
+    }, currentCandidate.viaProxy ? 9500 : 5000);
 
     // Playback anti-freeze watchdog for both hls.js and native iOS HLS
     stallInterval = window.setInterval(() => {
@@ -332,14 +347,14 @@ export const TvPlayer: React.FC<TvPlayerProps> = ({
       const isAdvancing = lastTime >= 0 ? t > lastTime + 0.05 : t > 0 && video.readyState >= 2;
       if (!isAdvancing) {
         stillSeconds += 1;
-        if (stillSeconds === 2) {
+        if (stillSeconds === 3) {
           setStatus('buffering');
         }
-        if (stillSeconds === 4) {
+        if (stillSeconds === 5) {
           nudgeToBufferedRange();
           hlsRef.current?.startLoad();
         }
-        if (stillSeconds >= 7) {
+        if (stillSeconds >= 10) {
           if (stallRecoveries < 1) {
             stallRecoveries += 1;
             stillSeconds = 2;
@@ -376,22 +391,22 @@ export const TvPlayer: React.FC<TvPlayerProps> = ({
     if (Hls.isSupported()) {
       const hls = new Hls({
         enableWorker: true,
-        lowLatencyMode: true,
+        lowLatencyMode: false,
         startFragPrefetch: true,
-        maxBufferLength: dataSaverMode ? 10 : 20,
-        maxMaxBufferLength: dataSaverMode ? 20 : 50,
+        maxBufferLength: dataSaverMode ? 12 : 24,
+        maxMaxBufferLength: dataSaverMode ? 24 : 60,
         backBufferLength: 15,
-        liveSyncDurationCount: 2,
-        liveMaxLatencyDurationCount: 6,
-        manifestLoadingTimeOut: 2800,
+        liveSyncDurationCount: 3,
+        liveMaxLatencyDurationCount: 8,
+        manifestLoadingTimeOut: 8000,
         manifestLoadingMaxRetry: 1,
-        manifestLoadingRetryDelay: 150,
-        levelLoadingTimeOut: 3000,
+        manifestLoadingRetryDelay: 250,
+        levelLoadingTimeOut: 8000,
         levelLoadingMaxRetry: 1,
-        levelLoadingRetryDelay: 150,
-        fragLoadingTimeOut: 4500,
+        levelLoadingRetryDelay: 250,
+        fragLoadingTimeOut: 10000,
         fragLoadingMaxRetry: 2,
-        fragLoadingRetryDelay: 150,
+        fragLoadingRetryDelay: 250,
         nudgeOffset: 0.15,
         nudgeMaxRetry: 6,
       });

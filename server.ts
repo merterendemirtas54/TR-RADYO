@@ -206,7 +206,24 @@ function parseTurkishM3u(m3uText: string): RawTvChannel[] {
     }
   }
 
-  return Array.from(byName.values()).sort((a, b) => a.name.localeCompare(b.name, 'tr'));
+  // Attach adaptive master .m3u8 fallback for resolution-locked turknet.ercdn.net streams (e.g. atv_1080p.m3u8 -> atv.m3u8)
+  const enriched = Array.from(byName.values()).map((ch) => {
+    const ercdnMatch = /^(https?:\/\/[^/]*ercdn\.net\/.+?\/[a-z0-9_-]+)_(?:1080p|720p|480p|360p)\.m3u8(\?.*)?$/i.exec(
+      ch.url
+    );
+    if (!ercdnMatch) return ch;
+    const masterUrl = `${ercdnMatch[1]}.m3u8${ercdnMatch[2] || ''}`.replace(/^http:\/\//i, 'https://');
+    if (masterUrl === ch.url) return ch;
+    const preferMaster = /\/(?:atv\/atv_1080p|nowtv\/nowtv_720p)\.m3u8/i.test(ch.url);
+    if (preferMaster) {
+      const alts = Array.from(new Set([ch.url, ...(ch.alts || [])])).filter((u) => u !== masterUrl).slice(0, 3);
+      return { ...ch, url: masterUrl, alts };
+    }
+    const alts = Array.from(new Set([...(ch.alts || []), masterUrl])).filter((u) => u !== ch.url).slice(0, 3);
+    return { ...ch, alts };
+  });
+
+  return enriched.sort((a, b) => a.name.localeCompare(b.name, 'tr'));
 }
 
 async function fetchTurkishTvChannels(): Promise<RawTvChannel[]> {
@@ -1827,7 +1844,7 @@ async function startServer() {
     }
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 5500);
+    const timeout = setTimeout(() => controller.abort(), 10000);
     req.socket?.setKeepAlive?.(true, 10000);
     res.socket?.setKeepAlive?.(true, 10000);
     res.on('close', () => {
@@ -1865,11 +1882,42 @@ async function startServer() {
           /\.m3u8?(\?|$)/i.test(finalUrl.pathname));
 
       if (isPlaylist) {
-        const text = await upstream.text();
+        let text = await upstream.text();
         clearTimeout(timeout);
-        if (text.length > 2 * 1024 * 1024) {
+        if (text.length > 5 * 1024 * 1024) {
           res.status(502).send('Playlist too large');
           return;
+        }
+        // Safely trim huge unencrypted live DVR media playlists (e.g. TRT 14,400-segment 24h playlist)
+        // to the latest 24 segments while advancing #EXT-X-MEDIA-SEQUENCE so rewriting stays fast.
+        if (
+          text.includes('#EXTINF:') &&
+          !text.includes('#EXT-X-ENDLIST') &&
+          !text.includes('#EXT-X-KEY') &&
+          !text.includes('#EXT-X-MAP') &&
+          !text.includes('#EXT-X-DISCONTINUITY')
+        ) {
+          const allLines = text.split(/\r?\n/);
+          const segStartIdx: number[] = [];
+          let firstHeaderEnd = -1;
+          for (let i = 0; i < allLines.length; i++) {
+            const t = allLines[i].trim();
+            if (t.startsWith('#EXTINF:')) {
+              if (firstHeaderEnd < 0) firstHeaderEnd = i;
+              segStartIdx.push(i);
+            }
+          }
+          const KEEP_SEGMENTS = 24;
+          if (segStartIdx.length > 40 && firstHeaderEnd >= 0) {
+            const dropCount = segStartIdx.length - KEEP_SEGMENTS;
+            const keepFrom = segStartIdx[dropCount];
+            const headerLines = allLines.slice(0, firstHeaderEnd).map((hLine) => {
+              const m = /^#EXT-X-MEDIA-SEQUENCE:(\d+)/i.exec(hLine.trim());
+              if (!m) return hLine;
+              return `#EXT-X-MEDIA-SEQUENCE:${Number(m[1]) + dropCount}`;
+            });
+            text = [...headerLines, ...allLines.slice(keepFrom)].join('\n');
+          }
         }
         const rewritten = text
           .split(/\r?\n/)
