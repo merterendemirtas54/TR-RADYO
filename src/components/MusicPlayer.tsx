@@ -2216,15 +2216,15 @@ export const MusicPlayer: React.FC<MusicPlayerProps> = ({
         aria-label={`${track.title} müzik oynatıcı`}
         className={
           isExpanded
-            ? 'fixed inset-0 z-[75] flex flex-col bg-[#f4f3ef] dark:bg-[#080a0f] text-stone-900 dark:text-stone-100'
-            : 'fixed left-2.5 right-2.5 bottom-[calc(4.15rem+max(0.35rem,env(safe-area-inset-bottom)))] lg:left-[calc(16rem+1.5rem)] lg:right-6 lg:bottom-4 z-40 rounded-2xl border border-stone-200/80 dark:border-white/[0.14] bg-white/94 dark:bg-[#10141e]/94 backdrop-blur-lg shadow-[0_14px_36px_rgba(0,0,0,0.16)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.82)] ring-1 ring-inset ring-white/50 dark:ring-white/[0.05] overflow-hidden'
+            ? 'fixed inset-0 z-[75] flex flex-col bg-[#eef0f5] dark:bg-[#06070b] text-slate-900 dark:text-slate-100'
+            : 'glass-dock fixed left-3 right-3 bottom-[calc(4.35rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:left-68 lg:right-6 lg:bottom-4 z-40 rounded-[24px] border overflow-hidden'
         }
       >
         {/* Full-screen ambient tint */}
         {isExpanded && (
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 top-0 h-80 bg-gradient-to-b from-rose-500/[0.14] via-rose-500/[0.04] to-transparent"
+            className="pointer-events-none absolute inset-x-0 top-0 h-96 bg-[radial-gradient(90%_65%_at_50%_0%,rgba(225,29,72,0.18),rgba(225,29,72,0.04)_45%,transparent_75%)]"
           />
         )}
 

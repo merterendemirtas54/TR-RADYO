@@ -156,11 +156,11 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = ({
   return (
     <div
       aria-hidden={!open}
-      className={`fixed inset-0 z-50 transition-transform duration-300 ease-out bg-[#f4f3ef] dark:bg-[#080a0f] text-stone-900 dark:text-white overflow-y-auto overscroll-contain ${
+      className={`fixed inset-0 z-50 transition-transform duration-300 ease-out bg-[#eef0f5] dark:bg-[#06070b] text-slate-900 dark:text-white overflow-y-auto overscroll-contain ${
         open ? 'translate-y-0 pointer-events-auto' : 'translate-y-full pointer-events-none'
       }`}
       style={{
-        backgroundImage: `radial-gradient(110% 55% at 50% 0%, hsla(${hue}, 62%, 34%, 0.22) 0%, transparent 65%)`,
+        backgroundImage: `radial-gradient(105% 58% at 50% -4%, hsla(${hue}, 66%, 44%, 0.24) 0%, hsla(${(hue + 26) % 360}, 58%, 36%, 0.08) 42%, transparent 72%)`,
       }}
       onTouchStart={(e) => {
         touchStart.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
@@ -397,16 +397,16 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = ({
               type="button"
               onClick={onPrev}
               aria-label="Önceki istasyon"
-              className="min-w-[56px] min-h-[56px] flex items-center justify-center rounded-full hover:bg-slate-200/70 dark:hover:bg-white/10 active:scale-90 transition cursor-pointer"
+              className="min-w-[56px] min-h-[56px] flex items-center justify-center rounded-full bg-white/60 dark:bg-white/[0.06] hover:bg-white/90 dark:hover:bg-white/[0.12] border border-slate-900/[0.06] dark:border-white/[0.08] active:scale-90 transition cursor-pointer"
             >
-              <SkipBack className="w-7 h-7 fill-current" />
+              <SkipBack className="w-6 h-6 fill-current" />
             </button>
 
             <button
               type="button"
               onClick={onTogglePlay}
               aria-label={isPlaying || isReconnecting ? 'Duraklat' : 'Oynat'}
-              className="w-[74px] h-[74px] rounded-full bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center shadow-xl shadow-rose-600/35 active:scale-95 transition cursor-pointer"
+              className="w-[74px] h-[74px] rounded-full bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center shadow-[0_14px_34px_-6px_rgba(225,29,72,0.52)] ring-1 ring-inset ring-white/25 active:scale-95 transition cursor-pointer"
             >
               {isReconnecting ? (
                 <Loader2 className="w-9 h-9 animate-spin" />
@@ -421,9 +421,9 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = ({
               type="button"
               onClick={onNext}
               aria-label="Sonraki istasyon"
-              className="min-w-[56px] min-h-[56px] flex items-center justify-center rounded-full hover:bg-slate-200/70 dark:hover:bg-white/10 active:scale-90 transition cursor-pointer"
+              className="min-w-[56px] min-h-[56px] flex items-center justify-center rounded-full bg-white/60 dark:bg-white/[0.06] hover:bg-white/90 dark:hover:bg-white/[0.12] border border-slate-900/[0.06] dark:border-white/[0.08] active:scale-90 transition cursor-pointer"
             >
-              <SkipForward className="w-7 h-7 fill-current" />
+              <SkipForward className="w-6 h-6 fill-current" />
             </button>
           </div>
 

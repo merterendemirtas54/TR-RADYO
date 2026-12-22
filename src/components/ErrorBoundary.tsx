@@ -34,7 +34,7 @@ export class ErrorBoundary extends React.Component<
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-[#090b10] text-slate-900 dark:text-slate-100 p-6">
+        <div className="min-h-screen flex items-center justify-center bg-[#eef0f5] dark:bg-[#06070b] text-slate-900 dark:text-slate-100 p-6">
           <div className="max-w-md w-full rounded-3xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#171c24] p-6 text-center shadow-xl space-y-4">
             <h1 className="text-xl font-extrabold">Bir şeyler ters gitti</h1>
             <p className="text-sm text-slate-600 dark:text-slate-300">

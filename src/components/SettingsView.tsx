@@ -145,7 +145,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <h3 className="text-xs font-bold tracking-wider uppercase text-stone-500 dark:text-stone-400 px-1 mb-2">
           Cihazlar Arası Eşitleme
         </h3>
-        <div className="rounded-2xl bg-white dark:bg-[#10131b] border border-stone-200/85 dark:border-white/[0.08] shadow-xs p-4 space-y-3">
+        <div className="surface-card rounded-3xl border p-4 space-y-3">
           {user ? (
             <>
               <div className="flex items-center justify-between gap-3">
@@ -207,7 +207,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <h3 className="text-xs font-bold tracking-wider uppercase text-stone-500 dark:text-stone-400 px-1 mb-2">
           Görünüm ve Kişiselleştirme
         </h3>
-        <div className="rounded-2xl bg-white dark:bg-[#10131b] border border-stone-200/85 dark:border-white/[0.08] shadow-xs p-4 space-y-4">
+        <div className="surface-card rounded-3xl border p-4 space-y-4">
           <div>
             <div className="text-sm font-semibold mb-2.5">Tema Modu</div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-xl bg-stone-100 dark:bg-white/[0.05] border border-stone-200/60 dark:border-white/[0.05]">
@@ -300,7 +300,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <h3 className="text-xs font-bold tracking-wider uppercase text-stone-500 dark:text-stone-400 px-1 mb-2">
           Dinleme ve Ses
         </h3>
-        <div className="rounded-2xl bg-white dark:bg-[#10131b] border border-stone-200/85 dark:border-white/[0.08] shadow-xs divide-y divide-stone-100 dark:divide-white/[0.06] overflow-hidden">
+        <div className="surface-card rounded-3xl border divide-y divide-stone-100 dark:divide-white/[0.06] overflow-hidden">
 
           <button
             type="button"
@@ -481,7 +481,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <h3 className="text-xs font-bold tracking-wider uppercase text-stone-500 dark:text-stone-400 px-1 mb-2">
           Radyolarım
         </h3>
-        <div className="rounded-2xl bg-white dark:bg-[#10131b] border border-stone-200/85 dark:border-white/[0.08] shadow-xs divide-y divide-stone-100 dark:divide-white/[0.06] overflow-hidden">
+        <div className="surface-card rounded-3xl border divide-y divide-stone-100 dark:divide-white/[0.06] overflow-hidden">
           <button
             type="button"
             onClick={onOpenAddRadio}
@@ -504,7 +504,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <h3 className="text-xs font-bold tracking-wider uppercase text-stone-500 dark:text-stone-400 px-1 mb-2">
           Klavye Kısayolları
         </h3>
-        <div className="rounded-2xl bg-white dark:bg-[#10131b] border border-stone-200/85 dark:border-white/[0.08] shadow-xs p-4 space-y-2.5 text-sm">
+        <div className="surface-card rounded-3xl border p-4 space-y-2.5 text-sm">
           <div className="flex items-center gap-2 font-semibold text-stone-700 dark:text-stone-200">
             <Keyboard className="w-4 h-4 text-rose-500" />
             <span>Hızlı Kontrol Tuşları</span>
@@ -543,7 +543,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <h3 className="text-xs font-bold tracking-wider uppercase text-stone-500 dark:text-stone-400 px-1 mb-2">
           Veri ve Uygulama
         </h3>
-        <div className="rounded-2xl bg-white dark:bg-[#10131b] border border-stone-200/85 dark:border-white/[0.08] shadow-xs divide-y divide-stone-100 dark:divide-white/[0.06] overflow-hidden">
+        <div className="surface-card rounded-3xl border divide-y divide-stone-100 dark:divide-white/[0.06] overflow-hidden">
           <PWAInstallButton variant="settings" />
 
           <button
@@ -585,7 +585,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </section>
 
       <section className="pb-4">
-        <div className="rounded-2xl bg-white dark:bg-[#10131b] border border-stone-200/85 dark:border-white/[0.08] shadow-xs divide-y divide-stone-100 dark:divide-white/[0.06] overflow-hidden text-sm">
+        <div className="surface-card rounded-3xl border divide-y divide-stone-100 dark:divide-white/[0.06] overflow-hidden text-sm">
           <div className="flex items-center justify-between px-4 py-3">
             <span className="text-stone-600 dark:text-stone-300">Radyo kaynağı</span>
             <span className="text-stone-500 dark:text-stone-400">Radio Browser</span>

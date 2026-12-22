@@ -404,7 +404,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                 }}
                 placeholder="Şarkı, sanatçı veya albüm ara…"
                 aria-label="Müzik ara"
-                className="w-full min-h-[46px] pl-10 pr-24 rounded-2xl border border-stone-200/85 dark:border-white/[0.09] bg-white dark:bg-[#10131b] text-base md:text-sm shadow-xs outline-none focus:border-rose-500 transition-colors"
+                className="w-full min-h-[46px] pl-10 pr-24 rounded-2xl border border-stone-200/85 dark:border-white/[0.09] surface-card text-base md:text-sm shadow-xs outline-none focus:border-rose-500 transition-colors"
               />
               {searchInput && (
                 <button
@@ -466,7 +466,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                   className={`min-h-[38px] px-3.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
                     active
                       ? 'bg-rose-600 border-rose-600 text-white shadow-sm shadow-rose-600/20'
-                      : 'bg-white dark:bg-[#10131b] border-stone-200/85 dark:border-white/[0.08] text-stone-700 dark:text-stone-300 hover:border-stone-300 dark:hover:border-white/20'
+                      : 'surface-card border-stone-200/85 dark:border-white/[0.08] text-stone-700 dark:text-stone-300 hover:border-stone-300 dark:hover:border-white/20'
                   }`}
                 >
                   {m.id === 'playlists' ? `${m.label} (${playlists.length})` : m.label}
@@ -543,7 +543,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                   ))}
                 </div>
               ) : chartsError ? (
-                <div className="rounded-2xl border border-stone-200/85 dark:border-white/[0.08] bg-white dark:bg-[#10131b] p-8 text-center">
+                <div className="rounded-2xl border border-stone-200/85 dark:border-white/[0.08] surface-card p-8 text-center">
                   <p className="font-semibold text-stone-800 dark:text-stone-200">{chartsError}</p>
                 </div>
               ) : (
@@ -560,7 +560,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                         className={`press-card rounded-2xl p-2.5 border flex items-center gap-2.5 shadow-xs ${
                           active
                             ? 'bg-rose-500/[0.08] dark:bg-rose-500/[0.12] border-rose-500/45'
-                            : 'bg-white dark:bg-[#10131b] border-stone-200/85 dark:border-white/[0.08] hover:border-stone-300 dark:hover:border-white/20'
+                            : 'surface-card border-stone-200/85 dark:border-white/[0.08] hover:border-stone-300 dark:hover:border-white/20'
                         }`}
                       >
                         <span
@@ -716,7 +716,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                   ))}
                 </div>
               ) : tracksError ? (
-                <div className="rounded-2xl border border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#10131b] p-8 text-center">
+                <div className="rounded-2xl border border-stone-200/90 dark:border-white/[0.08] surface-card p-8 text-center">
                   <p className="font-semibold text-stone-800 dark:text-stone-200">{tracksError}</p>
                 </div>
               ) : (
@@ -749,7 +749,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
       {subTab === 'archive' && (
         activePlaylist ? (
           <div className="space-y-3">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl p-4 border bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08]">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl p-4 border surface-card border-stone-200/90 dark:border-white/[0.08]">
               <div className="flex items-center gap-3 min-w-0">
                 <button
                   type="button"
@@ -802,7 +802,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
             </div>
 
             {activePlaylist.tracks.length === 0 ? (
-              <div className="rounded-2xl border border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#10131b] p-8 text-center">
+              <div className="rounded-2xl border border-stone-200/90 dark:border-white/[0.08] surface-card p-8 text-center">
                 <p className="text-sm font-semibold">Bu liste henüz boş</p>
                 <p className="text-xs text-stone-500 dark:text-stone-400 mt-1">
                   Herhangi bir şarkıdaki liste ekleme simgesine dokunarak buraya ekleyebilirsin.
@@ -838,7 +838,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenLikedSongs}
-                className="w-full flex items-center gap-3.5 rounded-2xl p-4 border bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08] hover:border-rose-500/40 text-left cursor-pointer transition-colors"
+                className="w-full flex items-center gap-3.5 rounded-2xl p-4 border surface-card border-stone-200/90 dark:border-white/[0.08] hover:border-rose-500/40 text-left cursor-pointer transition-colors"
               >
                 <div className="w-11 h-11 rounded-xl bg-rose-600/12 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
                   <Heart className="w-5 h-5" />
@@ -872,7 +872,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                     onChange={(e) => setNewPlaylistName(e.target.value)}
                     placeholder="Yeni liste adı…"
                     maxLength={40}
-                    className="flex-1 min-h-[40px] px-3.5 rounded-xl border border-stone-200/90 dark:border-white/[0.09] bg-white dark:bg-[#10131b] text-sm outline-none focus:border-rose-500"
+                    className="flex-1 min-h-[40px] px-3.5 rounded-xl border border-stone-200/90 dark:border-white/[0.09] surface-card text-sm outline-none focus:border-rose-500"
                   />
                   <button
                     type="submit"
@@ -886,7 +886,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
               </div>
 
               {playlists.length === 0 ? (
-                <div className="rounded-2xl border border-stone-200/90 dark:border-white/[0.08] bg-white dark:bg-[#10131b] p-8 text-center">
+                <div className="rounded-2xl border border-stone-200/90 dark:border-white/[0.08] surface-card p-8 text-center">
                   <div className="w-11 h-11 rounded-2xl bg-rose-600/12 text-rose-600 dark:text-rose-400 mx-auto mb-2.5 flex items-center justify-center">
                     <ListMusic className="w-5 h-5" />
                   </div>
@@ -904,7 +904,7 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({
                         key={pl.id}
                         type="button"
                         onClick={() => setSelectedPlaylistId(pl.id)}
-                        className="flex items-center gap-3 rounded-2xl p-3.5 border bg-white dark:bg-[#10131b] border-stone-200/90 dark:border-white/[0.08] hover:border-rose-500/40 text-left cursor-pointer transition-colors"
+                        className="flex items-center gap-3 rounded-2xl p-3.5 border surface-card border-stone-200/90 dark:border-white/[0.08] hover:border-rose-500/40 text-left cursor-pointer transition-colors"
                       >
                         {cover ? (
                           <img
@@ -965,7 +965,7 @@ const TrackCard: React.FC<TrackCardProps> = ({
     className={`press-card rounded-2xl p-2.5 border flex items-center gap-2.5 shadow-xs ${
       active
         ? 'bg-rose-500/[0.08] dark:bg-rose-500/[0.12] border-rose-500/45'
-        : 'bg-white dark:bg-[#10131b] border-stone-200/85 dark:border-white/[0.08] hover:border-stone-300 dark:hover:border-white/20'
+        : 'surface-card border-stone-200/85 dark:border-white/[0.08] hover:border-stone-300 dark:hover:border-white/20'
     }`}
   >
     <button

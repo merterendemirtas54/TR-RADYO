@@ -113,10 +113,14 @@ export const TvLogo: React.FC<TvLogoProps> = ({
             setLoaded(true);
           }}
           className={`absolute inset-0 w-full h-full object-contain transition-opacity duration-200 ${
-            darkLogoBg ? 'bg-[#151923]' : 'bg-white'
+            darkLogoBg ? 'bg-[#141923]' : 'bg-[#fbfcfd]'
           } ${loaded ? 'opacity-100' : 'opacity-0'} ${className}`}
         />
       )}
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 rounded-[inherit] ring-1 ring-inset ring-black/[0.06] dark:ring-white/[0.12]"
+      />
     </div>
   );
 };
