@@ -48,6 +48,10 @@
     background-color: #000000;
   }
 
+  html.dark[data-oled="true"] .studio-ambient-glow {
+    opacity: 0;
+  }
+
   html[data-accent="blue"] {
     --accent-ring: #2563eb;
     --accent-rgb: 37, 99, 235;

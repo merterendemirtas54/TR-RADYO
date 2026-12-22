@@ -425,11 +425,15 @@ export default function App() {
     return () => cancelAnimationFrame(raf);
   }, [activeTab]);
   const [activeGenre, setActiveGenre] = useState<string>('all');
+  const [showAllGenres, setShowAllGenres] = useState(false);
+  const [quickDialPage, setQuickDialPage] = useState(0);
+  const quickDialRef = useRef<HTMLDivElement | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [sortMode, setSortMode] = useState<SortMode>('az');
   const [selectedCity, setSelectedCity] = useState('');
   const [activeScrubLetter, setActiveScrubLetter] = useState<string | null>(null);
   const [activeVisibleLetter, setActiveVisibleLetter] = useState<string>('');
+  const [scrubAtTop, setScrubAtTop] = useState(false);
   const [scrubBubbleY, setScrubBubbleY] = useState<number | null>(null);
   const scrubDraggingRef = useRef(false);
   const scrubClearTimerRef = useRef<number | null>(null);
@@ -1709,6 +1713,8 @@ export default function App() {
         }
       }
       setActiveVisibleLetter((prev) => (prev === current ? prev : current));
+      const pastHeader = window.scrollY > 56;
+      setScrubAtTop((prev) => (prev === pastHeader ? prev : pastHeader));
     };
     const onScroll = () => {
       if (rafId !== null) return;
@@ -4882,16 +4888,16 @@ export default function App() {
         seen.add(st.stationuuid);
         picked.push(st);
       }
-      if (picked.length >= 6) break;
+      if (picked.length >= 10) break;
     }
-    if (picked.length < 6) {
+    if (picked.length < 10) {
       const popular = [...stations].sort((a, b) => b.clickcount - a.clickcount);
       for (const st of popular) {
         if (!seen.has(st.stationuuid)) {
           seen.add(st.stationuuid);
           picked.push(st);
         }
-        if (picked.length >= 6) break;
+        if (picked.length >= 10) break;
       }
     }
     return picked;
@@ -4967,7 +4973,7 @@ export default function App() {
   // Memoize the full 795-card radio list so scroll spy, scrubber drag, sleep ticks & mini-player swipes do ZERO card re-renders
   const memoizedRadioList = useMemo(() => {
     return (
-      <div className={`relative space-y-5 ${showAlphaScrubber ? 'pr-7 sm:pr-9' : ''}`}>
+      <div className="relative space-y-5">
         {groupedStations.map((group) => (
           <div
             key={group.letter || 'all'}
@@ -5091,7 +5097,6 @@ export default function App() {
     );
   }, [
     groupedStations,
-    showAlphaScrubber,
     activeRadioUuid,
     activeRadioLoadingLabel,
     isPlaying,
@@ -5190,13 +5195,13 @@ export default function App() {
     <div className="min-h-screen bg-[#eef0f5] dark:bg-[#06070b] text-slate-900 dark:text-slate-100 relative">
       <SplashScreen visible={splashPhase !== 'gone'} fading={splashPhase === 'fading'} />
 
-      {/* Layered studio atmospheric glow (pure gradient, zero blur filter lag) */}
+      {/* Subtle studio atmospheric glow (centered, soft fade, hidden in OLED mode) */}
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-x-0 top-0 h-[360px] z-0"
+        className="studio-ambient-glow pointer-events-none fixed inset-x-0 top-0 h-[420px] z-0"
         style={{
           backgroundImage:
-            'radial-gradient(60% 80% at 88% 0%, rgba(var(--accent-rgb, 225, 29, 72), 0.14) 0%, transparent 70%), radial-gradient(48% 70% at 22% 0%, rgba(56, 189, 248, 0.08) 0%, transparent 72%)',
+            'radial-gradient(65% 75% at 50% -10%, rgba(var(--accent-rgb, 225, 29, 72), 0.065) 0%, transparent 72%)',
         }}
       />
 
@@ -7180,7 +7185,7 @@ export default function App() {
               )}
             </div>
           ) : (
-            <div className="max-w-6xl mx-auto space-y-4">
+            <div className={`max-w-6xl mx-auto space-y-4 ${showAlphaScrubber ? 'pr-6 sm:pr-7 lg:pr-6' : ''}`}>
               {activeTab === 'all' && (() => {
                 const heroStation = currentStation || carPresetStations[0] || null;
                 const heroActive = Boolean(currentStation && heroStation?.stationuuid === currentStation.stationuuid);
@@ -7307,13 +7312,13 @@ export default function App() {
                   )}
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-2 shrink-0 w-full md:w-auto">
                   {activeTab === 'all' && (
                     <select
                       aria-label="Sıralama"
                       value={sortMode}
                       onChange={(e) => setSortMode(e.target.value as SortMode)}
-                      className="select-premium min-h-[48px] rounded-2xl border surface-card px-3.5 text-sm font-medium outline-none cursor-pointer focus:border-rose-500 transition-colors"
+                      className="select-premium shrink-0 min-h-[48px] rounded-2xl border surface-card px-3.5 text-sm font-medium outline-none cursor-pointer focus:border-rose-500 transition-colors"
                     >
                       <option value="az">A → Z</option>
                       <option value="pop">En popüler</option>
@@ -7325,7 +7330,7 @@ export default function App() {
                     aria-label="Şehir filtresi"
                     value={selectedCity}
                     onChange={(e) => setSelectedCity(e.target.value)}
-                    className="select-premium max-w-[185px] min-h-[48px] rounded-2xl border surface-card px-3.5 text-sm font-medium outline-none cursor-pointer focus:border-rose-500 transition-colors"
+                    className="select-premium flex-1 min-w-0 md:flex-none md:max-w-[185px] min-h-[48px] rounded-2xl border surface-card px-3.5 text-sm font-medium outline-none cursor-pointer focus:border-rose-500 transition-colors"
                   >
                     <option value="">Tüm şehirler</option>
                     {cityCounts.map((c) => (
@@ -7334,30 +7339,97 @@ export default function App() {
                       </option>
                     ))}
                   </select>
+
+                  {activeTab === 'all' && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllGenres((prev) => !prev)}
+                      aria-expanded={showAllGenres || GENRES.slice(4).some((g) => g.id === activeGenre)}
+                      aria-label="Diğer müzik türleri"
+                      title="Diğer müzik türleri"
+                      className={`sm:hidden shrink-0 min-w-[48px] min-h-[48px] rounded-2xl border flex items-center justify-center transition-colors cursor-pointer ${
+                        showAllGenres || GENRES.slice(4).some((g) => g.id === activeGenre)
+                          ? 'bg-rose-500/12 border-rose-500/45 text-rose-600 dark:text-rose-400'
+                          : 'surface-card text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {showAllGenres ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+                    </button>
+                  )}
                 </div>
               </div>
 
               {/* Genre Filter Bar */}
               {activeTab === 'all' && (
-                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
-                  {GENRES.map((g) => {
-                    const active = activeGenre === g.id;
-                    return (
-                      <button
-                        key={g.id}
-                        type="button"
-                        onClick={() => setActiveGenre(g.id)}
-                        className={`shrink-0 min-h-[38px] px-4 rounded-xl text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
-                          active
-                            ? 'chip-active'
-                            : 'chip-idle text-slate-600 dark:text-slate-300'
-                        }`}
-                      >
-                        {g.label}
-                      </button>
-                    );
-                  })}
-                </div>
+                <>
+                  {/* Mobile: 4 crisp unclipped chips matching clean single row, expandable for extra genres */}
+                  <div className="sm:hidden space-y-2">
+                    <div className="flex items-center gap-2">
+                      {GENRES.slice(0, 4).map((g, idx) => {
+                        const active = activeGenre === g.id;
+                        return (
+                          <button
+                            key={g.id}
+                            type="button"
+                            onClick={() => setActiveGenre(g.id)}
+                            className={`min-h-[38px] rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                              idx === 0 ? 'shrink-0 px-3.5' : 'flex-1 px-2.5'
+                            } ${
+                              active
+                                ? 'chip-active'
+                                : 'chip-idle text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            {g.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {(showAllGenres || GENRES.slice(4).some((g) => g.id === activeGenre)) && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {GENRES.slice(4).map((g) => {
+                          const active = activeGenre === g.id;
+                          return (
+                            <button
+                              key={g.id}
+                              type="button"
+                              onClick={() => setActiveGenre(g.id)}
+                              className={`shrink-0 min-h-[36px] px-3.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                                active
+                                  ? 'chip-active'
+                                  : 'chip-idle text-slate-600 dark:text-slate-300'
+                              }`}
+                            >
+                              {g.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Tablet / Desktop: full genre row */}
+                  <div className="hidden sm:flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                    {GENRES.map((g) => {
+                      const active = activeGenre === g.id;
+                      return (
+                        <button
+                          key={g.id}
+                          type="button"
+                          onClick={() => setActiveGenre(g.id)}
+                          className={`shrink-0 min-h-[38px] px-4 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                            active
+                              ? 'chip-active'
+                              : 'chip-idle text-slate-600 dark:text-slate-300'
+                          }`}
+                        >
+                          {g.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
               )}
 
               {/* Kaldığın Yerden Devam Et Shelf */}
@@ -7490,86 +7562,144 @@ export default function App() {
                 </section>
               )}
 
-              {/* Quick-Dial Horizontal Broadcast Strip */}
-              {showQuickDial && (
-                <section aria-label="Hızlı erişim" className="pt-0.5">
-                  <div className="flex items-center justify-between px-0.5 mb-2">
-                    <h2 className="text-[13px] font-semibold text-slate-500 dark:text-slate-400">
-                      Hızlı erişim
-                    </h2>
-                    <span className="text-xs text-slate-400 dark:text-slate-500 font-mono-num">
-                      {carPresetStations.length} istasyon
-                    </span>
-                  </div>
-                  <div className="flex items-stretch gap-2.5 overflow-x-auto no-scrollbar snap-x pb-1">
-                    {carPresetStations.map((preset) => {
-                      const active = currentStation?.stationuuid === preset.stationuuid;
-                      const loadingHere = active && (isBuffering || isReconnecting);
-                      const playingHere = active && isPlaying && !loadingHere;
-                      return (
-                        <button
-                          key={`quick-${preset.stationuuid}`}
-                          type="button"
-                          onClick={() => playStation(preset)}
-                          className={`press-card w-[134px] sm:w-[146px] shrink-0 snap-start rounded-[20px] p-3 border text-left cursor-pointer flex flex-col justify-between gap-2.5 ${
+              {/* Quick-Dial Paged Broadcast Strip (2-2-2-2-2 on mobile, clean grid on desktop) */}
+              {showQuickDial && (() => {
+                const pages: RadioStation[][] = [];
+                for (let i = 0; i < carPresetStations.length; i += 2) {
+                  pages.push(carPresetStations.slice(i, i + 2));
+                }
+                const renderPresetCard = (preset: RadioStation) => {
+                  const active = currentStation?.stationuuid === preset.stationuuid;
+                  const loadingHere = active && (isBuffering || isReconnecting);
+                  const playingHere = active && isPlaying && !loadingHere;
+                  return (
+                    <button
+                      key={`quick-${preset.stationuuid}`}
+                      type="button"
+                      onClick={() => playStation(preset)}
+                      className={`press-card w-full rounded-[20px] p-3 border text-left cursor-pointer flex flex-col justify-between gap-2.5 ${
+                        playingHere
+                          ? 'chip-active text-white'
+                          : loadingHere
+                          ? 'bg-rose-50/90 dark:bg-rose-500/[0.14] border-rose-500/50 shadow-sm'
+                          : active
+                          ? 'surface-card border-rose-500/40 dark:border-rose-400/35'
+                          : 'surface-card'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="w-11 h-11 rounded-xl overflow-hidden ring-1 ring-black/5 dark:ring-white/10 shrink-0 flex items-center justify-center">
+                          <StationLogo
+                            station={preset}
+                            eager
+                            className="p-0.5"
+                          />
+                        </div>
+                        <span
+                          aria-hidden="true"
+                          className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
                             playingHere
-                              ? 'chip-active text-white'
+                              ? 'bg-white/20 text-white'
                               : loadingHere
-                              ? 'bg-rose-50/90 dark:bg-rose-500/[0.14] border-rose-500/50 shadow-sm'
-                              : active
-                              ? 'surface-card border-rose-500/40 dark:border-rose-400/35'
-                              : 'surface-card'
+                              ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                              : 'bg-stone-100 dark:bg-white/[0.06] text-stone-500 dark:text-stone-300'
                           }`}
                         >
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="w-11 h-11 rounded-xl overflow-hidden ring-1 ring-black/5 dark:ring-white/10 shrink-0 flex items-center justify-center">
-                              <StationLogo
-                                station={preset}
-                                eager
-                                className="p-0.5"
-                              />
-                            </div>
-                            <span
-                              aria-hidden="true"
-                              className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
-                                playingHere
-                                  ? 'bg-white/20 text-white'
-                                  : loadingHere
-                                  ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
-                                  : 'bg-stone-100 dark:bg-white/[0.06] text-stone-500 dark:text-stone-300'
-                              }`}
-                            >
-                              {loadingHere ? (
-                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                              ) : playingHere ? (
-                                <Pause className="w-3.5 h-3.5 fill-current" />
-                              ) : (
-                                <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
-                              )}
-                            </span>
+                          {loadingHere ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : playingHere ? (
+                            <Pause className="w-3.5 h-3.5 fill-current" />
+                          ) : (
+                            <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                          )}
+                        </span>
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[13px] font-bold leading-snug line-clamp-1">
+                          {preset.name}
+                        </div>
+                        <div
+                          className={`text-[11px] truncate mt-0.5 ${
+                            playingHere
+                              ? 'text-rose-100'
+                              : loadingHere
+                              ? 'font-semibold text-amber-600 dark:text-amber-400'
+                              : 'text-stone-500 dark:text-stone-400'
+                          }`}
+                        >
+                          {loadingHere ? playerStatusLabel : 'Türkiye'}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                };
+
+                return (
+                  <section aria-label="Hızlı erişim" className="pt-0.5">
+                    <div className="flex items-center justify-between px-0.5 mb-2">
+                      <h2 className="text-[13px] font-semibold text-slate-500 dark:text-slate-400">
+                        Hızlı erişim
+                      </h2>
+                      <span className="text-xs text-slate-400 dark:text-slate-500 font-mono-num">
+                        {carPresetStations.length} istasyon
+                      </span>
+                    </div>
+
+                    {/* Mobile: crisp 2-2-2-2-2 snap paging (zero clipped 3rd card) */}
+                    <div className="sm:hidden space-y-2">
+                      <div
+                        ref={quickDialRef}
+                        onScroll={(e) => {
+                          const el = e.currentTarget;
+                          if (!el.clientWidth) return;
+                          const next = Math.round(el.scrollLeft / el.clientWidth);
+                          if (next !== quickDialPage && next >= 0 && next < pages.length) {
+                            setQuickDialPage(next);
+                          }
+                        }}
+                        className="flex overflow-x-auto no-scrollbar snap-x snap-mandatory pb-0.5"
+                      >
+                        {pages.map((pair, pageIdx) => (
+                          <div
+                            key={`quick-page-${pageIdx}`}
+                            className="w-full shrink-0 snap-start snap-always grid grid-cols-2 gap-2.5"
+                          >
+                            {pair.map((preset) => renderPresetCard(preset))}
                           </div>
-                          <div className="min-w-0">
-                            <div className="text-[13px] font-bold leading-snug line-clamp-1">
-                              {preset.name}
-                            </div>
-                            <div
-                              className={`text-[11px] truncate mt-0.5 ${
-                                playingHere
-                                  ? 'text-rose-100'
-                                  : loadingHere
-                                  ? 'font-semibold text-amber-600 dark:text-amber-400'
-                                  : 'text-stone-500 dark:text-stone-400'
+                        ))}
+                      </div>
+
+                      {pages.length > 1 && (
+                        <div className="flex items-center justify-center gap-1.5 pt-0.5">
+                          {pages.map((_, idx) => (
+                            <button
+                              key={`quick-dot-${idx}`}
+                              type="button"
+                              aria-label={`Hızlı erişim sayfa ${idx + 1}`}
+                              onClick={() => {
+                                const el = quickDialRef.current;
+                                if (!el) return;
+                                el.scrollTo({ left: idx * el.clientWidth, behavior: 'smooth' });
+                                setQuickDialPage(idx);
+                              }}
+                              className={`h-1.5 rounded-full transition-all duration-150 cursor-pointer ${
+                                idx === quickDialPage
+                                  ? 'w-4 bg-rose-500'
+                                  : 'w-1.5 bg-slate-300 dark:bg-white/20'
                               }`}
-                            >
-                              {loadingHere ? playerStatusLabel : 'Türkiye'}
-                            </div>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </section>
-              )}
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Tablet / Desktop: clean full grid of all 10 stations */}
+                    <div className="hidden sm:grid sm:grid-cols-3 md:grid-cols-5 gap-2.5">
+                      {carPresetStations.map((preset) => renderPresetCard(preset))}
+                    </div>
+                  </section>
+                );
+              })()}
 
               {/* Station List / Loading / Error / Empty */}
               {loading ? (
@@ -8145,11 +8275,15 @@ export default function App() {
           )}
           <div
             aria-label="Alfabe hızlı atlama"
-            className={`fixed right-1 sm:right-2 z-20 top-[max(4.75rem,calc(env(safe-area-inset-top)+3.5rem))] lg:top-6 ${
+            className={`fixed right-1 sm:right-2 z-20 transition-[top] duration-150 ease-out ${
+              scrubAtTop
+                ? 'top-[max(0.65rem,env(safe-area-inset-top))] lg:top-6'
+                : 'top-[max(4.75rem,calc(env(safe-area-inset-top)+3.5rem))] lg:top-6'
+            } ${
               hasMiniPlayer
                 ? 'bottom-[calc(9.1rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-24'
                 : 'bottom-[calc(4.85rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-6'
-            } flex flex-col justify-between items-center py-2 px-0.5 w-6 sm:w-7 rounded-full bg-white/95 dark:bg-[#0d111a]/95 border border-slate-900/[0.08] dark:border-white/[0.1] shadow-md select-none touch-none`}
+            } flex flex-col justify-between items-center py-1.5 px-0.5 w-6 sm:w-7 rounded-full bg-white/95 dark:bg-[#0d111a]/95 border border-slate-900/[0.08] dark:border-white/[0.1] shadow-md select-none touch-none`}
             onPointerDown={(e) => {
               scrubDraggingRef.current = true;
               try {
@@ -8198,7 +8332,7 @@ export default function App() {
                     const rect = e.currentTarget.getBoundingClientRect();
                     jumpToRadioLetter(g.letter, rect.top + rect.height / 2);
                   }}
-                  className={`w-[20px] sm:w-[22px] min-h-[14px] flex-1 max-h-[26px] text-[10.5px] sm:text-[11px] font-bold font-mono-num leading-none flex items-center justify-center rounded-full cursor-pointer transition-colors duration-75 ${
+                  className={`w-[19px] sm:w-[21px] flex-1 min-h-0 max-h-[22px] text-[10px] sm:text-[11px] font-bold font-mono-num leading-none flex items-center justify-center rounded-full aspect-square cursor-pointer transition-colors duration-75 ${
                     highlighted
                       ? 'bg-rose-600 text-white shadow-sm'
                       : 'text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400'
