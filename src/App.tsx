@@ -428,8 +428,6 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [sortMode, setSortMode] = useState<SortMode>('az');
   const [selectedCity, setSelectedCity] = useState('');
-  const [radioRenderLimit, setRadioRenderLimit] = useState(72);
-  const radioSentinelRef = useRef<HTMLDivElement | null>(null);
   const [activeScrubLetter, setActiveScrubLetter] = useState<string | null>(null);
   const [activeVisibleLetter, setActiveVisibleLetter] = useState<string>('');
   const [scrubBubbleY, setScrubBubbleY] = useState<number | null>(null);
@@ -1649,28 +1647,6 @@ export default function App() {
     return items;
   }, [stations, activeTab, activeGenre, selectedCity, searchQuery, sortMode, favorites, recents]);
 
-  // Reset progressive render limit when radio filters change
-  useEffect(() => {
-    setRadioRenderLimit(72);
-  }, [activeTab, activeGenre, selectedCity, searchQuery, sortMode]);
-
-  // Auto-expand progressive radio list as user scrolls near bottom
-  useEffect(() => {
-    if (activeTab !== 'all' || radioRenderLimit >= filteredStations.length) return;
-    const node = radioSentinelRef.current;
-    if (!node || typeof IntersectionObserver === 'undefined') return;
-    const obs = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((e) => e.isIntersecting)) {
-          setRadioRenderLimit((prev) => Math.min(filteredStations.length, prev + 96));
-        }
-      },
-      { rootMargin: '420px 0px' }
-    );
-    obs.observe(node);
-    return () => obs.disconnect();
-  }, [activeTab, radioRenderLimit, filteredStations.length]);
-
   // Grouped stations for A-Z view (healthy stations prioritized inside each letter group)
   const groupedStations = useMemo(() => {
     const showLetters =
@@ -1704,20 +1680,30 @@ export default function App() {
     !selectedCity &&
     groupedStations.length >= 4;
 
-  // Keep A-Z rail active letter synced with scroll position
+  // Keep A-Z rail active letter synced with scroll position (cached refs, zero DOM query per frame)
   useEffect(() => {
     if (!showAlphaScrubber) return;
     let rafId: number | null = null;
+    const headings: { letter: string; el: HTMLElement }[] = [];
+    for (const g of groupedStations) {
+      if (!g.letter) continue;
+      const el = document.getElementById(`radio-letter-${g.letter}`);
+      if (el) headings.push({ letter: g.letter, el });
+    }
+    const fallbackLetter = groupedStations[0]?.letter || '';
     const updateActiveLetter = () => {
       rafId = null;
-      let current = groupedStations[0]?.letter || '';
+      let current = fallbackLetter;
       const anchor = 140;
-      for (const g of groupedStations) {
-        if (!g.letter) continue;
-        const el = document.getElementById(`radio-letter-${g.letter}`);
-        if (!el) continue;
-        if (el.getBoundingClientRect().top <= anchor) {
-          current = g.letter;
+      for (let i = 0; i < headings.length; i++) {
+        const item = headings[i];
+        if (!item.el.isConnected) {
+          const fresh = document.getElementById(`radio-letter-${item.letter}`);
+          if (!fresh) continue;
+          item.el = fresh;
+        }
+        if (item.el.getBoundingClientRect().top <= anchor) {
+          current = item.letter;
         } else {
           break;
         }
@@ -1750,22 +1736,12 @@ export default function App() {
           setScrubBubbleY(null);
         }
       }, 650);
-      // Ensure the target group is rendered before scrolling
-      let countBefore = 0;
-      for (const g of groupedStations) {
-        if (g.letter === letter) {
-          const needed = countBefore + g.items.length + 12;
-          setRadioRenderLimit((prev) => (prev < needed ? Math.min(filteredStations.length, needed) : prev));
-          break;
-        }
-        countBefore += g.items.length;
-      }
       requestAnimationFrame(() => {
         const el = document.getElementById(`radio-letter-${letter}`);
         if (el) el.scrollIntoView({ behavior: 'auto', block: 'start' });
       });
     },
-    [groupedStations, filteredStations.length]
+    []
   );
 
   // Available TV categories with channel counts
@@ -4983,6 +4959,233 @@ export default function App() {
   const hasMiniPlayer =
     activeMiniPlayerMode !== null || Boolean(activeMusicTrack && !musicExpanded);
 
+  const activeRadioLoadingLabel =
+    isBuffering || isReconnecting ? playerStatusLabel : '';
+  const activeRadioUuid = currentStation?.stationuuid || '';
+  const activeTvId = currentTvChannel?.id || '';
+
+  // Memoize the full 795-card radio list so scroll spy, scrubber drag, sleep ticks & mini-player swipes do ZERO card re-renders
+  const memoizedRadioList = useMemo(() => {
+    return (
+      <div className={`relative space-y-5 ${showAlphaScrubber ? 'pr-7 sm:pr-9' : ''}`}>
+        {groupedStations.map((group) => (
+          <div
+            key={group.letter || 'all'}
+            id={group.letter ? `radio-letter-${group.letter}` : undefined}
+            className="cv-group scroll-mt-4"
+          >
+            {group.letter && (
+              <div className="flex items-center gap-3 px-0.5 pb-2.5 pt-1">
+                <span className="text-[13px] font-bold font-mono-num text-slate-500 dark:text-slate-400 w-5 text-center shrink-0">
+                  {group.letter}
+                </span>
+                <div className="h-px flex-1 bg-slate-900/[0.07] dark:bg-white/[0.08]" />
+                <span className="text-[11px] font-mono-num text-slate-400 dark:text-slate-500">
+                  {group.items.length}
+                </span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+              {group.items.map((station) => {
+                const isActive = activeRadioUuid === station.stationuuid;
+                const isLoadingHere = isActive && Boolean(activeRadioLoadingLabel);
+                const isPlayingHere = isActive && isPlaying;
+                const isFav = favoritesSet.has(station.stationuuid);
+                const primaryTag = getPrimaryTurkishStationTag(station.tags);
+                const metaParts = [
+                  primaryTag,
+                  station.bitrate ? `${station.bitrate} kbps` : '',
+                  station.healthy === false ? 'Zayıf yayın' : 'Türkiye',
+                ].filter(Boolean);
+                const metaLine = metaParts.join(' · ') || 'Türkiye';
+
+                return (
+                  <div
+                    key={station.stationuuid}
+                    className={`cv-card press-card group flex items-center gap-2.5 rounded-2xl p-3 border ${
+                      isPlayingHere || isLoadingHere
+                        ? 'bg-rose-500/[0.07] dark:bg-rose-500/[0.12] border-rose-500/45 shadow-xs'
+                        : isActive
+                        ? 'surface-card border-rose-500/35 dark:border-rose-400/30'
+                        : station.healthy === false
+                        ? 'surface-card opacity-75 hover:opacity-100'
+                        : 'surface-card hover:border-slate-300 dark:hover:border-white/[0.18]'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => playStation(station)}
+                      className="flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer min-h-[52px]"
+                    >
+                      <div className="w-13 h-13 rounded-xl overflow-hidden shrink-0 flex items-center justify-center">
+                        <StationLogo station={station} className="p-1" />
+                      </div>
+
+                      <div className="flex-1 min-w-0">
+                        <div className="text-[15px] font-bold tracking-tight truncate">
+                          {station.name}
+                        </div>
+                        <div
+                          className={`text-xs mt-0.5 truncate tabular-nums ${
+                            isLoadingHere
+                              ? 'font-semibold text-amber-600 dark:text-amber-400'
+                              : 'text-slate-500 dark:text-slate-400'
+                          }`}
+                        >
+                          {isLoadingHere ? activeRadioLoadingLabel : metaLine}
+                        </div>
+                      </div>
+
+                      <div
+                        aria-hidden="true"
+                        className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                          isPlayingHere || isLoadingHere
+                            ? 'text-rose-600 dark:text-rose-400 bg-rose-600/[0.1] dark:bg-rose-500/[0.16]'
+                            : 'text-slate-500 dark:text-slate-300 bg-slate-100 dark:bg-white/[0.07] group-hover:bg-rose-600 group-hover:text-white'
+                        }`}
+                      >
+                        {isLoadingHere ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-500" />
+                        ) : isPlayingHere ? (
+                          <span className="flex items-end gap-0.5 h-3.5">
+                            <span className="eq-bar w-0.5 h-2 rounded-full bg-current" />
+                            <span
+                              className="eq-bar w-0.5 h-3.5 rounded-full bg-current"
+                              style={{ animationDelay: '-0.3s' }}
+                            />
+                            <span
+                              className="eq-bar w-0.5 h-2.5 rounded-full bg-current"
+                              style={{ animationDelay: '-0.6s' }}
+                            />
+                          </span>
+                        ) : (
+                          <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                        )}
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => toggleFavorite(station)}
+                      aria-label={
+                        isFav
+                          ? `${station.name} favorilerden çıkar`
+                          : `${station.name} favorilere ekle`
+                      }
+                      className={`min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl transition-colors cursor-pointer shrink-0 ${
+                        isFav
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : 'text-stone-400 hover:text-stone-700 dark:hover:text-stone-200'
+                      }`}
+                    >
+                      <Heart className={`w-5 h-5 ${isFav ? 'fill-current' : ''}`} />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  }, [
+    groupedStations,
+    showAlphaScrubber,
+    activeRadioUuid,
+    activeRadioLoadingLabel,
+    isPlaying,
+    favoritesSet,
+    playStation,
+    toggleFavorite,
+  ]);
+
+  // Memoize the full TV channel grid to prevent unnecessary reconciliation on unrelated ticks
+  const memoizedTvList = useMemo(() => {
+    return (
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+        {filteredTvChannels.map((channel) => {
+          const isActive = activeTvId === channel.id;
+          const isFav = favoritesSet.has(`tv:${channel.id}`);
+          const epg = findTvEpgForChannel(channel);
+          const metaLine = [
+            channel.categoryLabel,
+            channel.quality,
+            channel.not247 ? 'Süreli yayın' : '',
+          ]
+            .filter(Boolean)
+            .join(' · ');
+
+          return (
+            <div
+              key={channel.id}
+              className={`cv-card press-card group flex items-center gap-2.5 rounded-2xl p-3 border ${
+                isActive
+                  ? 'bg-rose-500/[0.08] dark:bg-rose-500/[0.12] border-rose-500/45 shadow-xs'
+                  : 'surface-card hover:border-slate-300 dark:hover:border-white/[0.18]'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => openTvChannel(channel)}
+                className="flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer min-h-[52px]"
+              >
+                <div className="w-13 h-13 rounded-xl overflow-hidden shrink-0 flex items-center justify-center">
+                  <TvLogo channel={channel} className="p-1" />
+                </div>
+
+                <div className="flex-1 min-w-0">
+                  <div className="text-[15px] font-bold tracking-tight truncate">
+                    {channel.name}
+                  </div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate tabular-nums">
+                    {epg ? `${epg.currentTime} · ${epg.currentTitle}` : metaLine || 'Canlı TV'}
+                  </div>
+                  {epg && epg.progress > 0 && (
+                    <div className="mt-1.5 h-1 rounded-full bg-slate-200/80 dark:bg-white/10 overflow-hidden">
+                      <div
+                        className="h-full bg-rose-600 rounded-full"
+                        style={{ width: `${epg.progress}%` }}
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <div
+                  aria-hidden="true"
+                  className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                    isActive
+                      ? 'bg-rose-600 text-white'
+                      : 'text-slate-500 dark:text-slate-300 bg-slate-100 dark:bg-white/[0.07] group-hover:bg-rose-600 group-hover:text-white'
+                  }`}
+                >
+                  <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => toggleTvFavorite(channel)}
+                aria-label={
+                  isFav
+                    ? `${channel.name} favorilerden çıkar`
+                    : `${channel.name} favorilere ekle`
+                }
+                className={`min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl transition-colors cursor-pointer shrink-0 ${
+                  isFav
+                    ? 'text-rose-600 dark:text-rose-400'
+                    : 'text-stone-400 hover:text-stone-700 dark:hover:text-stone-200'
+                }`}
+              >
+                <Heart className={`w-5 h-5 ${isFav ? 'fill-current' : ''}`} />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    );
+  }, [filteredTvChannels, activeTvId, favoritesSet, findTvEpgForChannel, openTvChannel, toggleTvFavorite]);
+
   return (
     <div className="min-h-screen bg-[#eef0f5] dark:bg-[#06070b] text-slate-900 dark:text-slate-100 relative">
       <SplashScreen visible={splashPhase !== 'gone'} fading={splashPhase === 'fading'} />
@@ -5001,7 +5204,7 @@ export default function App() {
 
       <div className="relative z-10 flex min-h-screen">
         {/* Desktop Sidebar */}
-        <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen border-r border-slate-900/[0.07] dark:border-white/[0.08] bg-white/82 dark:bg-[#090c14]/88 backdrop-blur-md px-3.5 py-5 justify-between">
+        <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen border-r border-slate-900/[0.07] dark:border-white/[0.08] bg-white/96 dark:bg-[#090c14]/96 px-3.5 py-5 justify-between">
           <div className="space-y-5">
             <div className="px-2 pt-0.5">
               <div className="flex items-center gap-3">
@@ -5564,86 +5767,7 @@ export default function App() {
                   </p>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
-                  {filteredTvChannels.map((channel) => {
-                    const isActive = currentTvChannel?.id === channel.id;
-                    const isFav = favoritesSet.has(`tv:${channel.id}`);
-                    const epg = findTvEpgForChannel(channel);
-                    const metaLine = [
-                      channel.categoryLabel,
-                      channel.quality,
-                      channel.not247 ? 'Süreli yayın' : '',
-                    ]
-                      .filter(Boolean)
-                      .join(' · ');
-
-                    return (
-                      <div
-                        key={channel.id}
-                        className={`cv-card press-card group flex items-center gap-2.5 rounded-2xl p-3 border ${
-                          isActive
-                            ? 'bg-rose-500/[0.08] dark:bg-rose-500/[0.12] border-rose-500/45 shadow-xs'
-                            : 'surface-card hover:border-slate-300 dark:hover:border-white/[0.18]'
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => openTvChannel(channel)}
-                          className="flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer min-h-[52px]"
-                        >
-                          <div className="w-13 h-13 rounded-xl overflow-hidden shrink-0 flex items-center justify-center">
-                            <TvLogo channel={channel} className="p-1" />
-                          </div>
-
-                          <div className="flex-1 min-w-0">
-                            <div className="text-[15px] font-bold tracking-tight truncate">
-                              {channel.name}
-                            </div>
-                            <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate tabular-nums">
-                              {epg ? `${epg.currentTime} · ${epg.currentTitle}` : metaLine || 'Canlı TV'}
-                            </div>
-                            {epg && epg.progress > 0 && (
-                              <div className="mt-1.5 h-1 rounded-full bg-slate-200/80 dark:bg-white/10 overflow-hidden">
-                                <div
-                                  className="h-full bg-rose-600 rounded-full"
-                                  style={{ width: `${epg.progress}%` }}
-                                />
-                              </div>
-                            )}
-                          </div>
-
-                          <div
-                            aria-hidden="true"
-                            className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition-colors ${
-                              isActive
-                                ? 'bg-rose-600 text-white'
-                                : 'text-slate-500 dark:text-slate-300 bg-slate-100 dark:bg-white/[0.07] group-hover:bg-rose-600 group-hover:text-white'
-                            }`}
-                          >
-                            <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
-                          </div>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => toggleTvFavorite(channel)}
-                          aria-label={
-                            isFav
-                              ? `${channel.name} favorilerden çıkar`
-                              : `${channel.name} favorilere ekle`
-                          }
-                          className={`min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl transition-colors cursor-pointer shrink-0 ${
-                            isFav
-                              ? 'text-rose-600 dark:text-rose-400'
-                              : 'text-stone-400 hover:text-stone-700 dark:hover:text-stone-200'
-                          }`}
-                        >
-                          <Heart className={`w-5 h-5 ${isFav ? 'fill-current' : ''}`} />
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
+                memoizedTvList
               )}
             </div>
           ) : activeTab === 'youtube' ? (
@@ -7995,156 +8119,7 @@ export default function App() {
                   </p>
                 </div>
               ) : (
-                <div className={`relative space-y-5 ${showAlphaScrubber ? 'pr-7 sm:pr-9' : ''}`}>
-                  {(() => {
-                    let renderedCount = 0;
-                    return groupedStations.map((group) => {
-                      if (renderedCount >= radioRenderLimit) return null;
-                      const remaining = radioRenderLimit - renderedCount;
-                      const visibleItems = group.items.slice(0, remaining);
-                      renderedCount += visibleItems.length;
-                      return (
-                    <div
-                      key={group.letter || 'all'}
-                      id={group.letter ? `radio-letter-${group.letter}` : undefined}
-                      className="cv-group scroll-mt-4"
-                    >
-                      {group.letter && (
-                        <div className="flex items-center gap-3 px-0.5 pb-2.5 pt-1">
-                          <span className="text-[13px] font-bold font-mono-num text-slate-500 dark:text-slate-400 w-5 text-center shrink-0">
-                            {group.letter}
-                          </span>
-                          <div className="h-px flex-1 bg-slate-900/[0.07] dark:bg-white/[0.08]" />
-                          <span className="text-[11px] font-mono-num text-slate-400 dark:text-slate-500">
-                            {group.items.length}
-                          </span>
-                        </div>
-                      )}
-
-                      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
-                        {visibleItems.map((station) => {
-                          const isActive = currentStation?.stationuuid === station.stationuuid;
-                          const isLoadingHere = isActive && (isBuffering || isReconnecting);
-                          const isPlayingHere = isActive && isPlaying;
-                          const isFav = favoritesSet.has(station.stationuuid);
-                          const primaryTag = getPrimaryTurkishStationTag(station.tags);
-                          const metaParts = [
-                            primaryTag,
-                            station.bitrate ? `${station.bitrate} kbps` : '',
-                            station.healthy === false ? 'Zayıf yayın' : 'Türkiye',
-                          ].filter(Boolean);
-                          const metaLine = metaParts.join(' · ') || 'Türkiye';
-
-                        return (
-                          <div
-                            key={station.stationuuid}
-                            className={`cv-card press-card group flex items-center gap-2.5 rounded-2xl p-3 border ${
-                              isPlayingHere || isLoadingHere
-                                ? 'bg-rose-500/[0.07] dark:bg-rose-500/[0.12] border-rose-500/45 shadow-xs'
-                                : isActive
-                                ? 'surface-card border-rose-500/35 dark:border-rose-400/30'
-                                : station.healthy === false
-                                ? 'surface-card opacity-75 hover:opacity-100'
-                                : 'surface-card hover:border-slate-300 dark:hover:border-white/[0.18]'
-                            }`}
-                          >
-                            <button
-                              type="button"
-                              onClick={() => playStation(station)}
-                              className="flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer min-h-[52px]"
-                            >
-                              <div className="w-13 h-13 rounded-xl overflow-hidden shrink-0 flex items-center justify-center">
-                                <StationLogo
-                                  station={station}
-                                  className="p-1"
-                                />
-                              </div>
-
-                              <div className="flex-1 min-w-0">
-                                <div className="text-[15px] font-bold tracking-tight truncate">
-                                  {station.name}
-                                </div>
-                                <div
-                                  className={`text-xs mt-0.5 truncate tabular-nums ${
-                                    isLoadingHere
-                                      ? 'font-semibold text-amber-600 dark:text-amber-400'
-                                      : 'text-slate-500 dark:text-slate-400'
-                                  }`}
-                                >
-                                  {isLoadingHere ? playerStatusLabel : metaLine}
-                                </div>
-                              </div>
-
-                              <div
-                                aria-hidden="true"
-                                className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition-colors ${
-                                  isPlayingHere || isLoadingHere
-                                    ? 'text-rose-600 dark:text-rose-400 bg-rose-600/[0.1] dark:bg-rose-500/[0.16]'
-                                    : 'text-slate-500 dark:text-slate-300 bg-slate-100 dark:bg-white/[0.07] group-hover:bg-rose-600 group-hover:text-white'
-                                }`}
-                              >
-                                {isLoadingHere ? (
-                                  <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-500" />
-                                ) : isPlayingHere ? (
-                                  <span className="flex items-end gap-0.5 h-3.5">
-                                    <span className="eq-bar w-0.5 h-2 rounded-full bg-current" />
-                                    <span
-                                      className="eq-bar w-0.5 h-3.5 rounded-full bg-current"
-                                      style={{ animationDelay: '-0.3s' }}
-                                    />
-                                    <span
-                                      className="eq-bar w-0.5 h-2.5 rounded-full bg-current"
-                                      style={{ animationDelay: '-0.6s' }}
-                                    />
-                                  </span>
-                                ) : (
-                                  <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
-                                )}
-                              </div>
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => toggleFavorite(station)}
-                              aria-label={
-                                isFav
-                                  ? `${station.name} favorilerden çıkar`
-                                  : `${station.name} favorilere ekle`
-                              }
-                              className={`min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl transition-colors cursor-pointer shrink-0 ${
-                                isFav
-                                  ? 'text-rose-600 dark:text-rose-400'
-                                  : 'text-stone-400 hover:text-stone-700 dark:hover:text-stone-200'
-                              }`}
-                            >
-                              <Heart className={`w-5 h-5 ${isFav ? 'fill-current' : ''}`} />
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                      );
-                    });
-                  })()}
-
-                  {radioRenderLimit < filteredStations.length && (
-                    <div ref={radioSentinelRef} className="pt-2 pb-4 flex justify-center">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setRadioRenderLimit((prev) =>
-                            Math.min(filteredStations.length, prev + 120)
-                          )
-                        }
-                        className="surface-card min-h-[42px] px-5 rounded-2xl border text-xs font-bold text-slate-600 dark:text-slate-300 hover:border-rose-500/50 cursor-pointer transition"
-                      >
-                        Daha fazla istasyon göster ({filteredStations.length - radioRenderLimit} kaldı)
-                      </button>
-                    </div>
-                  )}
-
-                </div>
+                memoizedRadioList
               )}
             </div>
           )}
@@ -8152,15 +8127,17 @@ export default function App() {
         </main>
       </div>
 
-      {/* Quick A-Z Scrubber Rail (tall, full-height, active scroll indicator + thumb callout) */}
+      {/* Quick A-Z Scrubber Rail (tall, full-height, active scroll indicator + GPU thumb callout) */}
       {showAlphaScrubber && (
         <>
           {activeScrubLetter && (
             <div
               aria-hidden="true"
-              className="fixed right-11 sm:right-14 z-40 w-13 h-13 -translate-y-1/2 rounded-2xl bg-rose-600 text-white text-2xl font-extrabold flex items-center justify-center shadow-[0_12px_30px_rgba(225,29,72,0.5)] ring-2 ring-white/30 pointer-events-none transition-[top] duration-75"
+              className="fixed top-0 right-11 sm:right-14 z-40 w-13 h-13 rounded-2xl bg-rose-600 text-white text-2xl font-extrabold flex items-center justify-center shadow-[0_12px_30px_rgba(225,29,72,0.5)] ring-2 ring-white/30 pointer-events-none"
               style={{
-                top: scrubBubbleY !== null ? `${scrubBubbleY}px` : '50%',
+                transform: `translate3d(0, ${
+                  scrubBubbleY !== null ? scrubBubbleY : window.innerHeight * 0.5
+                }px, 0) translateY(-50%)`,
               }}
             >
               {activeScrubLetter}
@@ -8172,7 +8149,7 @@ export default function App() {
               hasMiniPlayer
                 ? 'bottom-[calc(9.1rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-24'
                 : 'bottom-[calc(4.85rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-6'
-            } flex flex-col justify-between items-center py-2 px-0.5 w-6 sm:w-7 rounded-full bg-white/82 dark:bg-[#0d111a]/82 backdrop-blur-md border border-slate-900/[0.08] dark:border-white/[0.1] shadow-md select-none touch-none`}
+            } flex flex-col justify-between items-center py-2 px-0.5 w-6 sm:w-7 rounded-full bg-white/95 dark:bg-[#0d111a]/95 border border-slate-900/[0.08] dark:border-white/[0.1] shadow-md select-none touch-none`}
             onPointerDown={(e) => {
               scrubDraggingRef.current = true;
               try {
@@ -8221,9 +8198,9 @@ export default function App() {
                     const rect = e.currentTarget.getBoundingClientRect();
                     jumpToRadioLetter(g.letter, rect.top + rect.height / 2);
                   }}
-                  className={`w-[20px] sm:w-[22px] min-h-[14px] flex-1 max-h-[26px] text-[10.5px] sm:text-[11px] font-bold font-mono-num leading-none flex items-center justify-center rounded-full cursor-pointer transition-all duration-100 ${
+                  className={`w-[20px] sm:w-[22px] min-h-[14px] flex-1 max-h-[26px] text-[10.5px] sm:text-[11px] font-bold font-mono-num leading-none flex items-center justify-center rounded-full cursor-pointer transition-colors duration-75 ${
                     highlighted
-                      ? 'bg-rose-600 text-white scale-110 shadow-sm'
+                      ? 'bg-rose-600 text-white shadow-sm'
                       : 'text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400'
                   }`}
                 >

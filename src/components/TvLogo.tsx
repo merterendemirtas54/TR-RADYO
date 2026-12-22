@@ -13,7 +13,33 @@ interface TvLogoProps {
   eager?: boolean;
 }
 
-export const TvLogo: React.FC<TvLogoProps> = ({
+// Single shared IntersectionObserver for all TV channel logos (avoids 168+ separate observers on scroll)
+const tvLogoCallbacks = new WeakMap<Element, () => void>();
+let sharedTvLogoObserver: IntersectionObserver | null = null;
+
+function getSharedTvLogoObserver(): IntersectionObserver | null {
+  if (typeof IntersectionObserver === 'undefined') return null;
+  if (!sharedTvLogoObserver) {
+    sharedTvLogoObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            const cb = tvLogoCallbacks.get(entry.target);
+            if (cb) {
+              tvLogoCallbacks.delete(entry.target);
+              sharedTvLogoObserver?.unobserve(entry.target);
+              cb();
+            }
+          }
+        }
+      },
+      { rootMargin: '400px 0px' }
+    );
+  }
+  return sharedTvLogoObserver;
+}
+
+const TvLogoInner: React.FC<TvLogoProps> = ({
   channel,
   className = '',
   eager = false,
@@ -44,21 +70,17 @@ export const TvLogo: React.FC<TvLogoProps> = ({
   useEffect(() => {
     if (eager || inView) return;
     const el = containerRef.current;
-    if (!el || typeof IntersectionObserver === 'undefined') {
+    const obs = getSharedTvLogoObserver();
+    if (!el || !obs) {
       setInView(true);
       return;
     }
-    const obs = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((e) => e.isIntersecting)) {
-          setInView(true);
-          obs.disconnect();
-        }
-      },
-      { rootMargin: '300px 0px' }
-    );
+    tvLogoCallbacks.set(el, () => setInView(true));
     obs.observe(el);
-    return () => obs.disconnect();
+    return () => {
+      tvLogoCallbacks.delete(el);
+      obs.unobserve(el);
+    };
   }, [eager, inView]);
 
   useEffect(() => {
@@ -101,7 +123,7 @@ export const TvLogo: React.FC<TvLogoProps> = ({
           src={src}
           alt={`${channel.name} logosu`}
           referrerPolicy="no-referrer"
-          loading="eager"
+          loading="lazy"
           decoding="async"
           onError={advance}
           onLoad={(e) => {
@@ -112,7 +134,7 @@ export const TvLogo: React.FC<TvLogoProps> = ({
             }
             setLoaded(true);
           }}
-          className={`absolute inset-0 w-full h-full object-contain transition-opacity duration-200 ${
+          className={`absolute inset-0 w-full h-full object-contain transition-opacity duration-150 ${
             darkLogoBg ? 'bg-[#141923]' : 'bg-[#fbfcfd]'
           } ${loaded ? 'opacity-100' : 'opacity-0'} ${className}`}
         />
@@ -124,3 +146,5 @@ export const TvLogo: React.FC<TvLogoProps> = ({
     </div>
   );
 };
+
+export const TvLogo = React.memo(TvLogoInner);

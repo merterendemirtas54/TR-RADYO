@@ -14,13 +14,39 @@ interface StationLogoProps {
   eager?: boolean;
 }
 
-export const StationLogo: React.FC<StationLogoProps> = ({
+// Single shared IntersectionObserver for all radio logo tiles (avoids 795+ separate observers on scroll)
+const logoCallbacks = new WeakMap<Element, () => void>();
+let sharedLogoObserver: IntersectionObserver | null = null;
+
+function getSharedLogoObserver(): IntersectionObserver | null {
+  if (typeof IntersectionObserver === 'undefined') return null;
+  if (!sharedLogoObserver) {
+    sharedLogoObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            const cb = logoCallbacks.get(entry.target);
+            if (cb) {
+              logoCallbacks.delete(entry.target);
+              sharedLogoObserver?.unobserve(entry.target);
+              cb();
+            }
+          }
+        }
+      },
+      { rootMargin: '400px 0px' }
+    );
+  }
+  return sharedLogoObserver;
+}
+
+const StationLogoInner: React.FC<StationLogoProps> = ({
   station,
   className = '',
   eager = false,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const sources = useMemo(() => getLogoSources(station), [station]);
+  const sources = useMemo(() => getLogoSources(station), [station.stationuuid, station.name, station.favicon, station.homepage]);
   const [index, setIndex] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [inView, setInView] = useState(() => eager || typeof IntersectionObserver === 'undefined');
@@ -35,21 +61,17 @@ export const StationLogo: React.FC<StationLogoProps> = ({
   useEffect(() => {
     if (eager || inView) return;
     const el = containerRef.current;
-    if (!el || typeof IntersectionObserver === 'undefined') {
+    const obs = getSharedLogoObserver();
+    if (!el || !obs) {
       setInView(true);
       return;
     }
-    const obs = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((e) => e.isIntersecting)) {
-          setInView(true);
-          obs.disconnect();
-        }
-      },
-      { rootMargin: '300px 0px' }
-    );
+    logoCallbacks.set(el, () => setInView(true));
     obs.observe(el);
-    return () => obs.disconnect();
+    return () => {
+      logoCallbacks.delete(el);
+      obs.unobserve(el);
+    };
   }, [eager, inView]);
 
   // Timeout slow/hanging remote logo hosts only after the logo actually enters view
@@ -95,7 +117,7 @@ export const StationLogo: React.FC<StationLogoProps> = ({
           src={activeSrc}
           alt={`${station.name} logosu`}
           referrerPolicy="no-referrer"
-          loading="eager"
+          loading="lazy"
           decoding="async"
           onError={advance}
           onLoad={(e) => {
@@ -106,7 +128,7 @@ export const StationLogo: React.FC<StationLogoProps> = ({
             }
             setLoaded(true);
           }}
-          className={`absolute inset-0 w-full h-full object-contain transition-opacity duration-200 ${
+          className={`absolute inset-0 w-full h-full object-contain transition-opacity duration-150 ${
             darkLogoBg ? 'bg-[#141923]' : 'bg-[#fbfcfd]'
           } ${loaded ? 'opacity-100' : 'opacity-0'} ${className}`}
         />
@@ -118,3 +140,5 @@ export const StationLogo: React.FC<StationLogoProps> = ({
     </div>
   );
 };
+
+export const StationLogo = React.memo(StationLogoInner);

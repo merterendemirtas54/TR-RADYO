@@ -151,12 +151,14 @@
     background-color: var(--surface);
     border-color: var(--border-subtle);
     box-shadow: var(--shadow-card);
-    transition: border-color 0.16s ease, transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.14s ease;
+    transition: border-color 0.14s ease, transform 0.12s cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .cv-card {
     content-visibility: auto;
     contain-intrinsic-size: 0 78px;
+    contain-intrinsic-size: auto 78px;
+    contain: layout style paint;
   }
 
   .cv-group {
@@ -204,8 +206,8 @@
     background-color: var(--surface-glass);
     border-color: var(--border-subtle);
     box-shadow: var(--shadow-dock);
-    -webkit-backdrop-filter: blur(14px) saturate(145%);
-    backdrop-filter: blur(14px) saturate(145%);
+    -webkit-backdrop-filter: blur(10px) saturate(125%);
+    backdrop-filter: blur(10px) saturate(125%);
     transform: translateZ(0);
   }
 
@@ -412,7 +414,7 @@
 
 .press-card {
   backface-visibility: hidden;
-  transition: transform 0.12s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.12s ease, background-color 0.12s ease;
+  transition: transform 0.11s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.11s ease;
 }
 .press-card:active {
   transform: scale(0.985);
