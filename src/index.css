@@ -30,6 +30,24 @@
     --shadow-dock: 0 22px 54px -12px rgba(0, 0, 0, 0.9), 0 1px 0 rgba(255, 255, 255, 0.11) inset;
   }
 
+  html.dark[data-oled="true"] {
+    --canvas: #000000;
+    --surface: #0b0c10;
+    --surface-muted: rgba(10, 11, 14, 0.9);
+    --surface-glass: rgba(6, 7, 9, 0.9);
+    --border-subtle: rgba(255, 255, 255, 0.11);
+    --border-strong: rgba(255, 255, 255, 0.22);
+    --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.06) inset;
+    --shadow-card-hover: 0 1px 0 rgba(255, 255, 255, 0.12) inset;
+    --shadow-dock: 0 18px 46px -8px rgba(0, 0, 0, 0.95), 0 1px 0 rgba(255, 255, 255, 0.14) inset;
+  }
+
+  html.dark[data-oled="true"],
+  html.dark[data-oled="true"] body,
+  html.dark[data-oled="true"] #root > div {
+    background-color: #000000;
+  }
+
   html[data-accent="blue"] {
     --accent-ring: #2563eb;
     --accent-rgb: 37, 99, 235;
@@ -321,7 +339,7 @@
   }
   to {
     opacity: 1;
-    transform: translate3d(0, 0, 0);
+    transform: none;
   }
 }
 
@@ -364,8 +382,7 @@
 }
 
 .animate-tab-enter {
-  animation: tabEnter 0.19s cubic-bezier(0.22, 1, 0.36, 1) both;
-  will-change: transform, opacity;
+  animation: tabEnter 0.19s cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .animate-pulse-glow {

@@ -32,10 +32,13 @@
           else if (mode === 'auto' && window.matchMedia) {
             isLight = window.matchMedia('(prefers-color-scheme: light)').matches;
           }
+          var oled = localStorage.getItem('radyo_oled_mode') === 'true';
           document.documentElement.classList.toggle('dark', !isLight);
+          if (oled && !isLight) document.documentElement.setAttribute('data-oled', 'true');
+          else document.documentElement.removeAttribute('data-oled');
           document.documentElement.style.colorScheme = isLight ? 'light' : 'dark';
           var meta = document.querySelector('meta[name="theme-color"]');
-          if (meta) meta.setAttribute('content', isLight ? '#eef0f5' : '#06070b');
+          if (meta) meta.setAttribute('content', isLight ? '#eef0f5' : (oled ? '#000000' : '#06070b'));
         } catch (e) {}
       })();
     </script>

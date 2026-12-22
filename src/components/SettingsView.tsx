@@ -40,6 +40,8 @@ interface SettingsViewProps {
   onThemeScheduleChange: (schedule: ThemeSchedule) => void;
   accentColor: AccentColor;
   onAccentChange: (color: AccentColor) => void;
+  oledMode?: boolean;
+  onToggleOled?: () => void;
   eqPreset: EqPresetId;
   sortMode: SortMode;
   onSortChange: (mode: SortMode) => void;
@@ -88,6 +90,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onThemeScheduleChange,
   accentColor,
   onAccentChange,
+  oledMode = false,
+  onToggleOled,
   eqPreset,
   sortMode,
   onSortChange,
@@ -292,6 +296,33 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               })}
             </div>
           </div>
+
+          {onToggleOled && (
+            <div className="pt-3 border-t border-stone-100 dark:border-white/[0.06] flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-sm font-semibold">OLED Tam Siyah Mod</div>
+                <div className="text-xs text-stone-500 dark:text-stone-400">
+                  Koyu temada arka planı tam siyah (#000) yaparak gece kullanımında pil tasarrufu sağlar.
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={oledMode}
+                aria-label="OLED Tam Siyah Mod"
+                onClick={onToggleOled}
+                className={`relative w-12 h-7 rounded-full transition-colors cursor-pointer shrink-0 ${
+                  oledMode ? 'bg-rose-600' : 'bg-stone-300 dark:bg-white/15'
+                }`}
+              >
+                <span
+                  className={`absolute top-1 left-1 w-5 h-5 rounded-full bg-white shadow-sm transition-transform ${
+                    oledMode ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+          )}
         </div>
       </section>
 

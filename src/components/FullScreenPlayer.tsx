@@ -307,12 +307,12 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = ({
               </div>
 
               {songLinksOpen && (
-                <div className="flex items-center justify-center gap-2 pt-0.5">
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
                   <a
                     href={`https://www.youtube.com/results?search_query=${songQuery}`}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="min-h-[34px] px-3 rounded-xl bg-stone-200/80 dark:bg-white/10 text-xs font-semibold flex items-center gap-1"
+                    className="min-h-[34px] px-3 rounded-xl bg-stone-200/80 dark:bg-white/10 hover:bg-stone-300/80 dark:hover:bg-white/15 text-xs font-semibold flex items-center gap-1 transition"
                   >
                     <span>YouTube</span>
                     <ExternalLink className="w-3 h-3" />
@@ -321,15 +321,24 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = ({
                     href={`https://open.spotify.com/search/${songQuery}`}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="min-h-[34px] px-3 rounded-xl bg-stone-200/80 dark:bg-white/10 text-xs font-semibold flex items-center gap-1"
+                    className="min-h-[34px] px-3 rounded-xl bg-stone-200/80 dark:bg-white/10 hover:bg-stone-300/80 dark:hover:bg-white/15 text-xs font-semibold flex items-center gap-1 transition"
                   >
                     <span>Spotify</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                  <a
+                    href={`https://music.apple.com/tr/search?term=${songQuery}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[34px] px-3 rounded-xl bg-stone-200/80 dark:bg-white/10 hover:bg-stone-300/80 dark:hover:bg-white/15 text-xs font-semibold flex items-center gap-1 transition"
+                  >
+                    <span>Apple Music</span>
                     <ExternalLink className="w-3 h-3" />
                   </a>
                   <button
                     type="button"
                     onClick={handleCopySong}
-                    className="min-h-[34px] px-3 rounded-xl bg-stone-200/80 dark:bg-white/10 text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                    className="min-h-[34px] px-3 rounded-xl bg-stone-200/80 dark:bg-white/10 hover:bg-stone-300/80 dark:hover:bg-white/15 text-xs font-semibold flex items-center gap-1 cursor-pointer transition"
                   >
                     {copiedSong ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
                     <span>{copiedSong ? 'Kopyalandı' : 'Kopyala'}</span>

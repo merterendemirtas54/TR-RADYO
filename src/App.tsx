@@ -260,6 +260,24 @@ export default function App() {
       days: stored.days || {},
     };
   });
+  const [oledMode, setOledMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('radyo_oled_mode') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const toggleOledMode = useCallback(() => {
+    setOledMode((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('radyo_oled_mode', String(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
     try {
       const m = localStorage.getItem('radyo_theme_mode');
@@ -387,20 +405,38 @@ export default function App() {
   // Navigation & filters
   const [activeTab, setActiveTabState] = useState<TabId>('all');
   const [navTab, setNavTab] = useState<TabId>('all');
+  const tabScrollRef = useRef<Partial<Record<TabId, number>>>({});
   const setActiveTab = useCallback((next: TabId) => {
     setNavTab(next);
     if (next === activeTab) return;
+    tabScrollRef.current[activeTab] = window.scrollY;
     React.startTransition(() => {
       setActiveTabState(next);
     });
   }, [activeTab]);
   useEffect(() => {
     setNavTab(activeTab);
+    const savedY = tabScrollRef.current[activeTab] || 0;
+    const raf = requestAnimationFrame(() => {
+      if (savedY > 0) {
+        window.scrollTo(0, savedY);
+      }
+    });
+    return () => cancelAnimationFrame(raf);
   }, [activeTab]);
   const [activeGenre, setActiveGenre] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortMode, setSortMode] = useState<SortMode>('az');
   const [selectedCity, setSelectedCity] = useState('');
+  const [radioRenderLimit, setRadioRenderLimit] = useState(72);
+  const radioSentinelRef = useRef<HTMLDivElement | null>(null);
+  const [activeScrubLetter, setActiveScrubLetter] = useState<string | null>(null);
+  const [activeVisibleLetter, setActiveVisibleLetter] = useState<string>('');
+  const [scrubBubbleY, setScrubBubbleY] = useState<number | null>(null);
+  const scrubDraggingRef = useRef(false);
+  const scrubClearTimerRef = useRef<number | null>(null);
+  const miniSwipeRef = useRef<{ x: number; y: number; active: boolean } | null>(null);
+  const [miniDragX, setMiniDragX] = useState(0);
 
   // Player state
   const [currentUuid, setCurrentUuid] = useState<string | null>(null);
@@ -1121,9 +1157,14 @@ export default function App() {
         isLight = Boolean(mq?.matches);
       }
       document.documentElement.classList.toggle('dark', !isLight);
+      if (oledMode && !isLight) {
+        document.documentElement.setAttribute('data-oled', 'true');
+      } else {
+        document.documentElement.removeAttribute('data-oled');
+      }
       document.documentElement.style.colorScheme = isLight ? 'light' : 'dark';
       const meta = document.querySelector('meta[name="theme-color"]');
-      if (meta) meta.setAttribute('content', isLight ? '#eef0f5' : '#06070b');
+      if (meta) meta.setAttribute('content', isLight ? '#eef0f5' : (oledMode ? '#000000' : '#06070b'));
     };
     apply();
     try {
@@ -1144,7 +1185,7 @@ export default function App() {
     return () => {
       if (scheduleInterval) window.clearInterval(scheduleInterval);
     };
-  }, [themeMode, themeSchedule]);
+  }, [themeMode, themeSchedule, oledMode]);
 
   // Accent color palette application
   useEffect(() => {
@@ -1591,16 +1632,46 @@ export default function App() {
     if (activeTab === 'all' && sortMode !== 'az') {
       items = items.slice();
       if (sortMode === 'pop') {
-        items.sort((a, b) => b.clickcount - a.clickcount);
+        items.sort((a, b) => {
+          const ha = a.healthy === false ? 1 : 0;
+          const hb = b.healthy === false ? 1 : 0;
+          return ha - hb || b.clickcount - a.clickcount;
+        });
       } else {
-        items.sort((a, b) => b.bitrate - a.bitrate || b.clickcount - a.clickcount);
+        items.sort((a, b) => {
+          const ha = a.healthy === false ? 1 : 0;
+          const hb = b.healthy === false ? 1 : 0;
+          return ha - hb || b.bitrate - a.bitrate || b.clickcount - a.clickcount;
+        });
       }
     }
 
     return items;
   }, [stations, activeTab, activeGenre, selectedCity, searchQuery, sortMode, favorites, recents]);
 
-  // Grouped stations for A-Z view
+  // Reset progressive render limit when radio filters change
+  useEffect(() => {
+    setRadioRenderLimit(72);
+  }, [activeTab, activeGenre, selectedCity, searchQuery, sortMode]);
+
+  // Auto-expand progressive radio list as user scrolls near bottom
+  useEffect(() => {
+    if (activeTab !== 'all' || radioRenderLimit >= filteredStations.length) return;
+    const node = radioSentinelRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setRadioRenderLimit((prev) => Math.min(filteredStations.length, prev + 96));
+        }
+      },
+      { rootMargin: '420px 0px' }
+    );
+    obs.observe(node);
+    return () => obs.disconnect();
+  }, [activeTab, radioRenderLimit, filteredStations.length]);
+
+  // Grouped stations for A-Z view (healthy stations prioritized inside each letter group)
   const groupedStations = useMemo(() => {
     const showLetters =
       activeTab === 'all' && sortMode === 'az' && !searchQuery.trim() && !selectedCity;
@@ -1618,8 +1689,84 @@ export default function App() {
         groups[groups.length - 1].items.push(s);
       }
     }
+    for (const g of groups) {
+      if (g.items.length > 1) {
+        g.items.sort((a, b) => (a.healthy === false ? 1 : 0) - (b.healthy === false ? 1 : 0));
+      }
+    }
     return groups;
   }, [filteredStations, activeTab, sortMode, searchQuery, selectedCity]);
+
+  const showAlphaScrubber =
+    activeTab === 'all' &&
+    sortMode === 'az' &&
+    !searchQuery.trim() &&
+    !selectedCity &&
+    groupedStations.length >= 4;
+
+  // Keep A-Z rail active letter synced with scroll position
+  useEffect(() => {
+    if (!showAlphaScrubber) return;
+    let rafId: number | null = null;
+    const updateActiveLetter = () => {
+      rafId = null;
+      let current = groupedStations[0]?.letter || '';
+      const anchor = 140;
+      for (const g of groupedStations) {
+        if (!g.letter) continue;
+        const el = document.getElementById(`radio-letter-${g.letter}`);
+        if (!el) continue;
+        if (el.getBoundingClientRect().top <= anchor) {
+          current = g.letter;
+        } else {
+          break;
+        }
+      }
+      setActiveVisibleLetter((prev) => (prev === current ? prev : current));
+    };
+    const onScroll = () => {
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(updateActiveLetter);
+    };
+    updateActiveLetter();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      if (rafId !== null) cancelAnimationFrame(rafId);
+    };
+  }, [showAlphaScrubber, groupedStations]);
+
+  const jumpToRadioLetter = useCallback(
+    (letter: string, clientY?: number) => {
+      setActiveScrubLetter(letter);
+      setActiveVisibleLetter(letter);
+      if (typeof clientY === 'number') {
+        setScrubBubbleY(Math.max(88, Math.min(window.innerHeight - 130, clientY)));
+      }
+      if (scrubClearTimerRef.current) window.clearTimeout(scrubClearTimerRef.current);
+      scrubClearTimerRef.current = window.setTimeout(() => {
+        if (!scrubDraggingRef.current) {
+          setActiveScrubLetter(null);
+          setScrubBubbleY(null);
+        }
+      }, 650);
+      // Ensure the target group is rendered before scrolling
+      let countBefore = 0;
+      for (const g of groupedStations) {
+        if (g.letter === letter) {
+          const needed = countBefore + g.items.length + 12;
+          setRadioRenderLimit((prev) => (prev < needed ? Math.min(filteredStations.length, needed) : prev));
+          break;
+        }
+        countBefore += g.items.length;
+      }
+      requestAnimationFrame(() => {
+        const el = document.getElementById(`radio-letter-${letter}`);
+        if (el) el.scrollIntoView({ behavior: 'auto', block: 'start' });
+      });
+    },
+    [groupedStations, filteredStations.length]
+  );
 
   // Available TV categories with channel counts
   const availableTvCategories = useMemo(() => {
@@ -5190,6 +5337,8 @@ export default function App() {
               onThemeScheduleChange={setThemeSchedule}
               accentColor={accentColor}
               onAccentChange={setAccentColor}
+              oledMode={oledMode}
+              onToggleOled={toggleOledMode}
               eqPreset={eqPreset}
               sortMode={sortMode}
               onSortChange={setSortMode}
@@ -5281,6 +5430,21 @@ export default function App() {
                                 ? `${spotlightEpg.currentTime} · ${spotlightEpg.currentTitle}`
                                 : [spotlightTv.categoryLabel, spotlightTv.quality || 'HD Canlı Yayın'].filter(Boolean).join(' · ')}
                             </p>
+                            {spotlightEpg && spotlightEpg.progress > 0 && (
+                              <div className="mt-2 max-w-[300px] space-y-1">
+                                <div className="h-1.5 w-full rounded-full bg-white/15 overflow-hidden">
+                                  <div
+                                    className="h-full rounded-full bg-gradient-to-r from-rose-500 to-rose-400 transition-[width] duration-500"
+                                    style={{ width: `${Math.min(100, Math.max(4, spotlightEpg.progress))}%` }}
+                                  />
+                                </div>
+                                {spotlightEpg.nextTitle && (
+                                  <div className="text-[11px] text-white/55 truncate">
+                                    Sonra: {spotlightEpg.nextTitle}
+                                  </div>
+                                )}
+                              </div>
+                            )}
                           </div>
                         </div>
                         <div className="flex items-center gap-2.5 shrink-0">
@@ -7831,9 +7995,20 @@ export default function App() {
                   </p>
                 </div>
               ) : (
-                <div className="space-y-5">
-                  {groupedStations.map((group) => (
-                    <div key={group.letter || 'all'} className="cv-group">
+                <div className={`relative space-y-5 ${showAlphaScrubber ? 'pr-7 sm:pr-9' : ''}`}>
+                  {(() => {
+                    let renderedCount = 0;
+                    return groupedStations.map((group) => {
+                      if (renderedCount >= radioRenderLimit) return null;
+                      const remaining = radioRenderLimit - renderedCount;
+                      const visibleItems = group.items.slice(0, remaining);
+                      renderedCount += visibleItems.length;
+                      return (
+                    <div
+                      key={group.letter || 'all'}
+                      id={group.letter ? `radio-letter-${group.letter}` : undefined}
+                      className="cv-group scroll-mt-4"
+                    >
                       {group.letter && (
                         <div className="flex items-center gap-3 px-0.5 pb-2.5 pt-1">
                           <span className="text-[13px] font-bold font-mono-num text-slate-500 dark:text-slate-400 w-5 text-center shrink-0">
@@ -7847,7 +8022,7 @@ export default function App() {
                       )}
 
                       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
-                        {group.items.map((station) => {
+                        {visibleItems.map((station) => {
                           const isActive = currentStation?.stationuuid === station.stationuuid;
                           const isLoadingHere = isActive && (isBuffering || isReconnecting);
                           const isPlayingHere = isActive && isPlaying;
@@ -7856,7 +8031,7 @@ export default function App() {
                           const metaParts = [
                             primaryTag,
                             station.bitrate ? `${station.bitrate} kbps` : '',
-                            'Türkiye',
+                            station.healthy === false ? 'Zayıf yayın' : 'Türkiye',
                           ].filter(Boolean);
                           const metaLine = metaParts.join(' · ') || 'Türkiye';
 
@@ -7868,6 +8043,8 @@ export default function App() {
                                 ? 'bg-rose-500/[0.07] dark:bg-rose-500/[0.12] border-rose-500/45 shadow-xs'
                                 : isActive
                                 ? 'surface-card border-rose-500/35 dark:border-rose-400/30'
+                                : station.healthy === false
+                                ? 'surface-card opacity-75 hover:opacity-100'
                                 : 'surface-card hover:border-slate-300 dark:hover:border-white/[0.18]'
                             }`}
                           >
@@ -7947,18 +8124,159 @@ export default function App() {
                       })}
                     </div>
                   </div>
-                ))}
-              </div>
-            )}
+                      );
+                    });
+                  })()}
+
+                  {radioRenderLimit < filteredStations.length && (
+                    <div ref={radioSentinelRef} className="pt-2 pb-4 flex justify-center">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setRadioRenderLimit((prev) =>
+                            Math.min(filteredStations.length, prev + 120)
+                          )
+                        }
+                        className="surface-card min-h-[42px] px-5 rounded-2xl border text-xs font-bold text-slate-600 dark:text-slate-300 hover:border-rose-500/50 cursor-pointer transition"
+                      >
+                        Daha fazla istasyon göster ({filteredStations.length - radioRenderLimit} kaldı)
+                      </button>
+                    </div>
+                  )}
+
+                </div>
+              )}
             </div>
           )}
           </div>
         </main>
       </div>
 
-      {/* Floating / Docked Context-Aware Liquid Glass Mini-Player Deck */}
+      {/* Quick A-Z Scrubber Rail (tall, full-height, active scroll indicator + thumb callout) */}
+      {showAlphaScrubber && (
+        <>
+          {activeScrubLetter && (
+            <div
+              aria-hidden="true"
+              className="fixed right-11 sm:right-14 z-40 w-13 h-13 -translate-y-1/2 rounded-2xl bg-rose-600 text-white text-2xl font-extrabold flex items-center justify-center shadow-[0_12px_30px_rgba(225,29,72,0.5)] ring-2 ring-white/30 pointer-events-none transition-[top] duration-75"
+              style={{
+                top: scrubBubbleY !== null ? `${scrubBubbleY}px` : '50%',
+              }}
+            >
+              {activeScrubLetter}
+            </div>
+          )}
+          <div
+            aria-label="Alfabe hızlı atlama"
+            className={`fixed right-1 sm:right-2 z-20 top-[max(4.75rem,calc(env(safe-area-inset-top)+3.5rem))] lg:top-6 ${
+              hasMiniPlayer
+                ? 'bottom-[calc(9.1rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-24'
+                : 'bottom-[calc(4.85rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-6'
+            } flex flex-col justify-between items-center py-2 px-0.5 w-6 sm:w-7 rounded-full bg-white/82 dark:bg-[#0d111a]/82 backdrop-blur-md border border-slate-900/[0.08] dark:border-white/[0.1] shadow-md select-none touch-none`}
+            onPointerDown={(e) => {
+              scrubDraggingRef.current = true;
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // ignore
+              }
+              const rect = e.currentTarget.getBoundingClientRect();
+              const target = document.elementFromPoint(rect.left + rect.width / 2, e.clientY) as HTMLElement | null;
+              const letter = target?.dataset?.scrubLetter;
+              if (letter) jumpToRadioLetter(letter, e.clientY);
+            }}
+            onPointerMove={(e) => {
+              if (!scrubDraggingRef.current) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              const target = document.elementFromPoint(rect.left + rect.width / 2, e.clientY) as HTMLElement | null;
+              const letter = target?.dataset?.scrubLetter;
+              if (letter) {
+                jumpToRadioLetter(letter, e.clientY);
+              } else {
+                setScrubBubbleY(Math.max(88, Math.min(window.innerHeight - 130, e.clientY)));
+              }
+            }}
+            onPointerUp={() => {
+              scrubDraggingRef.current = false;
+              if (scrubClearTimerRef.current) window.clearTimeout(scrubClearTimerRef.current);
+              scrubClearTimerRef.current = window.setTimeout(() => {
+                setActiveScrubLetter(null);
+                setScrubBubbleY(null);
+              }, 420);
+            }}
+            onPointerCancel={() => {
+              scrubDraggingRef.current = false;
+              setActiveScrubLetter(null);
+              setScrubBubbleY(null);
+            }}
+          >
+            {groupedStations.map((g) => {
+              const highlighted = (activeScrubLetter || activeVisibleLetter) === g.letter;
+              return (
+                <button
+                  key={`scrub-${g.letter}`}
+                  type="button"
+                  data-scrub-letter={g.letter}
+                  onClick={(e) => {
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    jumpToRadioLetter(g.letter, rect.top + rect.height / 2);
+                  }}
+                  className={`w-[20px] sm:w-[22px] min-h-[14px] flex-1 max-h-[26px] text-[10.5px] sm:text-[11px] font-bold font-mono-num leading-none flex items-center justify-center rounded-full cursor-pointer transition-all duration-100 ${
+                    highlighted
+                      ? 'bg-rose-600 text-white scale-110 shadow-sm'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400'
+                  }`}
+                >
+                  {g.letter}
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
+
+      {/* Floating / Docked Context-Aware Liquid Glass Mini-Player Deck (Swipe left/right to switch station) */}
       {activeMiniPlayerMode === 'radio' && currentStation && (
-        <div className="glass-dock fixed z-30 left-3 right-3 lg:left-68 lg:right-6 bottom-[calc(4.35rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-4 rounded-[24px] text-slate-900 dark:text-white px-3 py-2 border flex items-center gap-2.5">
+        <div
+          className="glass-dock fixed z-30 left-3 right-3 lg:left-68 lg:right-6 bottom-[calc(4.35rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-4 rounded-[24px] text-slate-900 dark:text-white px-3 py-2 border flex items-center gap-2.5 touch-pan-y"
+          style={miniDragX !== 0 ? { transform: `translate3d(${miniDragX}px, 0, 0)` } : undefined}
+          onTouchStart={(e) => {
+            const t = e.touches[0];
+            if (!t) return;
+            miniSwipeRef.current = { x: t.clientX, y: t.clientY, active: true };
+          }}
+          onTouchMove={(e) => {
+            const start = miniSwipeRef.current;
+            const t = e.touches[0];
+            if (!start?.active || !t) return;
+            const dx = t.clientX - start.x;
+            const dy = t.clientY - start.y;
+            if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 14) {
+              start.active = false;
+              setMiniDragX(0);
+              return;
+            }
+            if (Math.abs(dx) > 12) {
+              setMiniDragX(Math.max(-64, Math.min(64, dx * 0.65)));
+            }
+          }}
+          onTouchEnd={(e) => {
+            const start = miniSwipeRef.current;
+            const t = e.changedTouches[0];
+            miniSwipeRef.current = null;
+            setMiniDragX(0);
+            if (!start?.active || !t) return;
+            const dx = t.clientX - start.x;
+            const dy = t.clientY - start.y;
+            if (Math.abs(dx) >= 52 && Math.abs(dx) > Math.abs(dy) * 1.35) {
+              stepStation(dx < 0 ? 1 : -1);
+            }
+          }}
+          onTouchCancel={() => {
+            miniSwipeRef.current = null;
+            setMiniDragX(0);
+          }}
+        >
           <button
             type="button"
             onClick={() => setFullPlayerOpen(true)}
