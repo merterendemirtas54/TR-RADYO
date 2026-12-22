@@ -2,6 +2,7 @@ import express from 'express';
 import fs from 'fs';
 import http from 'http';
 import https from 'https';
+import net from 'net';
 import path from 'path';
 import { Readable } from 'stream';
 import { fileURLToPath } from 'url';
@@ -16,6 +17,36 @@ const RADIO_HOSTS = ['de1', 'de2', 'nl1', 'at1', 'fi1'];
 let stationsCache: { timestamp: number; data: unknown[] } | null = null;
 const CACHE_TTL_MS = 10 * 60 * 1000;
 
+function isPrivateIpAddress(ip: string): boolean {
+  const version = net.isIP(ip);
+  if (version === 4) {
+    const parts = ip.split('.').map(Number);
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    return false;
+  }
+  if (version === 6) {
+    const lower = ip.toLowerCase();
+    if (lower === '::1' || lower === '::' || lower === '0:0:0:0:0:0:0:1' || lower === '0:0:0:0:0:0:0:0') {
+      return true;
+    }
+    if (/^(fc|fd)[0-9a-f]{0,2}:/i.test(lower) || /^fe[89ab][0-9a-f]?:/i.test(lower)) {
+      return true;
+    }
+    if (lower.startsWith('::ffff:')) {
+      const mapped = lower.slice(7);
+      if (net.isIP(mapped) === 4) return isPrivateIpAddress(mapped);
+      return true;
+    }
+    return false;
+  }
+  return false;
+}
+
 function isSafePublicUrl(rawUrl: string): URL | null {
   try {
     const parsed = new URL(rawUrl);
@@ -26,17 +57,12 @@ function isSafePublicUrl(rawUrl: string): URL | null {
     const unbracketed = host.replace(/^\[|\]$/g, '');
     if (
       host === 'localhost' ||
-      unbracketed === '::1' ||
-      unbracketed === '::' ||
+      host.endsWith('.localhost') ||
       host.endsWith('.local') ||
       host.endsWith('.internal') ||
-      /^127\./.test(host) ||
-      /^10\./.test(host) ||
-      /^192\.168\./.test(host) ||
-      /^169\.254\./.test(host) ||
-      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
-      /^0\./.test(host) ||
-      /^(fc|fd|fe80:|::ffff:)/i.test(unbracketed)
+      /^\d+$/.test(host) ||
+      /^0x[0-9a-f]+$/i.test(host) ||
+      isPrivateIpAddress(unbracketed)
     ) {
       return null;
     }
@@ -44,6 +70,32 @@ function isSafePublicUrl(rawUrl: string): URL | null {
   } catch {
     return null;
   }
+}
+
+async function fetchPublicWithRedirects(
+  initialUrl: URL,
+  init: Omit<RequestInit, 'redirect'>,
+  maxRedirects = 5
+): Promise<{ response: Response; finalUrl: URL } | null> {
+  let current = initialUrl;
+  for (let hop = 0; hop <= maxRedirects; hop += 1) {
+    const response = await fetch(current.toString(), {
+      ...init,
+      redirect: 'manual',
+    });
+    const status = response.status;
+    if (status === 301 || status === 302 || status === 303 || status === 307 || status === 308) {
+      const loc = response.headers.get('location');
+      response.body?.cancel?.().catch(() => {});
+      if (!loc || hop === maxRedirects) return null;
+      const nextSafe = isSafePublicUrl(new URL(loc, current).toString());
+      if (!nextSafe) return null;
+      current = nextSafe;
+      continue;
+    }
+    return { response, finalUrl: current };
+  }
+  return null;
 }
 
 async function fetchTurkishStations(): Promise<unknown[]> {
@@ -2115,14 +2167,14 @@ async function startServer() {
     if (referer) reqHeaders.Referer = referer;
 
     try {
-      const upstream = await fetch(safeUrl.toString(), {
+      const fetched = await fetchPublicWithRedirects(safeUrl, {
         signal: controller.signal,
-        redirect: 'follow',
         headers: reqHeaders,
       });
 
-      const finalUrl = isSafePublicUrl(upstream.url || safeUrl.toString());
-      if (!finalUrl || !upstream.ok || !upstream.body) {
+      const upstream = fetched?.response;
+      const finalUrl = fetched?.finalUrl || null;
+      if (!upstream || !finalUrl || !upstream.ok || !upstream.body) {
         clearTimeout(timeout);
         if (!deferErrorResponse) {
           res.status(502).send('HLS upstream unavailable');
@@ -2557,9 +2609,8 @@ async function startServer() {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const upstream = await fetch(target.toString(), {
+      const fetched = await fetchPublicWithRedirects(target, {
         signal: controller.signal,
-        redirect: 'follow',
         headers: {
           'User-Agent':
             'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
@@ -2568,8 +2619,9 @@ async function startServer() {
         },
       });
       clearTimeout(timer);
-      const finalSafe = isSafePublicUrl(upstream.url || target.toString());
-      if (!finalSafe || !upstream.ok) return null;
+      const upstream = fetched?.response;
+      const finalSafe = fetched?.finalUrl || null;
+      if (!upstream || !finalSafe || !upstream.ok) return null;
       const arr = await upstream.arrayBuffer();
       if (arr.byteLength < 100 || arr.byteLength > 1024 * 1024) return null;
       const buf = Buffer.from(arr);
