@@ -160,7 +160,7 @@ export const FullScreenPlayer: React.FC<FullScreenPlayerProps> = ({
         open ? 'translate-y-0 pointer-events-auto' : 'translate-y-full pointer-events-none'
       }`}
       style={{
-        backgroundImage: `radial-gradient(105% 58% at 50% -4%, hsla(${hue}, 66%, 44%, 0.24) 0%, hsla(${(hue + 26) % 360}, 58%, 36%, 0.08) 42%, transparent 72%)`,
+        backgroundImage: `radial-gradient(115% 68% at 50% -6%, hsla(${hue}, 74%, 48%, 0.34) 0%, hsla(${(hue + 34) % 360}, 62%, 38%, 0.14) 44%, transparent 74%), radial-gradient(85% 55% at 88% 92%, hsla(${(hue + 210) % 360}, 60%, 40%, 0.12) 0%, transparent 70%)`,
       }}
       onTouchStart={(e) => {
         touchStart.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };

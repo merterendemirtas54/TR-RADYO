@@ -207,18 +207,121 @@
   }
 
   .glass-dock {
-    background-color: var(--surface-glass);
-    border-color: var(--border-subtle);
-    box-shadow: var(--shadow-dock);
-    -webkit-backdrop-filter: blur(10px) saturate(125%);
-    backdrop-filter: blur(10px) saturate(125%);
+    background-color: rgba(255, 255, 255, 0.78);
+    border-color: rgba(15, 23, 42, 0.1);
+    box-shadow:
+      0 18px 42px -12px rgba(15, 23, 42, 0.22),
+      0 1px 0 rgba(255, 255, 255, 0.95) inset,
+      0 -1px 0 rgba(15, 23, 42, 0.05) inset;
+    -webkit-backdrop-filter: blur(18px) saturate(165%);
+    backdrop-filter: blur(18px) saturate(165%);
     transform: translateZ(0);
+  }
+
+  html.dark .glass-dock {
+    background-color: rgba(20, 22, 29, 0.74);
+    border-color: rgba(255, 255, 255, 0.14);
+    box-shadow:
+      0 22px 50px -10px rgba(0, 0, 0, 0.88),
+      0 1px 0 rgba(255, 255, 255, 0.2) inset,
+      0 -1px 0 rgba(255, 255, 255, 0.05) inset;
+  }
+
+  html.dark[data-oled="true"] .glass-dock {
+    background-color: rgba(14, 15, 20, 0.82);
+    border-color: rgba(255, 255, 255, 0.16);
   }
 
   @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
     .glass-dock {
       background-color: var(--surface);
     }
+  }
+
+  .liquid-tab-bar {
+    background-color: rgba(255, 255, 255, 0.78);
+    border: 1px solid rgba(15, 23, 42, 0.1);
+    box-shadow:
+      0 18px 42px -12px rgba(15, 23, 42, 0.24),
+      0 1px 0 rgba(255, 255, 255, 0.95) inset,
+      0 -1px 0 rgba(15, 23, 42, 0.05) inset;
+    -webkit-backdrop-filter: blur(22px) saturate(180%);
+    backdrop-filter: blur(22px) saturate(180%);
+    transform: translateZ(0);
+  }
+
+  html.dark .liquid-tab-bar {
+    background-color: rgba(22, 24, 30, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow:
+      0 22px 52px -10px rgba(0, 0, 0, 0.92),
+      0 1px 0 rgba(255, 255, 255, 0.22) inset,
+      0 -1px 0 rgba(255, 255, 255, 0.06) inset;
+  }
+
+  html.dark[data-oled="true"] .liquid-tab-bar {
+    background-color: rgba(16, 17, 21, 0.8);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+  }
+
+  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .liquid-tab-bar {
+      background-color: var(--surface);
+    }
+  }
+
+  .liquid-tab-lens {
+    background: linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.88) 0%,
+      rgba(241, 245, 249, 0.62) 100%
+    );
+    border: 1px solid rgba(255, 255, 255, 0.9);
+    box-shadow:
+      0 4px 14px -2px rgba(15, 23, 42, 0.14),
+      0 1px 0 rgba(255, 255, 255, 1) inset,
+      0 -1px 0 rgba(15, 23, 42, 0.06) inset;
+    will-change: transform;
+  }
+
+  html.dark .liquid-tab-lens {
+    background: linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.2) 0%,
+      rgba(255, 255, 255, 0.09) 100%
+    );
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    box-shadow:
+      0 6px 18px -4px rgba(0, 0, 0, 0.55),
+      0 1px 0 rgba(255, 255, 255, 0.34) inset,
+      0 -1px 0 rgba(255, 255, 255, 0.08) inset;
+  }
+
+  .liquid-tab-lens[data-dragging="true"] {
+    background: linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.92) 0%,
+      rgba(226, 232, 240, 0.55) 100%
+    );
+    border: 1px solid rgba(255, 255, 255, 1);
+    box-shadow:
+      0 14px 30px -6px rgba(15, 23, 42, 0.28),
+      0 2px 10px rgba(255, 255, 255, 0.7) inset,
+      0 -2px 8px rgba(15, 23, 42, 0.08) inset;
+  }
+
+  html.dark .liquid-tab-lens[data-dragging="true"] {
+    background: linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.28) 0%,
+      rgba(255, 255, 255, 0.08) 55%,
+      rgba(255, 255, 255, 0.14) 100%
+    );
+    border: 1px solid rgba(255, 255, 255, 0.42);
+    box-shadow:
+      0 14px 32px -4px rgba(0, 0, 0, 0.78),
+      0 1px 0 rgba(255, 255, 255, 0.62) inset,
+      0 -1px 0 rgba(255, 255, 255, 0.22) inset;
   }
 
   .chip-active {

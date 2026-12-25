@@ -25,6 +25,7 @@ import {
   Music2,
   Pause,
   Pencil,
+  Pin,
   Play,
   Plus,
   Radio,
@@ -64,6 +65,8 @@ import {
   StatsSheet,
   TvRemindersSheet,
 } from './components/Sheets';
+import { LiquidTabBar } from './components/LiquidTabBar';
+import { QuickSearchModal } from './components/QuickSearchModal';
 import { SettingsView } from './components/SettingsView';
 import { SplashScreen } from './components/SplashScreen';
 import { StationLogo } from './components/StationLogo';
@@ -121,6 +124,7 @@ import {
   isIosDevice,
   isSameOriginUrl,
   getStationColor,
+  getStationHue,
   getStationMonogram,
   normalizeStations,
   normalizeTvChannels,
@@ -428,6 +432,27 @@ export default function App() {
   const [showAllGenres, setShowAllGenres] = useState(false);
   const [quickDialPage, setQuickDialPage] = useState(0);
   const quickDialRef = useRef<HTMLDivElement | null>(null);
+  const [resumePage, setResumePage] = useState(0);
+  const resumeRef = useRef<HTMLDivElement | null>(null);
+  const [tvQuickPage, setTvQuickPage] = useState(0);
+  const tvQuickRef = useRef<HTMLDivElement | null>(null);
+  const [hideWeakStreams, setHideWeakStreams] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('radyo_hide_weak') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [pinnedQuickIds, setPinnedQuickIds] = useState<string[]>(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem('radyo_pinned_quick') || '[]');
+      return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string').slice(0, 10) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [showScrollTop, setShowScrollTop] = useState(false);
+  const [quickSearchOpen, setQuickSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [sortMode, setSortMode] = useState<SortMode>('az');
   const [selectedCity, setSelectedCity] = useState('');
@@ -1614,6 +1639,10 @@ export default function App() {
       items = stations.slice();
     }
 
+    if (activeTab === 'all' && hideWeakStreams) {
+      items = items.filter((s) => s.healthy !== false);
+    }
+
     if (activeTab === 'all' && activeGenre !== 'all') {
       items = items.filter((s) => stationMatchesGenre(s.tags, activeGenre));
     }
@@ -1649,7 +1678,43 @@ export default function App() {
     }
 
     return items;
-  }, [stations, activeTab, activeGenre, selectedCity, searchQuery, sortMode, favorites, recents]);
+  }, [stations, activeTab, activeGenre, hideWeakStreams, selectedCity, searchQuery, sortMode, favorites, recents]);
+
+  // Persist hide-weak preference & pinned quick-access list
+  useEffect(() => {
+    try {
+      localStorage.setItem('radyo_hide_weak', hideWeakStreams ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }, [hideWeakStreams]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('radyo_pinned_quick', JSON.stringify(pinnedQuickIds));
+    } catch {
+      // ignore
+    }
+  }, [pinnedQuickIds]);
+
+  // Track scroll depth for floating Scroll-to-Top & Quick Search capsule (passive rAF, single boolean flip)
+  useEffect(() => {
+    let rafId: number | null = null;
+    const onScroll = () => {
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        const farDown = window.scrollY > 420;
+        setShowScrollTop((prev) => (prev === farDown ? prev : farDown));
+      });
+    };
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      if (rafId !== null) cancelAnimationFrame(rafId);
+    };
+  }, []);
 
   // Grouped stations for A-Z view (healthy stations prioritized inside each letter group)
   const groupedStations = useMemo(() => {
@@ -4878,11 +4943,31 @@ export default function App() {
     ? nowPlayingSongs[currentStation.stationuuid] || ''
     : '';
 
+  const pinnedQuickSet = useMemo(() => new Set(pinnedQuickIds), [pinnedQuickIds]);
+
+  const togglePinQuick = useCallback(
+    (station: RadioStation) => {
+      setPinnedQuickIds((prev) => {
+        if (prev.includes(station.stationuuid)) {
+          showToast(`${station.name} Hızlı erişimden çıkarıldı`);
+          return prev.filter((id) => id !== station.stationuuid);
+        }
+        if (prev.length >= 10) {
+          showToast('En fazla 10 istasyon sabitlenebilir');
+          return prev;
+        }
+        showToast(`${station.name} Hızlı erişime sabitlendi`);
+        return [station.stationuuid, ...prev];
+      });
+    },
+    [showToast]
+  );
+
   const carPresetStations = useMemo(() => {
     const map = new Map(stations.map((s) => [s.stationuuid, s]));
     const picked: RadioStation[] = [];
     const seen = new Set<string>();
-    for (const id of [...favorites, ...recents]) {
+    for (const id of [...pinnedQuickIds, ...favorites, ...recents]) {
       const st = map.get(id);
       if (st && !seen.has(st.stationuuid)) {
         seen.add(st.stationuuid);
@@ -4901,7 +4986,32 @@ export default function App() {
       }
     }
     return picked;
-  }, [stations, favorites, recents]);
+  }, [stations, pinnedQuickIds, favorites, recents]);
+
+  const tvQuickChannels = useMemo(() => {
+    const map = new Map(tvChannels.map((c) => [`tv:${c.id}`, c]));
+    const picked: TvChannel[] = [];
+    const seen = new Set<string>();
+    for (const id of [...favorites, ...recents]) {
+      if (!id.startsWith('tv:')) continue;
+      const ch = map.get(id);
+      if (ch && !seen.has(ch.id)) {
+        seen.add(ch.id);
+        picked.push(ch);
+      }
+      if (picked.length >= 10) break;
+    }
+    if (picked.length < 10) {
+      for (const ch of tvChannels) {
+        if (!seen.has(ch.id)) {
+          seen.add(ch.id);
+          picked.push(ch);
+        }
+        if (picked.length >= 10) break;
+      }
+    }
+    return picked;
+  }, [tvChannels, favorites, recents]);
 
   const showQuickDial =
     activeTab === 'all' &&
@@ -4964,6 +5074,16 @@ export default function App() {
 
   const hasMiniPlayer =
     activeMiniPlayerMode !== null || Boolean(activeMusicTrack && !musicExpanded);
+
+  const handleMobileSelectTab = useCallback(
+    (tab: TabId) => {
+      if (window.scrollY > 0) {
+        window.scrollTo(0, 0);
+      }
+      setActiveTab(tab);
+    },
+    [setActiveTab]
+  );
 
   const activeRadioLoadingLabel =
     isBuffering || isReconnecting ? playerStatusLabel : '';
@@ -5073,13 +5193,39 @@ export default function App() {
 
                     <button
                       type="button"
+                      onClick={() => togglePinQuick(station)}
+                      aria-label={
+                        pinnedQuickSet.has(station.stationuuid)
+                          ? `${station.name} sabitlemeyi kaldır`
+                          : `${station.name} Hızlı erişime sabitle`
+                      }
+                      title={
+                        pinnedQuickSet.has(station.stationuuid)
+                          ? 'Hızlı erişimden çıkar'
+                          : 'Hızlı erişime sabitle'
+                      }
+                      className={`min-w-[34px] min-h-[40px] flex items-center justify-center rounded-xl transition-colors cursor-pointer shrink-0 ${
+                        pinnedQuickSet.has(station.stationuuid)
+                          ? 'text-amber-500 dark:text-amber-400'
+                          : 'text-stone-300 dark:text-stone-600 hover:text-stone-600 dark:hover:text-stone-300'
+                      }`}
+                    >
+                      <Pin
+                        className={`w-4 h-4 ${
+                          pinnedQuickSet.has(station.stationuuid) ? 'fill-current' : ''
+                        }`}
+                      />
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => toggleFavorite(station)}
                       aria-label={
                         isFav
                           ? `${station.name} favorilerden çıkar`
                           : `${station.name} favorilere ekle`
                       }
-                      className={`min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl transition-colors cursor-pointer shrink-0 ${
+                      className={`min-w-[40px] min-h-[44px] flex items-center justify-center rounded-xl transition-colors cursor-pointer shrink-0 ${
                         isFav
                           ? 'text-rose-600 dark:text-rose-400'
                           : 'text-stone-400 hover:text-stone-700 dark:hover:text-stone-200'
@@ -5101,8 +5247,10 @@ export default function App() {
     activeRadioLoadingLabel,
     isPlaying,
     favoritesSet,
+    pinnedQuickSet,
     playStation,
     toggleFavorite,
+    togglePinQuick,
   ]);
 
   // Memoize the full TV channel grid to prevent unnecessary reconciliation on unrelated ticks
@@ -5614,8 +5762,14 @@ export default function App() {
                   currentTvChannel || lastTvChannel || filteredTvChannels[0] || tvChannels[0] || null;
                 const spotlightEpg = spotlightTv ? findTvEpgForChannel(spotlightTv) : null;
                 if (!searchQuery.trim() && spotlightTv) {
+                  const tvHue = getStationHue(spotlightTv.name);
                   return (
-                    <section className="hero-spotlight rounded-[28px] p-5 sm:p-6 text-white">
+                    <section
+                      className="hero-spotlight rounded-[28px] p-5 sm:p-6 text-white"
+                      style={{
+                        backgroundImage: `radial-gradient(92% 145% at 88% 8%, hsla(${tvHue}, 76%, 46%, 0.44) 0%, transparent 58%), radial-gradient(72% 120% at 6% 96%, hsla(${(tvHue + 185) % 360}, 70%, 48%, 0.18) 0%, transparent 56%), linear-gradient(135deg, #111522 0%, #090c14 58%, #101320 100%)`,
+                      }}
+                    >
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-5">
                         <div className="flex items-center gap-4 min-w-0">
                           <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl overflow-hidden shrink-0 ring-1 ring-white/20 shadow-[0_14px_30px_rgba(0,0,0,0.45)] bg-white/95">
@@ -5742,6 +5896,119 @@ export default function App() {
                   );
                 })}
               </div>
+
+              {/* Live TV Paged Quick Access (2-2-2-2-2 on mobile, clean grid on desktop) */}
+              {!searchQuery.trim() && activeTvCategory === 'all' && !tvLoading && tvQuickChannels.length > 0 && (() => {
+                const pages: TvChannel[][] = [];
+                for (let i = 0; i < tvQuickChannels.length; i += 2) {
+                  pages.push(tvQuickChannels.slice(i, i + 2));
+                }
+                const safePage = Math.min(tvQuickPage, Math.max(0, pages.length - 1));
+                const renderTvQuickCard = (ch: TvChannel) => {
+                  const epg = findTvEpgForChannel(ch);
+                  const active = currentTvChannel?.id === ch.id;
+                  return (
+                    <button
+                      key={`tvq-${ch.id}`}
+                      type="button"
+                      onClick={() => openTvChannel(ch)}
+                      className={`press-card w-full rounded-[20px] p-3 border text-left cursor-pointer flex flex-col justify-between gap-2.5 ${
+                        active ? 'chip-active text-white' : 'surface-card'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="w-11 h-11 rounded-xl overflow-hidden ring-1 ring-black/5 dark:ring-white/10 shrink-0 bg-white/95 flex items-center justify-center">
+                          <TvLogo channel={ch} eager className="p-0.5" />
+                        </div>
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-bold uppercase tracking-wider shrink-0 ${
+                            active
+                              ? 'bg-white/20 text-white'
+                              : 'bg-rose-500/12 text-rose-600 dark:text-rose-400'
+                          }`}
+                        >
+                          <span className={`w-1.5 h-1.5 rounded-full ${active ? 'bg-white' : 'bg-rose-500'} animate-pulse`} />
+                          Canlı
+                        </span>
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[13px] font-bold leading-snug truncate">{ch.name}</div>
+                        <div
+                          className={`text-[11px] truncate mt-0.5 ${
+                            active ? 'text-rose-100' : 'text-stone-500 dark:text-stone-400'
+                          }`}
+                        >
+                          {epg ? epg.currentTitle : ch.categoryLabel || 'Canlı TV'}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                };
+
+                return (
+                  <section aria-label="TV Hızlı erişim" className="pt-0.5">
+                    <div className="flex items-center justify-between px-0.5 mb-2">
+                      <h2 className="text-[13px] font-semibold text-slate-500 dark:text-slate-400">
+                        Hızlı erişim
+                      </h2>
+                      <span className="text-xs text-slate-400 dark:text-slate-500 font-mono-num">
+                        {tvQuickChannels.length} kanal
+                      </span>
+                    </div>
+
+                    <div className="sm:hidden space-y-2">
+                      <div
+                        ref={tvQuickRef}
+                        onScroll={(e) => {
+                          const el = e.currentTarget;
+                          if (!el.clientWidth) return;
+                          const next = Math.round(el.scrollLeft / el.clientWidth);
+                          if (next !== tvQuickPage && next >= 0 && next < pages.length) {
+                            setTvQuickPage(next);
+                          }
+                        }}
+                        className="flex overflow-x-auto no-scrollbar snap-x snap-mandatory pb-0.5"
+                      >
+                        {pages.map((pair, pageIdx) => (
+                          <div
+                            key={`tvq-page-${pageIdx}`}
+                            className="w-full shrink-0 snap-start snap-always grid grid-cols-2 gap-2.5"
+                          >
+                            {pair.map((ch) => renderTvQuickCard(ch))}
+                          </div>
+                        ))}
+                      </div>
+
+                      {pages.length > 1 && (
+                        <div className="flex items-center justify-center gap-1.5 pt-0.5">
+                          {pages.map((_, idx) => (
+                            <button
+                              key={`tvq-dot-${idx}`}
+                              type="button"
+                              aria-label={`TV hızlı erişim sayfa ${idx + 1}`}
+                              onClick={() => {
+                                const el = tvQuickRef.current;
+                                if (!el) return;
+                                el.scrollTo({ left: idx * el.clientWidth, behavior: 'smooth' });
+                                setTvQuickPage(idx);
+                              }}
+                              className={`h-1.5 rounded-full transition-all duration-150 cursor-pointer ${
+                                idx === safePage
+                                  ? 'w-4 bg-rose-500'
+                                  : 'w-1.5 bg-slate-300 dark:bg-white/20'
+                              }`}
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="hidden sm:grid sm:grid-cols-3 md:grid-cols-5 gap-2.5">
+                      {tvQuickChannels.map((ch) => renderTvQuickCard(ch))}
+                    </div>
+                  </section>
+                );
+              })()}
 
               {/* TV Channel List / Loading / Error / Empty */}
               {tvLoading ? (
@@ -7192,8 +7459,14 @@ export default function App() {
                 const heroPlaying = heroActive && isPlaying && !isBuffering && !isReconnecting;
                 const heroTag = heroStation ? getPrimaryTurkishStationTag(heroStation.tags) : '';
                 if (!searchQuery.trim() && !selectedCity && activeGenre === 'all' && heroStation) {
+                  const heroHue = getStationHue(heroStation.name);
                   return (
-                    <section className="hero-spotlight rounded-[28px] p-5 sm:p-6 text-white">
+                    <section
+                      className="hero-spotlight rounded-[28px] p-5 sm:p-6 text-white"
+                      style={{
+                        backgroundImage: `radial-gradient(92% 145% at 88% 8%, hsla(${heroHue}, 76%, 46%, 0.44) 0%, transparent 58%), radial-gradient(72% 120% at 6% 96%, hsla(${(heroHue + 185) % 360}, 70%, 48%, 0.18) 0%, transparent 56%), linear-gradient(135deg, #111522 0%, #090c14 58%, #101320 100%)`,
+                      }}
+                    >
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-5">
                         <button
                           type="button"
@@ -7348,7 +7621,7 @@ export default function App() {
                       aria-label="Diğer müzik türleri"
                       title="Diğer müzik türleri"
                       className={`sm:hidden shrink-0 min-w-[48px] min-h-[48px] rounded-2xl border flex items-center justify-center transition-colors cursor-pointer ${
-                        showAllGenres || GENRES.slice(4).some((g) => g.id === activeGenre)
+                        showAllGenres || hideWeakStreams || GENRES.slice(4).some((g) => g.id === activeGenre)
                           ? 'bg-rose-500/12 border-rose-500/45 text-rose-600 dark:text-rose-400'
                           : 'surface-card text-slate-600 dark:text-slate-300'
                       }`}
@@ -7386,7 +7659,7 @@ export default function App() {
                       })}
                     </div>
 
-                    {(showAllGenres || GENRES.slice(4).some((g) => g.id === activeGenre)) && (
+                    {(showAllGenres || hideWeakStreams || GENRES.slice(4).some((g) => g.id === activeGenre)) && (
                       <div className="flex flex-wrap items-center gap-2">
                         {GENRES.slice(4).map((g) => {
                           const active = activeGenre === g.id;
@@ -7405,11 +7678,24 @@ export default function App() {
                             </button>
                           );
                         })}
+                        <button
+                          type="button"
+                          onClick={() => setHideWeakStreams((v) => !v)}
+                          aria-pressed={hideWeakStreams}
+                          className={`shrink-0 min-h-[36px] px-3.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
+                            hideWeakStreams
+                              ? 'bg-emerald-600 text-white border border-emerald-500 shadow-sm'
+                              : 'chip-idle text-slate-600 dark:text-slate-300'
+                          }`}
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Sadece çalışanlar</span>
+                        </button>
                       </div>
                     )}
                   </div>
 
-                  {/* Tablet / Desktop: full genre row */}
+                  {/* Tablet / Desktop: full genre row + healthy stream filter */}
                   <div className="hidden sm:flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
                     {GENRES.map((g) => {
                       const active = activeGenre === g.id;
@@ -7428,139 +7714,215 @@ export default function App() {
                         </button>
                       );
                     })}
+                    <button
+                      type="button"
+                      onClick={() => setHideWeakStreams((v) => !v)}
+                      aria-pressed={hideWeakStreams}
+                      className={`shrink-0 min-h-[38px] px-4 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
+                        hideWeakStreams
+                          ? 'bg-emerald-600 text-white border border-emerald-500 shadow-sm'
+                          : 'chip-idle text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Sadece çalışanlar</span>
+                    </button>
                   </div>
                 </>
               )}
 
-              {/* Kaldığın Yerden Devam Et Shelf */}
-              {showResumeShelf && (
-                <section aria-label="Kaldığın Yerden Devam Et" className="pt-0.5">
-                  <div className="flex items-center justify-between px-0.5 mb-2.5">
-                    <h2 className="text-[12px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                      Kaldığın Yerden Devam Et
-                    </h2>
-                  </div>
-                  <div className="flex items-stretch gap-2.5 overflow-x-auto no-scrollbar snap-x pb-1">
-                    {recentRadioStations.map((st) => {
-                      const active = currentStation?.stationuuid === st.stationuuid;
-                      const playingHere = active && isPlaying && !isBuffering && !isReconnecting;
-                      return (
-                        <button
-                          key={`resume-radio-${st.stationuuid}`}
-                          type="button"
-                          onClick={() => playStation(st)}
-                          className={`press-card w-[216px] shrink-0 snap-start flex items-center gap-2.5 p-2.5 rounded-2xl border text-left cursor-pointer ${
-                            playingHere
-                              ? 'bg-rose-600/12 border-rose-500/45 shadow-sm'
-                              : 'surface-card'
-                          }`}
-                        >
-                          <div className="w-11 h-11 rounded-xl overflow-hidden shrink-0 ring-1 ring-black/5 dark:ring-white/10 flex items-center justify-center">
-                            <StationLogo station={st} eager className="p-0.5" />
+              {/* Kaldığın Yerden Devam Et Shelf (1 full-width snap-paged card on mobile, grid on desktop) */}
+              {showResumeShelf && (() => {
+                const resumeCards: React.ReactNode[] = [];
+                recentRadioStations.forEach((st) => {
+                  const active = currentStation?.stationuuid === st.stationuuid;
+                  const playingHere = active && isPlaying && !isBuffering && !isReconnecting;
+                  resumeCards.push(
+                    <button
+                      key={`resume-radio-${st.stationuuid}`}
+                      type="button"
+                      onClick={() => playStation(st)}
+                      className={`press-card w-full shrink-0 snap-start snap-always flex items-center gap-3 p-3 rounded-2xl border text-left cursor-pointer ${
+                        playingHere
+                          ? 'bg-rose-600/12 border-rose-500/45 shadow-sm'
+                          : 'surface-card'
+                      }`}
+                    >
+                      <div className="w-11 h-11 rounded-xl overflow-hidden shrink-0 ring-1 ring-black/5 dark:ring-white/10 flex items-center justify-center">
+                        <StationLogo station={st} eager className="p-0.5" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400">
+                          Radyo
+                        </div>
+                        <div className="text-[13px] font-extrabold truncate text-stone-900 dark:text-stone-100">
+                          {st.name}
+                        </div>
+                      </div>
+                      <span className="w-8 h-8 rounded-full bg-rose-600 text-white flex items-center justify-center shrink-0">
+                        {playingHere ? (
+                          <Pause className="w-3.5 h-3.5 fill-current" />
+                        ) : (
+                          <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                        )}
+                      </span>
+                    </button>
+                  );
+                });
+
+                recentMusicTracks.slice(0, 3).forEach((tr) => {
+                  const active = activeMusicTrack?.id === tr.id;
+                  const playingHere = active && musicPlaying;
+                  resumeCards.push(
+                    <button
+                      key={`resume-music-${tr.id}`}
+                      type="button"
+                      onClick={() =>
+                        playingHere
+                          ? setMusicPlaying(false)
+                          : handlePlayMusicQueue(recentMusicTracks, recentMusicTracks.indexOf(tr), false)
+                      }
+                      className={`press-card w-full shrink-0 snap-start snap-always flex items-center gap-3 p-3 rounded-2xl border text-left cursor-pointer ${
+                        playingHere
+                          ? 'bg-emerald-500/12 border-emerald-500/40'
+                          : 'surface-card'
+                      }`}
+                    >
+                      <div className="w-11 h-11 rounded-xl overflow-hidden shrink-0 bg-stone-200 dark:bg-white/10 flex items-center justify-center">
+                        {tr.artwork ? (
+                          <img
+                            src={tr.artwork}
+                            alt={tr.title}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <Music2 className="w-5 h-5 text-stone-400" />
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                          Müzik
+                        </div>
+                        <div className="text-[13px] font-extrabold truncate text-stone-900 dark:text-stone-100">
+                          {tr.title}
+                        </div>
+                        <div className="text-[11px] text-stone-500 dark:text-stone-400 truncate">
+                          {tr.artist}
+                        </div>
+                      </div>
+                      <span className="w-8 h-8 rounded-full bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                        {playingHere ? (
+                          <Pause className="w-3.5 h-3.5 fill-current" />
+                        ) : (
+                          <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                        )}
+                      </span>
+                    </button>
+                  );
+                });
+
+                ytWatchHistory.slice(0, 2).forEach((vid) => {
+                  resumeCards.push(
+                    <button
+                      key={`resume-yt-${vid.id}`}
+                      type="button"
+                      onClick={() => openYtVideo(vid)}
+                      className="press-card surface-card w-full shrink-0 snap-start snap-always flex items-center gap-3 p-3 rounded-2xl border text-left cursor-pointer"
+                    >
+                      <div className="w-14 h-10 rounded-lg overflow-hidden shrink-0 bg-stone-200 dark:bg-white/10">
+                        {vid.thumbnail ? (
+                          <img
+                            src={vid.thumbnail}
+                            alt={vid.title}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center">
+                            <Youtube className="w-4 h-4 text-red-500" />
                           </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="text-[10px] font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400">
-                              Radyo
-                            </div>
-                            <div className="text-xs font-extrabold truncate text-stone-900 dark:text-stone-100">
-                              {st.name}
-                            </div>
-                          </div>
-                          <span className="w-7 h-7 rounded-full bg-rose-600 text-white flex items-center justify-center shrink-0">
-                            {playingHere ? (
-                              <Pause className="w-3.5 h-3.5 fill-current" />
-                            ) : (
-                              <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
-                            )}
-                          </span>
-                        </button>
-                      );
-                    })}
-                    {recentMusicTracks.slice(0, 3).map((tr) => {
-                      const active = activeMusicTrack?.id === tr.id;
-                      const playingHere = active && musicPlaying;
-                      return (
-                        <button
-                          key={`resume-music-${tr.id}`}
-                          type="button"
-                          onClick={() =>
-                            playingHere
-                              ? setMusicPlaying(false)
-                              : handlePlayMusicQueue(recentMusicTracks, recentMusicTracks.indexOf(tr), false)
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-red-600 dark:text-red-400">
+                          YouTube
+                        </div>
+                        <div className="text-[13px] font-extrabold truncate text-stone-900 dark:text-stone-100">
+                          {vid.title}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                });
+
+                const safeResumePage = Math.min(resumePage, Math.max(0, resumeCards.length - 1));
+
+                return (
+                  <section aria-label="Kaldığın Yerden Devam Et" className="pt-0.5">
+                    <div className="flex items-center justify-between px-0.5 mb-2">
+                      <h2 className="text-[12px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        Kaldığın Yerden Devam Et
+                      </h2>
+                      {resumeCards.length > 1 && (
+                        <span className="sm:hidden text-xs text-slate-400 dark:text-slate-500 font-mono-num">
+                          {safeResumePage + 1} / {resumeCards.length}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Mobile: 1 crisp full-width card per swipe page */}
+                    <div className="sm:hidden space-y-2">
+                      <div
+                        ref={resumeRef}
+                        onScroll={(e) => {
+                          const el = e.currentTarget;
+                          if (!el.clientWidth) return;
+                          const next = Math.round(el.scrollLeft / el.clientWidth);
+                          if (next !== resumePage && next >= 0 && next < resumeCards.length) {
+                            setResumePage(next);
                           }
-                          className={`press-card w-[216px] shrink-0 snap-start flex items-center gap-2.5 p-2.5 rounded-2xl border text-left cursor-pointer ${
-                            playingHere
-                              ? 'bg-emerald-500/12 border-emerald-500/40'
-                              : 'surface-card'
-                          }`}
-                        >
-                          <div className="w-11 h-11 rounded-xl overflow-hidden shrink-0 bg-stone-200 dark:bg-white/10 flex items-center justify-center">
-                            {tr.artwork ? (
-                              <img
-                                src={tr.artwork}
-                                alt={tr.title}
-                                referrerPolicy="no-referrer"
-                                className="w-full h-full object-cover"
-                              />
-                            ) : (
-                              <Music2 className="w-5 h-5 text-stone-400" />
-                            )}
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
-                              Müzik
-                            </div>
-                            <div className="text-xs font-extrabold truncate text-stone-900 dark:text-stone-100">
-                              {tr.title}
-                            </div>
-                            <div className="text-[11px] text-stone-500 dark:text-stone-400 truncate">
-                              {tr.artist}
-                            </div>
-                          </div>
-                          <span className="w-7 h-7 rounded-full bg-emerald-600 text-white flex items-center justify-center shrink-0">
-                            {playingHere ? (
-                              <Pause className="w-3.5 h-3.5 fill-current" />
-                            ) : (
-                              <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
-                            )}
-                          </span>
-                        </button>
-                      );
-                    })}
-                    {ytWatchHistory.slice(0, 2).map((vid) => (
-                      <button
-                        key={`resume-yt-${vid.id}`}
-                        type="button"
-                        onClick={() => openYtVideo(vid)}
-                        className="press-card surface-card w-[216px] shrink-0 snap-start flex items-center gap-2.5 p-2.5 rounded-2xl border text-left cursor-pointer"
+                        }}
+                        className="flex overflow-x-auto no-scrollbar snap-x snap-mandatory pb-0.5"
                       >
-                        <div className="w-14 h-10 rounded-lg overflow-hidden shrink-0 bg-stone-200 dark:bg-white/10">
-                          {vid.thumbnail ? (
-                            <img
-                              src={vid.thumbnail}
-                              alt={vid.title}
-                              referrerPolicy="no-referrer"
-                              className="w-full h-full object-cover"
+                        {resumeCards.map((card, idx) => (
+                          <div key={`resume-slide-${idx}`} className="w-full shrink-0 snap-start snap-always">
+                            {card}
+                          </div>
+                        ))}
+                      </div>
+
+                      {resumeCards.length > 1 && (
+                        <div className="flex items-center justify-center gap-1.5 pt-0.5">
+                          {resumeCards.map((_, idx) => (
+                            <button
+                              key={`resume-dot-${idx}`}
+                              type="button"
+                              aria-label={`Kaldığın yerden devam et ${idx + 1}`}
+                              onClick={() => {
+                                const el = resumeRef.current;
+                                if (!el) return;
+                                el.scrollTo({ left: idx * el.clientWidth, behavior: 'smooth' });
+                                setResumePage(idx);
+                              }}
+                              className={`h-1.5 rounded-full transition-all duration-150 cursor-pointer ${
+                                idx === safeResumePage
+                                  ? 'w-4 bg-rose-500'
+                                  : 'w-1.5 bg-slate-300 dark:bg-white/20'
+                              }`}
                             />
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center">
-                              <Youtube className="w-4 h-4 text-red-500" />
-                            </div>
-                          )}
+                          ))}
                         </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="text-[10px] font-bold uppercase tracking-wider text-red-600 dark:text-red-400">
-                            YouTube
-                          </div>
-                          <div className="text-xs font-extrabold truncate text-stone-900 dark:text-stone-100">
-                            {vid.title}
-                          </div>
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                </section>
-              )}
+                      )}
+                    </div>
+
+                    {/* Tablet / Desktop: clean responsive grid */}
+                    <div className="hidden sm:grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                      {resumeCards}
+                    </div>
+                  </section>
+                );
+              })()}
 
               {/* Quick-Dial Paged Broadcast Strip (2-2-2-2-2 on mobile, clean grid on desktop) */}
               {showQuickDial && (() => {
@@ -8617,77 +8979,51 @@ export default function App() {
         </div>
       )}
 
-      {/* Mobile Liquid Glass Bottom Navigation with GPU Sliding Pill */}
-      <nav
-        aria-label="Alt menü"
-        className="glass-dock lg:hidden fixed bottom-[max(0.5rem,env(safe-area-inset-bottom))] left-2.5 right-2.5 max-w-lg mx-auto z-20 h-[62px] rounded-[24px] p-1.5 border"
-      >
-        {(() => {
-          const mobileTabs: { id: TabId; label: string; icon: React.FC<{ className?: string }> }[] = [
-            { id: 'all', label: 'Radyo', icon: Radio },
-            { id: 'discover', label: 'Müzik', icon: Music2 },
-            { id: 'tv', label: 'TV', icon: Tv },
-            { id: 'youtube', label: 'YouTube', icon: Youtube },
-            { id: 'more', label: 'Diğer', icon: LayoutGrid },
-          ];
-          const isMoreGroup =
-            navTab === 'more' ||
-            navTab === 'favorites' ||
-            navTab === 'recent' ||
-            navTab === 'settings';
-          const activeIndex = isMoreGroup
-            ? 4
-            : Math.max(0, mobileTabs.findIndex((t) => t.id === navTab));
-          const isYtActive = activeIndex === 3;
-          return (
-            <div className="relative grid grid-cols-5 h-full w-full items-center">
-              {/* Instant GPU-accelerated sliding indicator pill */}
-              <div
-                aria-hidden="true"
-                className={`pointer-events-none absolute inset-y-0 left-0 w-1/5 rounded-[18px] transition-transform duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                  isYtActive
-                    ? 'bg-gradient-to-br from-red-500 to-red-600 shadow-[0_6px_16px_-4px_rgba(220,38,38,0.55)]'
-                    : 'chip-active'
-                }`}
-                style={{
-                  transform: `translate3d(${activeIndex * 100}%, 0, 0)`,
-                  willChange: 'transform',
-                }}
-              />
-              {mobileTabs.map((tab, idx) => {
-                const Icon = tab.icon;
-                const active = idx === activeIndex;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => {
-                      if (window.scrollY > 0) {
-                        window.scrollTo(0, 0);
-                      }
-                      setActiveTab(tab.id);
-                    }}
-                    className={`relative z-10 min-w-0 h-full rounded-[18px] flex flex-col items-center justify-center gap-0.5 px-1 transition-colors duration-150 cursor-pointer active:scale-95 ${
-                      active
-                        ? 'text-white font-bold'
-                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 font-medium'
-                    }`}
-                  >
-                    <Icon
-                      className={`w-[19px] h-[19px] transition-transform duration-200 ease-out ${
-                        active ? 'scale-105' : ''
-                      }`}
-                    />
-                    <span className="text-[10.5px] leading-none tracking-tight truncate max-w-full">
-                      {tab.label}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          );
-        })()}
-      </nav>
+      {/* Floating Quick-Search & Scroll-to-Top Liquid Glass Capsule */}
+      {showScrollTop && (activeTab === 'all' || activeTab === 'tv') && (
+        <div
+          className={`fixed z-20 ${
+            showAlphaScrubber ? 'right-9 sm:right-11' : 'right-3 sm:right-5'
+          } ${
+            hasMiniPlayer
+              ? 'bottom-[calc(9.15rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-24'
+              : 'bottom-[calc(4.9rem+max(0.5rem,env(safe-area-inset-bottom)))] lg:bottom-6'
+          } glass-dock rounded-full border p-1 flex flex-col items-center gap-1 animate-scale-in`}
+        >
+          <button
+            type="button"
+            onClick={() => setQuickSearchOpen(true)}
+            aria-label="Hızlı arama aç"
+            title="Hızlı arama"
+            className="w-10 h-10 rounded-full flex items-center justify-center text-slate-700 dark:text-slate-100 hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.1] active:scale-95 transition cursor-pointer"
+          >
+            <Search className="w-4.5 h-4.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+            aria-label="Yukarı çık"
+            title="Yukarı çık"
+            className="w-10 h-10 rounded-full flex items-center justify-center text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 active:scale-95 transition cursor-pointer"
+          >
+            <ArrowUp className="w-4.5 h-4.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Instant Spotlight Quick-Search Modal */}
+      <QuickSearchModal
+        open={quickSearchOpen}
+        stations={stations}
+        tvChannels={tvChannels}
+        hideWeakStreams={hideWeakStreams}
+        onClose={() => setQuickSearchOpen(false)}
+        onPlayStation={playStation}
+        onOpenTv={openTvChannel}
+      />
+
+      {/* iOS 26 Liquid Glass Mobile Bottom Navigation with Interactive Drag Lens */}
+      <LiquidTabBar activeTab={navTab} onSelectTab={handleMobileSelectTab} />
 
       {/* Live TV Overlay Player (supports Floating PiP Minimize) */}
       <TvPlayer
